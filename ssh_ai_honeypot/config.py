@@ -56,7 +56,6 @@ class Settings:
     public_ip: str = _env("HONEY_FAKE_PUBLIC_IP", "")
     welcome: str = _env("HONEY_WELCOME", "")
     prompt: str = _env("HONEY_PROMPT", "")
-    timezone: str = _env("HONEY_TIMEZONE", "UTC")
 
     # --- Access and limits
     access_after_attempts: int = _env("HONEY_ACCESS_AFTER_ATTEMPTS", 3, int)

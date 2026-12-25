@@ -423,7 +423,7 @@ def bash(sh, argv, io):
             if i + 1 >= len(args):
                 io.err.write(f"{argv[0]}: -c: option requires an argument\n")
                 return 2
-            return sh.run_script(args[i + 1], [argv[0], *args[i + 3 :]], io)
+            return sh.run_script(args[i + 1], args[i + 2 :] or [argv[0]], io)
     files = [a for a in args if not a.startswith("-")]
     if files and "-s" not in args:
         try:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import secrets
@@ -29,6 +30,8 @@ from .store import Store
 from .terminal import Disconnected, IdleTimeout, Recorder, Terminal
 from .vfs import Vfs
 
+# Scanners send garbage all day long: paramiko would print a traceback for each one.
+logging.getLogger("paramiko").setLevel(logging.CRITICAL)
 LOGIN_GRACE = 60
 MAX_AUTH_TRIES = 6
 MAX_CHANNELS = 10

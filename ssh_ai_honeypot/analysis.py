@@ -98,7 +98,7 @@ PATTERNS = [(t, re.compile(p, re.I)) for t, p in (
     ("T1518", r"\b(?:which|whereis|command\s+-v|dpkg\s+-l|rpm\s+-qa)\b"),
     ("T1021.004", command("ssh|sshpass|scp")),
     ("T1105", command("wget|curl|tftp|ftpget|ftp|sftp|rsync|lwp-download|scp") + r"|/dev/tcp/"),
-    ("T1485", r"\brm\s+-\w*r\w*\s+(?:-\S+\s+)*(?:/(?:\s|$|\*)|/(?:var|home|etc|usr|boot)\b)|\bdd\b.*of=/dev/[sv]d|mkfs"),
+    ("T1485", r"\brm\s+-\w*r\w*\s+(?:-\S+\s+)*/(?:(?:var|home|etc|usr|boot)/?)?(?:\s|$|\*)|\bdd\b.*of=/dev/[sv]d|mkfs"),
     ("T1489", r"(?:systemctl|service)\s.*\bstop\b"),
     ("T1496.001", r"xmrig|minerd|cpuminer|stratum\+(?:tcp|ssl)|cryptonight|randomx|nicehash|kdevtmpfsi|\bpool\.\S+:\d+|--donate-level|c3pool|nanopool|supportxmr"),
 )]  # fmt: skip

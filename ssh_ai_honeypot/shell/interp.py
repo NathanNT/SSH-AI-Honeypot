@@ -318,6 +318,9 @@ class Shell:
             try:
                 if r.op == "<<<":
                     new.stdin, new.tty_in = target + "\n", False
+                elif target.startswith(("/dev/tcp/", "/dev/udp/")):
+                    self.emit("url", {"url": target.replace("/dev/", "", 1), "tool": "bash"})
+                    raise VfsError("Connection refused")
                 elif r.op in ("<", "<>"):
                     new.stdin, new.tty_in = self.read(target), False
                 elif r.op in (">&", "<&") and (target.isdigit() or target == "-"):
@@ -328,9 +331,6 @@ class Shell:
                         new.err = sink
                     elif r.fd == 1:
                         new.out, new.piped = sink, True
-                elif target.startswith(("/dev/tcp/", "/dev/udp/")):
-                    self.emit("url", {"url": target.replace("/dev/", "", 1), "tool": "bash"})
-                    raise VfsError("Connection refused")
                 else:
                     path = self.vfs.resolve(self.path(target))
                     append = r.op in (">>", "&>>")

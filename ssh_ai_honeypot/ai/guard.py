@@ -77,7 +77,7 @@ class Guard:
         match = MARKER.search(self.text)
         if match:
             self.status = min(int(match[1]), 255)
-            self.text = self.text[: match.start()]
+            self.text = re.sub(r"\n?```\s*$", "", self.text[: match.start()])
         if self.text.strip() == RUN:
             raise Blocked("run")
         self._check()
