@@ -72,6 +72,7 @@ class Settings:
 
     # --- Storage and privacy
     db_path: str = _env("HONEY_DB_PATH", "data/honeypot.db")
+    db_max_mb: int = _env("HONEY_DB_MAX_MB", 2048, int)
     retention_days: int = _env("HONEY_RETENTION_DAYS", 30, int)
     store_passwords: str = _env("HONEY_STORE_PASSWORDS", "clear")  # clear | hash | none
     anonymize_ip: bool = _env("HONEY_ANONYMIZE_IP", False, bool)

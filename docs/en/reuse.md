@@ -30,6 +30,9 @@ The rule: use an existing project wherever it does the job, and write only what 
 
 The Cowrie and Beelzebub sensors are connected in phase 2 of the project.
 
+For a wide exposure, prefer Cowrie. An independent review of this project's shell found five ways for one
+visitor to block or exhaust it; they are fixed and tested, but Cowrie's code has met many more attackers.
+
 ## Why some code stays
 
 **The SSH engine.** Cowrie runs either its emulated shell or its LLM backend, not both: with the second,

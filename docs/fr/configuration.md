@@ -47,6 +47,7 @@ le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérif
 |---|---|---|
 | `HONEY_DB_PATH` | `data/honeypot.db` | Base SQLite |
 | `HONEY_RETENTION_DAYS` | `30` | Jours avant l'effacement d'une session |
+| `HONEY_DB_MAX_MB` | `2048` | Taille maximale de la base, en Mo. Au-delà, les sessions les plus anciennes sont effacées |
 | `HONEY_STORE_PASSWORDS` | `clear` | `clear` (en clair), `hash` (empreinte salée) ou `none` (rien) |
 | `HONEY_ANONYMIZE_IP` | `0` | 1 ne garde que le réseau de l'adresse (/24, ou /48 en IPv6) |
 | `HONEY_GEOIP_DB` | – | Base de localisation (`.mmdb`), lue sur place |

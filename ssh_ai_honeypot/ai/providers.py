@@ -49,6 +49,12 @@ class Request:
 class Result:
     usage: Usage | None = None
     truncated: bool = False
+    final: bool = False
+
+    @property
+    def final_usage(self) -> Usage | None:
+        """None until the provider has sent its last count: a partial one would be too low."""
+        return self.usage if self.final else None
 
 
 @dataclass(frozen=True)
@@ -163,6 +169,7 @@ class Provider:
                     details.get("cache_write_tokens", 0) or 0,
                     u.get("output_tokens", 0),
                 )
+                result.final = True
             if kind == "response.failed":
                 code = str((response.get("error") or {}).get("code") or "failed")
                 raise (Refused if "policy" in code else ProviderError)(code[:60])
@@ -206,6 +213,7 @@ class Provider:
             use.tokens_out = u.get("output_tokens") or use.tokens_out
             result.usage = use
             reason = (event.get("delta") or {}).get("stop_reason")
+            result.final = result.final or reason is not None
             if reason == "refusal":
                 raise Refused("refusal")
             result.truncated = reason == "max_tokens"
@@ -244,6 +252,7 @@ class Provider:
                 0,
                 (u.get("total_output_tokens", 0) or 0) + (u.get("total_thought_tokens", 0) or 0),
             )
+            result.final = bool(u)
             result.truncated = done.get("status") == "incomplete"
             if done.get("status") in ("failed", "cancelled"):
                 raise ProviderError(done["status"])
@@ -279,6 +288,7 @@ class Provider:
             result.usage = Usage(
                 u.get("prompt_tokens", 0), cached, 0, u.get("completion_tokens", 0)
             )
+            result.final = True
         choices = event.get("choices") or []
         if not choices:
             return ""

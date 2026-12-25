@@ -185,7 +185,10 @@ class Persona:
 
     def ensure_user(self, vfs: Vfs, username: str) -> None:
         """The account used to log in must exist, with a home, in /etc/passwd."""
-        passwd = vfs.get("/etc/passwd").content
+        node = vfs.get("/etc/passwd")
+        if node is None or node.kind != "file":
+            return  # an earlier visit removed it: nothing to add to
+        passwd = node.content
         if not any(line.startswith(username + ":") for line in passwd.splitlines()):
             home = f"/home/{username}"
             stamp = self.boot_time - 40 * DAY
@@ -388,7 +391,29 @@ class Persona:
         )
         f("/var/log/nginx/access.log", "", 0o640, "www-data", "adm")
         f("/var/log/nginx/error.log", "", 0o640, "www-data", "adm")
-        for log in ("syslog", "auth.log", "dpkg.log", "lastlog", "wtmp", "btmp"):
+        when = datetime.fromtimestamp(self.boot_time, UTC)
+        lines = [
+            f"{when:%b %e} {when:%H}:{m:02d}:{s:02d} {host} {text}\n"
+            for m, s, text in (
+                (
+                    1,
+                    12,
+                    "systemd[1]: Started cron.service - Regular background program processing daemon.",
+                ),
+                (1, 12, "systemd[1]: Started ssh.service - OpenBSD Secure Shell server."),
+                (
+                    1,
+                    13,
+                    "systemd[1]: Started nginx.service - A high performance web server and a reverse proxy server.",
+                ),
+                (1, 15, "systemd[1]: Started mariadb.service - MariaDB 10.11 database server."),
+                (17, 1, "CRON[1204]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)"),
+            )
+        ]
+        f("/var/log/syslog", "".join(lines), 0o640, "root", "adm", age=200 * DAY)
+        f("/var/log/auth.log", f"{when:%b %e} {when:%H}:01:12 {host} sshd[571]: Server listening on 0.0.0.0 port 22.\n", 0o640, "root", "adm", age=200 * DAY)  # fmt: skip
+        f("/var/log/dpkg.log", "", 0o644, age=200 * DAY)
+        for log in ("lastlog", "wtmp", "btmp"):
             size = stable_int("log" + log, 20000, 900000)
             f(f"/var/log/{log}", "", 0o640, "root", "adm", size=size, binary=True, age=200 * DAY)
         bashrc = (
@@ -438,6 +463,22 @@ class Persona:
             "tmpfs /run tmpfs rw,nosuid,nodev,noexec,relatime,size=401804k,mode=755,inode64 0 0\n"
             "/dev/sda1 / ext4 rw,relatime,errors=remount-ro 0 0\n"
             "tmpfs /dev/shm tmpfs rw,nosuid,nodev,inode64 0 0\n",
+            0o444,
+        )
+        d("/proc/1", 0o555)
+        d("/proc/self", 0o555)
+        for pid, name in (("1", "systemd"), ("self", "bash")):
+            line = "/sbin/init\0" if pid == "1" else "-bash\0"
+            f(f"/proc/{pid}/cmdline", line, 0o444)
+            f(f"/proc/{pid}/comm", name + "\n", 0o444)
+            f(f"/proc/{pid}/cgroup", "0::/init.scope\n" if pid == "1" else "0::/user.slice/user-0.slice/session-4.scope\n", 0o444)  # fmt: skip
+            f(f"/proc/{pid}/status", f"Name:\t{name}\nUmask:\t0022\nState:\tS (sleeping)\nThreads:\t1\n", 0o444)  # fmt: skip
+        f("/proc/net/tcp", "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+          "   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 17342 1 0000000000000000 100 0 0 10 0\n"
+          "   1: 00000000:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 18120 1 0000000000000000 100 0 0 10 0\n", 0o444)  # fmt: skip
+        f(
+            "/proc/net/route",
+            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n",
             0o444,
         )
         for name in ("meminfo", "uptime", "loadavg", "stat"):

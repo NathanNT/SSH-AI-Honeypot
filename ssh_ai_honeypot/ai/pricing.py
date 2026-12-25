@@ -24,10 +24,14 @@ class Price:
         total = fresh * self.tokens_in + usage.cached * self.cached
         return (total + usage.cache_write * self.write + usage.tokens_out * self.out) / 1e6
 
-    def worst_case(self, prompt_chars: int, max_tokens: int) -> float:
-        """Upper bound before a call: at least one token per 2 characters, nothing cached."""
+    def worst_case(self, fixed_chars: int, visitor_bytes: int, max_tokens: int) -> float:
+        """Upper bound before a call, nothing cached.
+
+        Our own English text never reaches one token per 2 characters. What a visitor types can be
+        chosen to be expensive: count one token per byte, which no tokenizer exceeds.
+        """
         rate = max(self.tokens_in, self.write)
-        return (prompt_chars / 2 * rate + max_tokens * self.out) / 1e6
+        return ((fixed_chars / 2 + visitor_bytes) * rate + max_tokens * self.out) / 1e6
 
 
 FREE = Price(0, 0, 0, 0)

@@ -7,8 +7,8 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-from ..ai.budget import ip_unit
 from ..config import ConfigError, Settings
+from ..limits import ip_unit
 from ..store import Store
 from .backend import Backend, FakeBackend, SandboxError
 from .policy import Policy, Verdict
@@ -25,6 +25,7 @@ class Lease:
     sid: str
     ready: bool = False
     failed: str = ""
+    released: bool = False
     runs: int = 0
 
 
@@ -85,7 +86,8 @@ class Sandbox:
             if not report.ok:
                 self._disable(f"isolation lost: {report.failures()}", lease)
             else:
-                lease.ready = True
+                with self.lock:  # the visitor may have left meanwhile
+                    lease.ready = self.lease is lease and not lease.released
         except SandboxError as exc:
             lease.failed = str(exc)
 
@@ -99,7 +101,8 @@ class Sandbox:
     def release(self, lease: Lease | None) -> None:
         if lease is None:
             return
-        lease.ready = False
+        with self.lock:
+            lease.ready, lease.released = False, True
 
         def clean() -> None:
             try:
@@ -153,7 +156,8 @@ class Sandbox:
             verdict = Verdict(False, "command changed since the first check", verdict.rule)
         if verdict.allowed:
             with self.lock:
-                problem = self.disabled or ("" if lease.ready else "sandbox not ready")
+                usable = lease.ready and self.lease is lease
+                problem = self.disabled or ("" if usable else "sandbox not ready")
                 problem = problem or self._rate(visitor)
                 if not problem:
                     lease.runs += 1

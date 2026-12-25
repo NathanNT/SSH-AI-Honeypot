@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from ..config import Settings
+from ..limits import ip_unit
 from ..persona import Persona, stable_int
 from ..shell import External, Interrupted, Shell
 from ..store import Store
@@ -25,6 +26,7 @@ from .providers import (
     ModelSpec,
     Provider,
     ProviderError,
+    Refused,
     Request,
     Result,
     build_provider,
@@ -91,7 +93,7 @@ def load_models(settings: Settings, client: httpx.Client) -> tuple[list[Model], 
     return models, notes
 
 
-def fallback(argv: list[str], persona: Persona) -> tuple[str, int]:
+def fallback(argv: list[str], persona: Persona, prefix: str = "-bash") -> tuple[str, int]:
     """A believable failure when no model answered in time. Stable for a given command."""
     name = argv[0].rsplit("/", 1)[-1]
     if name in ("systemctl", "service", "journalctl", "loginctl", "hostnamectl", "timedatectl"):
@@ -114,7 +116,7 @@ def fallback(argv: list[str], persona: Persona) -> tuple[str, int]:
         )
     if name in ("python3", "perl", "php", "gcc", "make", "openssl", "git", "tar", "gpg"):
         return "Killed\n", 137
-    return f"-bash: fork: retry: Resource temporarily unavailable\n-bash: {name}: Cannot allocate memory\n", 254  # fmt: skip
+    return f"{prefix}: fork: retry: Resource temporarily unavailable\n{prefix}: {name}: Cannot allocate memory\n", 254  # fmt: skip
 
 
 class Engine:
@@ -137,6 +139,14 @@ class Engine:
         self.sandbox = sandbox
         self.canary = "ref-" + secrets.token_hex(6)
         self.slots = threading.BoundedSemaphore(max(1, settings.ai_max_concurrency))
+        # Parts of the prompt that no real command would print.
+        labels = ("Human users", "Not installed", "Running services", "Listening")
+        self.private = "\n".join(
+            [settings.extra_system_prompt]
+            + [x for x in persona.summary().splitlines() if x.startswith(labels)]
+        )
+        self.busy: dict[str, int] = {}
+        self.busy_lock = threading.Lock()
         self.system = {flag: system_prompt(persona, self.canary, flag) for flag in (True, False)}
 
     def close(self) -> None:
@@ -156,13 +166,12 @@ class Engine:
             return self.finish(shell, request, hit["output"], hit["status"], visitor)
 
         deadline = time.monotonic() + self.settings.ai_total_timeout
-        if self.models and self.slots.acquire(
-            timeout=min(1.0, self.settings.ai_first_token_timeout)
-        ):
+        unit = ip_unit(visitor.ip)
+        if self.models and self.enter(unit):
             try:
                 outcome = self.try_models(shell, request, visitor, deadline, eligible is not None)
             finally:
-                self.slots.release()
+                self.leave(unit)
             if outcome == "run":
                 done = self.sandbox.run(eligible, request, visitor) if eligible else None
                 if eligible is None:
@@ -181,11 +190,32 @@ class Engine:
                 if complete:
                     self.store.cache_put(key, text, status, model)
                 return self.finish(shell, request, text, status, visitor)
-        text, status = fallback(request.argv, self.persona)
+        text, status = fallback(request.argv, self.persona, shell.prefix)
         visitor.source = "fallback"
         request.io.err.write(text)
         self.store.add_answer(visitor.sid, request.line, "fallback")
         return self.finish(shell, request, text, status, visitor)
+
+    def enter(self, unit: str) -> bool:
+        """A slot for one model call, at most a quarter of them for the same visitor."""
+        with self.busy_lock:
+            if self.busy.get(unit, 0) >= max(1, self.settings.ai_max_concurrency // 4):
+                return False
+            self.busy[unit] = self.busy.get(unit, 0) + 1
+        if self.slots.acquire(timeout=min(1.0, self.settings.ai_first_token_timeout)):
+            return True
+        self.release_unit(unit)
+        return False
+
+    def leave(self, unit: str) -> None:
+        self.slots.release()
+        self.release_unit(unit)
+
+    def release_unit(self, unit: str) -> None:
+        with self.busy_lock:
+            self.busy[unit] -= 1
+            if not self.busy[unit]:
+                del self.busy[unit]
 
     def sandbox_refusal(self, request: External, visitor: Visitor) -> None:
         self.store.add_decision(
@@ -205,6 +235,9 @@ class Engine:
             request.cwd,
             str(request.io.piped),
             shell.vfs.digest(),
+            # The prompt quotes the session: answers are only shared between visitors who typed
+            # the same lines, or one could write the answers of another.
+            *(line for line, _output in shell.transcript[-8:]),
         )
         return hashlib.sha256("\0".join(parts).encode("utf-8", "replace")).hexdigest()
 
@@ -240,7 +273,7 @@ class Engine:
             limit = self.settings.ai_max_output_tokens
             if model.provider.spec.effort not in ("", "none"):
                 limit += REASONING_HEADROOM
-            worst = model.price.worst_case(len(system) + len(prompt), limit)
+            worst = model.price.worst_case(len(system), len(prompt.encode()), limit)
             try:
                 held = self.budget.reserve(visitor.ip, worst)
             except BudgetExceeded as exc:
@@ -286,14 +319,14 @@ class Engine:
                     events.put(("text", piece), timeout=5)
                 events.put(("end", None), timeout=5)
             except ProviderError as exc:
-                events.put(("error", str(exc)))
+                events.put(("refused" if isinstance(exc, Refused) else "error", str(exc)))
             except Exception as exc:  # a worker must always report back
                 try:
                     events.put(("error", type(exc).__name__), timeout=1)
                 except queue.Full:
                     pass
 
-        guard, shown, ended = Guard(request.line, self.canary), [], False
+        guard, shown, ended = Guard(request.line, self.canary, extra=self.private), [], False
         threading.Thread(target=work, daemon=True, name="model-call").start()
 
         def show(text: str) -> None:
@@ -312,6 +345,8 @@ class Engine:
                     kind, value = events.get(timeout=min(left, 0.1))
                 except queue.Empty:
                     continue
+                if kind == "refused":
+                    raise Refused(value)
                 if kind == "error":
                     raise ProviderError(value)
                 if kind == "end":
@@ -330,11 +365,12 @@ class Engine:
         except Blocked as exc:
             if exc.reason == "run":
                 model.failures = 0
-                return "run", result.usage
+                return "run", result.final_usage
             attempt.error = f"blocked: {exc.reason}"
         except ProviderError as exc:
             attempt.error = str(exc)
-            if attempt.ttft_ms is None:
+            # A refusal is caused by the visitor: it says nothing about the model's health.
+            if attempt.ttft_ms is None and not isinstance(exc, Refused):
                 model.failures += 1
                 if model.failures >= BREAKER_FAILURES:
                     model.failures, model.open_until = 0, time.monotonic() + BREAKER_SECONDS
@@ -343,10 +379,10 @@ class Engine:
             attempt.total_ms = (time.monotonic() - start) * 1000
         text = "".join(shown)
         if attempt.error and not text:
-            return None, result.usage  # nothing was shown: another model may still answer
+            return None, result.final_usage  # nothing was shown: another model may still answer
         if attempt.error and not text.endswith("\n"):
             text += "\n"
             request.io.out.write("\n")
         status = guard.status if guard.status is not None else (1 if attempt.error else 0)
         complete = not attempt.error and not result.truncated
-        return (text, status, model.name, complete), result.usage
+        return (text, status, model.name, complete), result.final_usage

@@ -17,11 +17,13 @@ dependencies = [
   "jinja2>=3.1.6,<4",
   "python-multipart>=0.0.20",
   "jsonschema>=4.23,<5",
+  "google-re2>=1.1.20251105",
 ]
 
 [project.optional-dependencies]
 geoip = ["maxminddb>=2.6"]
-dev = ["pytest>=9", "ruff>=0.14", "maxminddb>=2.6"]
+intel = ["stix2>=3,<4"]
+dev = ["pytest>=9", "ruff>=0.14", "maxminddb>=2.6", "stix2>=3,<4", "stix2-validator>=3.3", "pysigma>=2,<3", "pyyaml>=6"]
 
 [project.scripts]
 ssh-ai-honeypot = "ssh_ai_honeypot.cli:main"

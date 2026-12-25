@@ -38,8 +38,8 @@ flowchart LR
 1. La ligne est analysée. Une erreur de syntaxe ou un programme inconnu s'arrête ici.
 2. Une commande couverte agit sur la machine en mémoire. Chaque visiteur a ses propres modifications
    au-dessus d'une base commune en lecture seule, dans la limite de 2 Mo et 2 000 fichiers.
-3. Sinon, le moteur consulte le cache. La clé couvre la commande, son entrée, l'utilisateur, le dossier et
-   les fichiers modifiés par le visiteur.
+3. Sinon, le moteur consulte le cache. La clé couvre la commande, son entrée, l'utilisateur, le dossier, les
+   fichiers modifiés et les lignes tapées avant : un visiteur ne peut pas écrire les réponses d'un autre.
 4. Sinon, il réserve le coût maximal de l'appel, puis interroge le premier modèle. Si le premier mot ne
    vient pas à temps (2,5 s), le modèle suivant a sa chance, dans la limite de 8 s en tout.
 5. Le filtre retient les 48 derniers caractères pendant que le texte arrive, assez pour reconnaître un
@@ -52,10 +52,16 @@ de la session : quand une commande comme `apt install` a un effet, c'est le code
 ## Résister au visiteur
 
 - **Ressources.** Étapes, boucles, imbrication, sortie, mémoire, longueur de ligne, connexions et durée de
-  session sont bornées. Les expressions régulières de forme risquée sont refusées.
+  session sont bornées. Les motifs tapés par les visiteurs passent par
+  [RE2](https://github.com/google/re2), dont la durée est linéaire.
 - **Consignes cachées dans une commande.** Le texte du visiteur est envoyé comme donnée JSON, jamais mêlé
-  aux consignes. Le filtre bloque une marque aléatoire et tout extrait de 40 caractères des règles.
-- **Modèle en panne.** Après trois échecs de suite, un modèle est écarté pendant une minute.
+  aux consignes. Le filtre bloque une marque aléatoire et tout extrait des règles de 32 lettres, quels que
+  soient la casse et les espaces.
+- **Modèle en panne.** Après trois échecs de suite, un modèle est écarté pendant une minute. Les refus ne
+  comptent pas : un visiteur pourrait sinon couper un modèle pour tout le monde. Un visiteur occupe au plus
+  un quart des appels simultanés.
+- **Défauts.** Une erreur imprévue dans une commande montre un message ordinaire et affiche une ligne
+  `[defect]` pour l'exploitant ; la session continue.
 
 ## Données
 

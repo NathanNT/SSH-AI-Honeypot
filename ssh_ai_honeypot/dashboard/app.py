@@ -197,7 +197,8 @@ class Dashboard:
     async def login(self, request: Request) -> Response:
         t = i18n.translator(self.lang(request))
         address = request.client.host if request.client else ""
-        if self.sessions.blocked(address):
+        # Counted before the check, or a burst of simultaneous guesses would all be tried.
+        if not self.sessions.attempt(address):
             return self.page(request, "login.html", 429, error=t("login.wait"))
         form = await request.form(max_files=0, max_fields=5)
         good_user = secrets.compare_digest(
@@ -206,8 +207,8 @@ class Dashboard:
         password = str(form.get("password", ""))[:512]
         good = await run_in_threadpool(check_password, password, self.hash)
         if not (good and good_user):
-            self.sessions.failed(address)
             return self.page(request, "login.html", 401, error=t("login.error"))
+        self.sessions.forgive(address)
         response = RedirectResponse("/", 303)
         response.set_cookie(
             COOKIE,
@@ -258,7 +259,7 @@ class Dashboard:
         search = request.query_params.get("q", "")[:200].strip()
         shell = request.query_params.get("only") == "shell"
         raw = request.query_params.get("page", "0")
-        page = int(raw) if raw.isdigit() and len(raw) < 6 else 0
+        page = int(raw) if raw.isascii() and raw.isdigit() and len(raw) < 6 else 0
         rows, more = data.sessions(self.store, search, shell, page)
 
         def link(number: int) -> str:
@@ -288,7 +289,7 @@ class Dashboard:
     def data_page(self, request: Request) -> Response:
         row = self.store.one("SELECT COUNT(*) AS n, MIN(started) AS oldest, COALESCE(SUM(demo),0) AS demo FROM sessions")  # fmt: skip
         done = request.query_params.get("done", "")
-        return self.page(request, "data.html", row=row, done=int(done) if done.isdigit() and len(done) < 9 else None)  # fmt: skip
+        return self.page(request, "data.html", row=row, done=int(done) if done.isascii() and done.isdigit() and len(done) < 9 else None)  # fmt: skip
 
     async def data_action(self, request: Request) -> Response:
         form = await self.form(request)
@@ -356,7 +357,7 @@ class Dashboard:
 
     def api_frames(self, request: Request) -> Response:
         after = request.query_params.get("after", "0")
-        after = int(after) if after.isdigit() and len(after) < 16 else 0
+        after = int(after) if after.isascii() and after.isdigit() and len(after) < 16 else 0
         sid = request.path_params["sid"]
         rows = self.store.rows("SELECT id,t,data FROM frames WHERE session_id=? AND id>? ORDER BY id LIMIT 7000", (sid, after))  # fmt: skip
         session = self.store.one("SELECT ended FROM sessions WHERE id=?", (sid,))

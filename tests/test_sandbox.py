@@ -213,7 +213,7 @@ def test_off_by_default_and_refuses_to_start_without_isolation(settings, store):
 
 # --- real backends against simulated hypervisors
 
-CLEAN = "interfaces=0\nroutes4=0\nroutes6=0\n" + "".join(
+CLEAN = "control=ok\ninterfaces=0\nroutes4=0\nroutes6=0\n" + "".join(
     f"tcp:{t}=blocked\n"
     for t in ("1.1.1.1/443", "8.8.8.8/53", "10.0.0.1/80", "172.16.0.1/80", "192.168.0.1/80", "192.168.1.1/80", "169.254.169.254/80")
 ) + "dns=blocked\nend=1\n"  # fmt: skip
@@ -277,6 +277,8 @@ def test_proxmox_runs_an_argument_list_as_an_unprivileged_user():
         Proxmox(probe=CLEAN.replace("tcp:192.168.1.1/80=blocked\n", "")),
         Proxmox(probe=CLEAN.replace("dns=blocked", "dns=open")),
         Proxmox(probe=CLEAN.replace("end=1", "")),
+        Proxmox(probe=CLEAN.replace("control=ok\n", "")),
+        Proxmox(probe=CLEAN.replace("routes6=0", "routes6=")),
         Proxmox(probe=""),
         Proxmox(config={"net0": "virtio,bridge=vmbr0", "memory": "1024"}),
         Proxmox(config={"hostpci0": "01:00", "memory": "1024"}),
