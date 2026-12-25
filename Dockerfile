@@ -1,20 +1,19 @@
-FROM python:3.11-slim
+ARG PYTHON_VERSION=3.14
+FROM python:${PYTHON_VERSION}-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
-
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
-
+# No .env and no key in the image: settings are given at run time.
+COPY pyproject.toml README.md ./
 COPY ssh_ai_honeypot ./ssh_ai_honeypot
-COPY run.py README.md .env.example .env .gitignore docker-compose.yml ./
-RUN mkdir -p logs && touch logs/.gitkeep
+RUN pip install --no-cache-dir ".[geoip]" \
+    && useradd --system --uid 10001 --no-create-home honeypot \
+    && install -d -o honeypot -g honeypot -m 0700 /data
 
+USER honeypot
+ENV HONEY_DB_PATH=/data/honeypot.db HONEY_HOSTKEY_DIR=/data/hostkeys
+VOLUME /data
 EXPOSE 2222
-CMD ["python", "-m", "ssh_ai_honeypot.server"]
+ENTRYPOINT ["ssh-ai-honeypot"]
+CMD ["serve"]

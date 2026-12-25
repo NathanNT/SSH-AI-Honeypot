@@ -1,13 +1,48 @@
-version: "3.8"
+# Two processes, one volume. Only the honeypot ever needs to be reachable from outside.
+x-common: &common
+  build: .
+  image: ssh-ai-honeypot:2
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 400
+  mem_limit: 512m
+  tmpfs: [/tmp]
+  volumes: ["data:/data"]
+
 services:
-  ssh-ai-honeypot:
-    build: .
-    image: ssh-ai-honeypot:latest
-    container_name: ssh-ai-honeypot
+  honeypot:
+    <<: *common
+    command: serve
     env_file: .env
+    environment:
+      HONEY_HOST: 0.0.0.0 # inside the container; the line below decides who can connect
+      HONEY_PORT: "2222"
+      HONEY_DB_PATH: /data/honeypot.db
+      HONEY_HOSTKEY_DIR: /data/hostkeys
     ports:
-      - "${HONEY_PORT:-2222}:2222"
-    volumes:
-      - ./logs:/app/logs
-      - ./server_host_rsa.key:/app/server_host_rsa.key
-    restart: unless-stopped
+      - "${HONEY_PUBLISH:-127.0.0.1}:${HONEY_PORT:-2222}:2222"
+
+  dashboard:
+    <<: *common
+    command: dashboard
+    # No env_file: the dashboard does not need the provider keys.
+    environment:
+      HONEY_DB_PATH: /data/honeypot.db
+      HONEY_DASH_HOST: 0.0.0.0 # inside the container; published on localhost only
+      HONEY_DASH_PORT: "8787"
+      HONEY_DASH_ALLOW_REMOTE: "1"
+      HONEY_DASH_USER: ${HONEY_DASH_USER:-admin}
+      HONEY_DASH_PASSWORD_HASH: ${HONEY_DASH_PASSWORD_HASH:?run ssh-ai-honeypot hash-password}
+      HONEY_DASH_LANG: ${HONEY_DASH_LANG:-fr}
+      HONEY_RETENTION_DAYS: ${HONEY_RETENTION_DAYS:-30}
+      HONEY_STORE_PASSWORDS: ${HONEY_STORE_PASSWORDS:-clear}
+      HONEY_ANONYMIZE_IP: ${HONEY_ANONYMIZE_IP:-0}
+      HONEY_BUDGET_GLOBAL_USD_PER_DAY: ${HONEY_BUDGET_GLOBAL_USD_PER_DAY:-1}
+      HONEY_BUDGET_GLOBAL_USD_PER_MONTH: ${HONEY_BUDGET_GLOBAL_USD_PER_MONTH:-10}
+    ports:
+      - "127.0.0.1:${HONEY_DASH_PORT:-8787}:8787"
+
+volumes:
+  data:

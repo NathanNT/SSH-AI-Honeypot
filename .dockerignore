@@ -1,0 +1,5 @@
+*
+!pyproject.toml
+!README.md
+!ssh_ai_honeypot
+**/__pycache__
