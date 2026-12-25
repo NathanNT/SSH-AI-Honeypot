@@ -206,10 +206,9 @@ input::placeholder { color: var(--soft); opacity: 1; }
   .stack tr { padding: var(--s3) 0; border-top: 1px solid var(--line); }
   .stack td { padding: 2px 0; border: 0; }
   .rows.stack .main-cell { white-space: normal; padding-bottom: var(--s1); font-weight: 600; }
-  .stack td[data-label] { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: var(--s3); text-align: left; }
+  .stack td[data-label] { display: flow-root; padding-left: 132px; text-align: left; }
   .stack td[data-label].n { white-space: normal; }
-  .stack td[data-label]::before { content: attr(data-label); color: var(--soft); font-size: 14px; }
-  .stack .evidence { justify-self: start; }
+  .stack td[data-label]::before { content: attr(data-label); float: left; width: 120px; margin-left: -132px; color: var(--soft); font-size: 14px; }
   .bars th { width: 62%; }
   .bars.wide th, .bars.wide .n { width: 40%; white-space: normal; }
   .commands summary { display: block; }
