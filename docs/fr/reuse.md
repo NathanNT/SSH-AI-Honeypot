@@ -29,7 +29,12 @@ celui-ci.
 | Relecture du terminal | **Garder le petit lecteur.** |
 | Tableau de bord et rapport de session | **Écrits ici** : aucun projet examiné ne réunit coût des modèles, décisions de passage en VM et rapport par session. |
 
-Les capteurs Cowrie et Beelzebub sont branchés dans la phase 2 du projet.
+Les deux capteurs sont branchés : voir [plusieurs leurres, une console](platform.md).
+[HAProxy](https://www.haproxy.org) se tient devant eux, et transmet la vraie adresse du visiteur.
+
+Les exports de campagne réutilisent aussi des bibliothèques existantes : `stix2` (OASIS, BSD-3-Clause) pour
+écrire, `stix2-validator` et `pySigma` (LGPL-2.1) pour vérifier. La validation des événements utilise
+`jsonschema` (MIT).
 
 Pour une large exposition, préférez Cowrie. Une relecture indépendante du shell de ce projet a trouvé cinq
 façons pour un visiteur de le bloquer ou de le saturer ; elles sont corrigées et testées, mais le code de

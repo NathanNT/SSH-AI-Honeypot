@@ -30,7 +30,7 @@ Pour choisir le vôtre, lancez `ssh-ai-honeypot hash-password` et copiez la lign
 ```bash
 cp .env.example .env
 docker compose build
-docker run --rm -it ssh-ai-honeypot:2 hash-password   # copiez la ligne affichée dans .env
+docker run --rm -it ssh-ai-honeypot:3 hash-password   # copiez la ligne affichée dans .env
 docker compose up -d
 ```
 
@@ -53,6 +53,12 @@ les clés des fournisseurs.
 | `report <session>` | afficher un rapport (`--format text`, `json` ou `md`) |
 | `forget <ip>` | effacer toutes les sessions d'une adresse |
 | `purge` | appliquer la durée de conservation maintenant |
+| `collect` | recevoir les événements des capteurs distants |
+| `forward` | envoyer les événements de ce capteur |
+| `sensor add <nom>` | déclarer un capteur (`list`, `disable`) |
+| `world seed` | créer le secret de l'entreprise (`show`, `render`) |
+| `campaign <id>` | exporter une campagne (`--format md`, `stix` ou `sigma`) |
+| `simulate actors` | mesurer les analyses sur des visiteurs inventés (ou `models`) |
 
 ## Exposer le leurre
 

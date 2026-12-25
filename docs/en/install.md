@@ -30,7 +30,7 @@ yours, run `ssh-ai-honeypot hash-password` and copy the line it prints into `.en
 ```bash
 cp .env.example .env
 docker compose build
-docker run --rm -it ssh-ai-honeypot:2 hash-password   # copy the line it prints into .env
+docker run --rm -it ssh-ai-honeypot:3 hash-password   # copy the line it prints into .env
 docker compose up -d
 ```
 
@@ -52,6 +52,12 @@ no `.env` file and no key. The dashboard container does not receive the provider
 | `report <session>` | print a report (`--format text`, `json` or `md`) |
 | `forget <ip>` | erase every session of an address |
 | `purge` | apply the retention period now |
+| `collect` | receive the events of remote sensors |
+| `forward` | send this sensor's events |
+| `sensor add <name>` | declare a sensor (`list`, `disable`) |
+| `world seed` | create the company's secret (`show`, `render`) |
+| `campaign <id>` | export a campaign (`--format md`, `stix` or `sigma`) |
+| `simulate actors` | measure the analyses on invented visitors (or `models`) |
 
 ## Exposing the honeypot
 

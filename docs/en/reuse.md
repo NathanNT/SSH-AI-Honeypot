@@ -28,7 +28,11 @@ The rule: use an existing project wherever it does the job, and write only what 
 | Terminal replay | **Keep the small player.** |
 | Dashboard and session report | **Written here**: no project examined shows model cost, pass-through decisions and a report per session together. |
 
-The Cowrie and Beelzebub sensors are connected in phase 2 of the project.
+Both sensors are connected: see [several decoys, one console](platform.md). [HAProxy](https://www.haproxy.org)
+stands in front of them, and passes on the visitor's real address.
+
+Campaign exports also reuse existing libraries: `stix2` (OASIS, BSD-3-Clause) to write, `stix2-validator` and
+`pySigma` (LGPL-2.1) to check. Event validation uses `jsonschema` (MIT).
 
 For a wide exposure, prefer Cowrie. An independent review of this project's shell found five ways for one
 visitor to block or exhaust it; they are fixed and tested, but Cowrie's code has met many more attackers.

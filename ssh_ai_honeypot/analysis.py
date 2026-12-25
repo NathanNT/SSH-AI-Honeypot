@@ -118,7 +118,7 @@ WALLETS = (
 DOWNLOAD_RUN = {"T1105", "T1059.004"}
 
 
-@lru_cache(maxsize=8192)
+@lru_cache(maxsize=50_000)
 def techniques_of(line: str) -> frozenset[str]:
     """Cached: the dashboard asks again for the same lines every few seconds.
 
@@ -127,6 +127,16 @@ def techniques_of(line: str) -> frozenset[str]:
     text = re.sub(r"[ \t\r]+", " ", re.sub(r"\s*\n\s*", "\n", line[:4000]))
     text = re.sub(r"\n+", "\n", text)[:1500]
     return frozenset(tid for tid, pattern in PATTERNS if pattern.search(text))
+
+
+def techniques_in(lines: list[str]) -> list[frozenset[str]]:
+    """One set per line of a session. After 60,000 characters, only the start of each line is read."""
+    out, budget = [], 60_000
+    for line in lines:
+        part = line[: max(200, budget)]
+        budget -= len(part)
+        out.append(techniques_of(part))
+    return out
 
 
 def is_public(ip: str) -> bool:
@@ -156,7 +166,12 @@ def indicators(session: dict, commands: list[dict], events: list[dict]) -> list[
             add("hash", e["value"], f"stdin, {e['detail']}")
         elif e["kind"] in ("crontab", "account"):
             add("persistence", e["value"], e["kind"])
-    for text, note in texts:
+    budget = 60_000  # characters examined per session: a flood of long lines must stay cheap
+    for text, note in dict.fromkeys(texts):
+        text = text[: max(0, budget)]
+        budget -= len(text)
+        if not text:
+            break
         for url in URL.findall(text):
             add("url", url, note)
             try:
@@ -215,8 +230,8 @@ def analyse(store: Store, sid: str) -> dict | None:
     accepted = any(a["accepted"] for a in auth)
 
     evidence: dict[str, list[str]] = {}
-    for c in commands:
-        c["techniques"] = sorted(techniques_of(c["line"]))
+    for c, found in zip(commands, techniques_in([c["line"] for c in commands]), strict=True):
+        c["techniques"] = sorted(found)
         for tid in c["techniques"]:
             evidence.setdefault(tid, []).append(c["line"])
     tries = [a for a in auth if not a["accepted"]]

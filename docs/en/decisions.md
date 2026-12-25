@@ -21,6 +21,16 @@
 | JSON log files removed | Two copies would have made erasure unreliable. `report --format json` and the database replace them. |
 | 30-day retention | Enough to study a campaign. Extend it if you can justify it. |
 
+The choices of phase 2 (several decoys, fictional company, estimates, campaigns):
+
+| Choice | Reason |
+|---|---|
+| HAProxy between visitors and engines | It alone has an exit. Cowrie and Beelzebub stay on a closed network and still see real addresses. |
+| Signed batches rather than a message broker | One process less to run and protect; the volume does not need it. |
+| Passwords derived from a seed | The decoys agree without talking to each other, and nothing secret is in the repository. |
+| Hand-set weights rather than a trained model | There is no labelled real data. Rules can be read and argued with. |
+| "Undetermined" as a possible answer | A wrong label is worse than none. |
+
 ## Known limits
 
 **What can give the honeypot away.** The SSH library does not offer the same algorithms as OpenSSH 9.2:
@@ -41,5 +51,6 @@ limit at the provider as well.
 - No call to a real model: no key was provided.
 - No real Proxmox or libvirt host: the code was tested against simulations.
 - No exposure to the Internet: all tests ran on localhost.
+- The analyses of phase 2 on real attackers: only on simulated visitors.
 - The CI workflow has never run on GitHub: nothing has been pushed.
 - The Docker image was built and tried with Python 3.12, whereas the `Dockerfile` asks for 3.14.

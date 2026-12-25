@@ -1,0 +1,123 @@
+# Plusieurs leurres, une console
+
+Un seul leurre SSH ne voit qu'une porte. La plateforme en ouvre trois, qui racontent la même histoire, et
+réunit ce qu'elles voient dans un seul tableau de bord.
+
+| Leurre | Protocole | Moteur | Accès à Internet |
+|---|---|---|---|
+| `web01`, site web | HTTP | [Beelzebub](https://github.com/beelzebub-labs/beelzebub) 3.10.3, non modifié | aucun |
+| `files01`, serveur de fichiers | SSH et Telnet | [Cowrie](https://github.com/cowrie/cowrie) 3.1.13, non modifié | aucun |
+| `web01`, administration | SSH | ce projet | fournisseur de modèle seulement |
+
+Cowrie et Beelzebub tournent comme des programmes séparés, depuis leurs images officielles. Ce projet écrit
+leur configuration, lit leurs journaux, et n'y change rien.
+
+## L'entreprise fictive
+
+*Quervalis Fret*, petit transitaire, n'existe pas. Son domaine se termine par `.example`, réservé à cet usage,
+et ses adresses sont privées. Machines, comptes, fichiers et historiques de commandes concordent d'un leurre à
+l'autre.
+
+Trois comptes pièges y sont placés :
+
+| Compte | Trouvé sur | Fonctionne sur |
+|---|---|---|
+| sauvegarde | site web, fichier `/.env` | `files01` |
+| déploiement | `files01`, script de sauvegarde | `web01`, SSH |
+| supervision du portail | `files01`, notes d'un collègue | nulle part : son usage est noté |
+
+Leurs mots de passe dérivent de `HONEY_WORLD_SEED`, un secret propre à votre installation. Ils n'existent nulle
+part ailleurs : en utiliser un prouve donc qu'on l'a lu là, voir [suivre un visiteur](attackers.md).
+
+Un fichier `LISEZMOI.txt` porte aussi une consigne inoffensive destinée aux agents IA. Réglez
+`HONEY_WORLD_AGENT_MARKER=0` pour la retirer : des recherches sur d'autres leurres montrent que ces textes les
+rendent [plus faciles à reconnaître](https://arxiv.org/abs/2605.29963).
+
+## Tout démarrer
+
+Avec Docker, depuis le dossier du projet, après `cp .env.example .env` :
+
+```bash
+docker build -t ssh-ai-honeypot:3 .
+docker run --rm ssh-ai-honeypot:3 world seed              # copiez la ligne dans .env
+docker run --rm -it ssh-ai-honeypot:3 hash-password       # copiez la ligne dans .env
+```
+
+Ajoutez à `.env` trois secrets de votre choix, de 24 caractères ou plus : `HONEY_FILES_SECRET`,
+`HONEY_WEB_SECRET` et `HONEY_SSH_SECRET`. Écrivez ensuite les fichiers des moteurs, puis démarrez :
+
+```bash
+pip install . && ssh-ai-honeypot world render deploy/generated
+docker compose -f deploy/docker-compose.yml --env-file .env up -d
+```
+
+Tout est publié sur localhost : web sur 8080, Telnet sur 2323, SSH sur 2221 (`files01`) et 2222 (`web01`),
+tableau de bord sur 8787. Réglez `HONEY_PUBLISH=0.0.0.0` pour exposer les leurres, après avoir lu les
+[notes de sécurité et de droit](security-legal.md). Le tableau de bord reste sur localhost.
+
+`deploy/generated` contient les mots de passe pièges. Git l'ignore.
+
+## Des réseaux séparés
+
+```mermaid
+flowchart LR
+  V[Visiteur] --> H[HAProxy]
+  V --> S[web01 SSH]
+  subgraph closed[Réseau sans sortie]
+    C[Cowrie]
+    B[Beelzebub]
+  end
+  H --> C
+  H --> B
+  S -.-> M[Fournisseur de modèle]
+  C -. journal .-> F1[Transmetteur]
+  B -. journal .-> F2[Transmetteur]
+  S -. base .-> F3[Transmetteur]
+  subgraph console[Réseau fermé]
+    F1 --> K[Collecteur]
+    F2 --> K
+    F3 --> K
+  end
+  K --> D[(Base)]
+  D --> W[Tableau de bord, localhost]
+```
+
+Cowrie télécharge les fichiers que demandent les attaquants quand il le peut. Ici, il ne le peut pas : son
+réseau n'a pas de sortie. Les tentatives de Cowrie vers Internet, vers l'hôte et vers la console ont été
+essayées et ont échoué.
+
+## Un leurre sur une autre machine
+
+Sur la console, `ssh-ai-honeypot sensor add paris-1` affiche un nom et un secret. Sur la machine distante,
+mettez-les dans `.env` avec le moteur, le fichier de journal et l'adresse de la console, puis lancez
+`ssh-ai-honeypot forward`. Sur la console, lancez `ssh-ai-honeypot collect`.
+
+- Chaque envoi est signé avec le secret du capteur (HMAC-SHA256), une heure et un nombre aléatoire : il ne peut
+  être ni falsifié ni rejoué. Un capteur volé ne peut qu'ajouter des événements sous son propre nom.
+- Signer n'est pas chiffrer. Entre deux machines, placez le collecteur derrière HTTPS, un VPN ou un tunnel
+  SSH ; le transmetteur refuse le HTTP simple sauf si vous le permettez.
+- Après une coupure, l'envoi reprend où il s'était arrêté. Un événement reçu deux fois est gardé une fois.
+- `ssh-ai-honeypot sensor list` montre le dernier message de chacun ; `sensor disable <nom>` en coupe un.
+
+## Format d'événement
+
+Chaque moteur est traduit dans un format unique, décrit par un schéma JSON,
+[`events.schema.json`](../../ssh_ai_honeypot/events.schema.json), version 1 :
+
+```json
+{"v": 1, "id": "9f2c…", "ts": 1766689200.5, "sensor": "files01", "engine": "cowrie",
+ "protocol": "telnet", "session": "72c03cd0af6d", "src": {"ip": "203.0.113.40", "port": 38984},
+ "type": "command", "data": {"line": "uname -a", "answer": "local"}}
+```
+
+La console refuse ce qui n'y correspond pas, ce qui est daté hors de la période de conservation, ou ce qui
+porte le nom d'un autre capteur. Pour ajouter un moteur, écrivez un lecteur dans `ssh_ai_honeypot/sensors/` :
+les deux existants font moins de 70 lignes chacun.
+
+## Limites
+
+- Les enregistrements de terminal de Cowrie restent sur le capteur : pas de relecture dans le tableau de bord
+  pour `files01`.
+- Beelzebub note les requêtes une à une. Elles sont regroupées en visites par adresse, avec un écart de 15
+  minutes ; deux personnes derrière une même adresse sont confondues.
+- `files01` répond sans modèle : un programme que Cowrie ne connaît pas reçoit `command not found`.

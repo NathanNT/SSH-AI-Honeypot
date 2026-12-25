@@ -15,6 +15,12 @@ quelques mots de passe, répond à leurs commandes et enregistre tout pour que v
   derrière une politique fixe.
 - **Tableau de bord privé.** Sessions en direct, relecture du terminal, identifiants, carte, coûts, et un
   rapport par session : intention, techniques MITRE ATT&CK, indicateurs de compromission.
+- **Plusieurs leurres, une seule histoire.** Des leurres SSH, Telnet et web partagent une entreprise fictive. Les
+  comptes pièges trouvés sur l'un fonctionnent sur un autre : on peut suivre le parcours d'un visiteur. Telnet et
+  web s'appuient sur [Cowrie](https://github.com/cowrie/cowrie) et
+  [Beelzebub](https://github.com/beelzebub-labs/beelzebub).
+- **Qui et quoi.** Une estimation « script, personne ou agent IA », avec ses preuves. Des campagnes, exportées en
+  STIX 2.1 et Sigma.
 
 ![Vue d'ensemble du tableau de bord avec des données de démonstration](docs/images/dashboard.jpg)
 
@@ -51,6 +57,8 @@ avant de rendre le leurre accessible depuis Internet.
 | [Architecture](docs/fr/architecture.md) | [Architecture](docs/en/architecture.md) |
 | [Étude des modèles](docs/fr/model-study.md) | [Model study](docs/en/model-study.md) |
 | [Isolation de la VM](docs/fr/vm-isolation.md) | [VM isolation](docs/en/vm-isolation.md) |
+| [Plusieurs leurres, une console](docs/fr/platform.md) | [Several decoys, one console](docs/en/platform.md) |
+| [Attaquants et comparaisons](docs/fr/attackers.md) | [Attackers and experiments](docs/en/attackers.md) |
 | [Tableau de bord](docs/fr/dashboard.md) | [Dashboard](docs/en/dashboard.md) |
 | [Sécurité et droit](docs/fr/security-legal.md) | [Security and legal notes](docs/en/security-legal.md) |
 | [Réutilisation et crédits](docs/fr/reuse.md) | [Reuse and credits](docs/en/reuse.md) |

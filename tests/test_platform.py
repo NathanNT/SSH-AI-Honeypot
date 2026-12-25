@@ -426,3 +426,27 @@ def test_commands(monkeypatch, tmp_path, capsys):
     assert main(["sensor", "list"]) == 0 and "never" in capsys.readouterr().out
     assert main(["sensor", "add", "local"]) == 2
     assert main(["campaign"]) == 0 and main(["campaign", "C-none"]) == 2
+
+
+def test_hostile_sessions_do_not_slow_the_analyses(store):
+    lines = [
+        "enable " * 570,
+        "a" * 3990,
+        ";" * 3990,
+        "\n" * 3990,
+        "sl " * 1300,
+        "http://" * 570,
+        "&&" * 1990,
+    ]
+    with store.group():
+        for n, line in enumerate(lines):
+            store.open_session(f"h{n}", f"10.0.0.{n}", 1)
+            for i in range(150):
+                store.add_command(f"h{n}", "shell", f"{line}{i}", 0, "local", 1, "")
+    for n in range(len(lines)):
+        began = time.time()
+        classify(store, f"h{n}")
+        assert time.time() - began < 1, lines[n][:9]
+    began = time.time()
+    campaigns(store)
+    assert time.time() - began < 6

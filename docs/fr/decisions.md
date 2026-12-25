@@ -21,6 +21,16 @@
 | Fichiers de journal JSON supprimés | Deux copies auraient rendu l'effacement peu fiable. `report --format json` et la base les remplacent. |
 | Conservation de 30 jours | Assez pour étudier une campagne. Allongez-la si vous pouvez le justifier. |
 
+Les choix de la phase 2 (plusieurs leurres, entreprise fictive, estimations, campagnes) :
+
+| Choix | Raison |
+|---|---|
+| HAProxy entre les visiteurs et les moteurs | Lui seul a une sortie. Cowrie et Beelzebub restent sur un réseau fermé et voient quand même les vraies adresses. |
+| Des envois signés plutôt qu'un courtier de messages | Un processus de moins à faire tourner et à protéger ; le volume n'en demande pas. |
+| Mots de passe dérivés d'une graine | Les leurres s'accordent sans se parler, et rien de secret n'est dans le dépôt. |
+| Des poids fixés à la main plutôt qu'un modèle entraîné | Il n'existe pas de données réelles étiquetées. Des règles se lisent et se discutent. |
+| « Indéterminé » comme réponse possible | Une fausse étiquette est pire que pas d'étiquette. |
+
 ## Limites connues
 
 **Ce qui peut trahir le leurre.** La bibliothèque SSH ne propose pas les mêmes algorithmes qu'OpenSSH 9.2 :
@@ -42,5 +52,6 @@ enregistrées, pas le contenu.
 - Aucun appel à un vrai modèle : aucune clé n'a été fournie.
 - Aucun vrai hôte Proxmox ou libvirt : le code a été testé contre des simulations.
 - Aucune exposition à Internet : tous les essais ont eu lieu sur localhost.
+- Les analyses de la phase 2 sur de vrais attaquants : seulement sur des visiteurs simulés.
 - Le workflow de CI n'a jamais tourné sur GitHub : rien n'a été poussé.
 - L'image Docker a été construite et essayée avec Python 3.12, alors que le `Dockerfile` demande la 3.14.

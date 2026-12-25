@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -157,16 +158,18 @@ class Dashboard:
         handlers = {404: self.not_found}
         self.app = Shield(Starlette(routes=routes, exception_handlers=handlers), self)
 
+        self.grouping = threading.Lock()
         self.known: tuple[float, list[dict]] = (0.0, [])
 
     # --- helpers
     def all_campaigns(self) -> list[dict]:
-        """Grouping reads every session: the result is kept for half a minute."""
-        made, found = self.known
-        if time.monotonic() - made > 30 or not made:
-            found = campaigns(self.store)
-            self.known = (time.monotonic(), found)
-        return found
+        """Grouping reads every session: one calculation at a time, kept for a minute."""
+        with self.grouping:
+            made, found = self.known
+            if time.monotonic() - made > 60 or not made:
+                found = campaigns(self.store)
+                self.known = (time.monotonic(), found)
+            return found
 
     def lang(self, request: Request) -> str:
         choice = request.cookies.get("lang", "")

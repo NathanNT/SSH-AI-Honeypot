@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from functools import lru_cache
 from itertools import pairwise
 from statistics import median
 
@@ -24,7 +25,7 @@ KNOWN = set(BIN_NAMES) | set(SBIN_NAMES) | set(BUILTINS)
 BANNERS = re.compile(r"echo\s+['\"]?(?:={2,}|-{3,}|#{2,}|\[\+\]|\*{3,})")
 CAREFUL = re.compile(r"2>\s*(?:/dev/null|&1)|\|\|\s*(?:true|echo)\b|\|\s*head\b|--no-pager")
 COMMENT = re.compile(r"(?:^|\s)#\s+[A-Za-z]{3,}(?:\s+\w+){2,}")
-BOT = re.compile(r"busybox\s+[A-Z]{4,}|/bin/\./|chmod\s+777\s|uname -s -v -n|echo -e ['\"]?\\x|\benable\b.*\bsystem\b|cat /proc/cpuinfo \| grep (?:name|model)", re.I)  # fmt: skip
+BOT = re.compile(r"busybox\s+[A-Z]{4,}|/bin/\./|chmod\s+777\s|uname -s -v -n|echo -e ['\"]?\\x|\benable\b.{0,40}\bsystem\b|cat /proc/cpuinfo \| grep (?:name|model)", re.I)  # fmt: skip
 CLIENTS = re.compile(r"SSH-2\.0-(?:Go|libssh|paramiko|AsyncSSH|JSCH|Nmap)|python-requests|Go-http-client|zgrab|masscan|sqlmap|nikto|curl/", re.I)  # fmt: skip
 
 
@@ -46,7 +47,11 @@ def edits(a: str, b: str) -> int:
 
 
 def typo(line: str) -> bool:
-    word = re.split(r"[\s;|&]", line.strip(), maxsplit=1)[0]
+    return misspelled(re.split(r"[\s;|&]", line.strip()[:200], maxsplit=1)[0])
+
+
+@lru_cache(maxsize=4096)
+def misspelled(word: str) -> bool:
     if not 2 <= len(word) <= 12 or word in KNOWN or not word.isalpha():
         return False
     return any(edits(word, k) == 1 for k in KNOWN if len(k) > 1)
@@ -65,7 +70,7 @@ def features(store: Store, sid: str) -> dict:
     s = store.one("SELECT * FROM sessions WHERE id=?", (sid,)) or {}
     commands = store.rows("SELECT ts,line,status,duration_ms,mode FROM commands WHERE session_id=? ORDER BY ts,id LIMIT 300", (sid,))  # fmt: skip
     frames = store.rows("SELECT t,data FROM frames WHERE session_id=? ORDER BY id LIMIT 4000", (sid,))  # fmt: skip
-    lines = [c["line"] for c in commands]
+    lines = [c["line"][:1000] for c in commands]
     pauses = [
         max(0.0, b["ts"] - a["ts"] - (a["duration_ms"] or 0) / 1000) for a, b in pairwise(commands)
     ]
@@ -75,7 +80,7 @@ def features(store: Store, sid: str) -> dict:
         twins = store.one(
             "SELECT COUNT(DISTINCT s.ip) AS n FROM commands c JOIN sessions s ON s.id=c.session_id "
             "WHERE c.line=? AND s.ip!=? AND length(c.line)>25",
-            (max(lines, key=len), s.get("ip")),
+            (max((c["line"] for c in commands), key=len), s.get("ip")),
         )["n"]
     n = max(1, len(lines))
     return {

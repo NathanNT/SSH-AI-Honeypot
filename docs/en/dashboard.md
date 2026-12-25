@@ -12,13 +12,19 @@ ssh-ai-honeypot dashboard     # http://127.0.0.1:8787
 | Overview | sessions in progress, activity over 24 hours, who answered the commands, map, most typed commands |
 | Sessions | search by address, account or command |
 | A session | replay, techniques, indicators, commands with their output, login attempts, VM decisions, export |
+| Journeys | visitors followed from one decoy to another |
+| Campaigns | groups of similar sessions, timeline, exports |
 | Credentials | most tried passwords, accounts and pairs |
 | AI answers | latency (p50, p95), tokens and cost per model, caps, latest failures |
+| Comparison | model groups compared on real visitors |
 | VM pass-through | every decision and its reason |
-| Data | retention, erasure of an address, deletion of the demo |
+| Data | sensors, retention, erasure of an address, deletion of the demo |
 
 A session in progress is followed live. The replay shortens pauses longer than two seconds.
 The language button switches between French and English.
+
+The pages *Journeys*, *Campaigns* and *Comparison*, and the "Who is it?" estimate, are explained in
+[attackers and experiments](attackers.md).
 
 ## Session report
 

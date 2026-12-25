@@ -13,7 +13,7 @@ import time
 from collections import Counter, defaultdict
 
 from .actors import classify
-from .analysis import URL, analyse, techniques_of
+from .analysis import URL, analyse, techniques_in
 from .journeys import links
 from .store import Store
 
@@ -21,6 +21,7 @@ SIMILAR = 0.6
 MIN_SHINGLES = 3
 STRONG = ("ssh-key", "hash", "wallet", "url")
 MAX_SESSIONS = 5000
+MAX_PIECES = 300
 
 
 def skeleton(line: str) -> str:
@@ -34,14 +35,10 @@ def skeleton(line: str) -> str:
 
 
 def shingles(lines: list[str]) -> frozenset[str]:
-    """Set of simple commands, without order: robust to a step added or skipped."""
-    out = set()
-    for line in lines[:200]:
-        for piece in re.split(r"&&|\|\||[;\n]", line):
-            text = skeleton(piece)
-            if len(text) > 2:
-                out.add(text)
-    return frozenset(out)
+    """Set of simple commands, without order: robust to a step added or skipped. Bounded work."""
+    pieces = {p.strip() for line in lines[:200] for p in re.split(r"&&|\|\||[;\n]", line[:2000])}
+    texts = (skeleton(p) for p in sorted(pieces)[:MAX_PIECES])
+    return frozenset(t for t in texts if len(t) > 2)
 
 
 COMMON = shingles(["cat /etc/hosts", "netstat -tlnp", "df -h", "history", "sudo -l", "cat /etc/crontab", "cd ..", "ls", "ls -la", "id", "whoami", "pwd", "uname -a", "exit", "w", "ps aux", "cat /etc/passwd", "GET /", "GET /robots.txt", "GET /favicon.ico"])  # fmt: skip
@@ -132,7 +129,8 @@ def describe(store, sessions, groups, lines, markers) -> dict:
     ids = {s["id"] for s in sessions}
     shared = Counter(m for s in sessions for m in markers[s["id"]])
     reasons = Counter(kind for pair, (kind, _d) in groups.reasons.items() if pair <= ids)
-    pieces = Counter(p for s in sessions for p in shingles(lines[s["id"]]) - COMMON)
+    wanted = {s["id"]: shingles(lines[s["id"]]) - COMMON for s in sessions}
+    pieces = Counter(p for s in sessions for p in wanted[s["id"]])
     # The name depends on what is characteristic, so that it stays the same as the campaign grows.
     anchors = [f"{k}:{v}" for (k, v), n in shared.most_common() if n > 1][:1] or [p for p, _ in pieces.most_common(1)] or [sessions[0]["id"]]  # fmt: skip
     if "lure" in reasons and not any(n > 1 for n in shared.values()):
@@ -140,7 +138,7 @@ def describe(store, sessions, groups, lines, markers) -> dict:
     severity = min((s["severity"] for s in sessions), key=("high", "medium", "low").index)
     techniques: Counter = Counter()
     for s in sessions:
-        techniques.update({t for line in lines[s["id"]] for t in techniques_of(line)})
+        techniques.update(frozenset().union(*techniques_in(lines[s["id"]])))
     kinds = Counter(classify(store, s["id"])["kind"] for s in sessions[-60:])
     return {
         "id": "C-" + hashlib.sha256(anchors[0].encode("utf-8", "replace")).hexdigest()[:8],

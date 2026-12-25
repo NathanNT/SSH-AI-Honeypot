@@ -13,6 +13,9 @@ venv/
 .env.*
 !.env.example
 
+# Decoy passwords and engine files written by "world render"
+deploy/generated/
+
 # Runtime data: attacker logs, host keys, benchmark results
 data/
 logs/

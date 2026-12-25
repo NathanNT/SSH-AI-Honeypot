@@ -12,13 +12,19 @@ ssh-ai-honeypot dashboard     # http://127.0.0.1:8787
 | Vue d'ensemble | sessions en cours, activité sur 24 heures, qui a répondu aux commandes, carte, commandes les plus tapées |
 | Sessions | recherche par adresse, compte ou commande |
 | Une session | relecture, techniques, indicateurs, commandes et leur sortie, connexions tentées, décisions de VM, export |
+| Parcours | visiteurs suivis d'un leurre à l'autre |
+| Campagnes | groupes de sessions semblables, chronologie, exports |
 | Identifiants | mots de passe, comptes et couples les plus essayés |
 | Réponses IA | latence (p50, p95), jetons et coût par modèle, plafonds, derniers échecs |
+| Comparaison | groupes de modèles comparés sur de vrais visiteurs |
 | Passages en VM | chaque décision et son motif |
-| Données | conservation, effacement d'une adresse, suppression de la démonstration |
+| Données | capteurs, conservation, effacement d'une adresse, suppression de la démonstration |
 
 Une session en cours est suivie en direct. La relecture raccourcit les pauses de plus de deux secondes.
 Le bouton de langue passe du français à l'anglais.
+
+Les pages *Parcours*, *Campagnes* et *Comparaison*, ainsi que l'estimation « Qui est-ce ? », sont expliquées
+dans [attaquants et comparaisons](attackers.md).
 
 ## Rapport de session
 
