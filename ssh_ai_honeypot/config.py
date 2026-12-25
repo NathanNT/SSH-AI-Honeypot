@@ -104,7 +104,9 @@ class Settings:
     proxmox_node: str = _env("HONEY_PROXMOX_NODE", "")
     proxmox_vmid: int = _env("HONEY_PROXMOX_VMID", 0, int)
     proxmox_token_id: str = _env("HONEY_PROXMOX_TOKEN_ID", "")
-    proxmox_token_secret: str = _env("HONEY_PROXMOX_TOKEN_SECRET", "")
+    proxmox_token_secret: str = field(
+        default="", repr=False, metadata={"env": "HONEY_PROXMOX_TOKEN_SECRET", "kind": str}
+    )
     proxmox_ca_file: str = _env("HONEY_PROXMOX_CA_FILE", "")
     libvirt_uri: str = _env("HONEY_LIBVIRT_URI", "qemu:///system")
     libvirt_domain: str = _env("HONEY_LIBVIRT_DOMAIN", "")
@@ -118,6 +120,27 @@ class Settings:
     dash_allowed_hosts: str = _env("HONEY_DASH_ALLOWED_HOSTS", "")
     dash_secure_cookie: bool = _env("HONEY_DASH_SECURE_COOKIE", False, bool)
     dash_lang: str = _env("HONEY_DASH_LANG", "fr")
+
+    # --- Fictional company shared by all decoys (off without a seed)
+    world_seed: str = field(
+        default="", repr=False, metadata={"env": "HONEY_WORLD_SEED", "kind": str}
+    )
+    world_host: str = _env("HONEY_WORLD_HOST", "web01")
+    world_marker: bool = _env("HONEY_WORLD_AGENT_MARKER", True, bool)
+
+    # --- Several sensors, one console
+    collector_host: str = _env("HONEY_COLLECTOR_HOST", "127.0.0.1")
+    collector_port: int = _env("HONEY_COLLECTOR_PORT", 8789, int)
+    collector_allow_remote: bool = _env("HONEY_COLLECTOR_ALLOW_REMOTE", False, bool)
+    sensor_name: str = _env("HONEY_SENSOR_NAME", "")
+    sensor_secret: str = field(
+        default="", repr=False, metadata={"env": "HONEY_SENSOR_SECRET", "kind": str}
+    )
+    sensor_engine: str = _env("HONEY_SENSOR_ENGINE", "")  # cowrie | beelzebub | native
+    sensor_source: str = _env("HONEY_SENSOR_SOURCE", "")
+    sensor_state: str = _env("HONEY_SENSOR_STATE", "data/forward.json")
+    console_url: str = _env("HONEY_CONSOLE_URL", "http://127.0.0.1:8789")
+    console_allow_http: bool = _env("HONEY_CONSOLE_ALLOW_HTTP", False, bool)
 
     # Provider keys and base URLs. repr=False keeps them out of logs and tracebacks.
     secrets: Mapping[str, str] = field(default_factory=dict, repr=False)

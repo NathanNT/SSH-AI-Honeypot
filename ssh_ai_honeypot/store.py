@@ -12,6 +12,7 @@ import os
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .config import Settings
@@ -61,8 +62,28 @@ CREATE TABLE IF NOT EXISTS spend(
 CREATE TABLE IF NOT EXISTS ai_cache(
   key TEXT PRIMARY KEY, output TEXT NOT NULL, status INTEGER NOT NULL, model TEXT,
   created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS sensors(
+  name TEXT PRIMARY KEY, secret TEXT NOT NULL, created REAL NOT NULL, last_seen REAL,
+  received INTEGER NOT NULL DEFAULT 0, rejected INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS seen_events(id TEXT PRIMARY KEY, ts REAL NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS lure_uses(
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  ts REAL NOT NULL, lure TEXT NOT NULL, action TEXT NOT NULL, detail TEXT);
+CREATE INDEX IF NOT EXISTS lure_session ON lure_uses(session_id);
+CREATE INDEX IF NOT EXISTS lure_name ON lure_uses(lure);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+# Columns added after version 2.0: existing databases are upgraded in place.
+ADDED = {
+    "sessions": {
+        "sensor": "TEXT NOT NULL DEFAULT 'local'",
+        "engine": "TEXT NOT NULL DEFAULT 'native'",
+        "protocol": "TEXT NOT NULL DEFAULT 'ssh'",
+        "host": "TEXT",
+        "arm": "TEXT",
+        "label": "TEXT",  # true nature of a simulated session, for measuring errors
+    }
+}
 MAX_FIELD = 4000
 MAX_OUTPUT = 20000
 
@@ -82,6 +103,7 @@ class Store:
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        self.grouped = 0
         self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
         self.db.row_factory = sqlite3.Row
         with self.lock:
@@ -90,6 +112,11 @@ class Store:
             self.db.execute("PRAGMA foreign_keys=ON")
             self.db.execute("PRAGMA secure_delete=ON")  # deleted personal data is overwritten
             self.db.executescript(SCHEMA)
+            for table, columns in ADDED.items():
+                present = {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}
+                for name, kind in columns.items():
+                    if name not in present:
+                        self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
             self.db.commit()
         if self.path != ":memory:" and os.name == "posix":
             os.chmod(self.path, 0o600)
@@ -107,8 +134,24 @@ class Store:
     def write(self, sql: str, args=()) -> int:
         with self.lock:
             cur = self.db.execute(sql, args)
-            self.db.commit()
+            if not self.grouped:
+                self.db.commit()
             return cur.lastrowid if cur.rowcount != 0 else 0
+
+    @contextmanager
+    def group(self):
+        """Several writes in one transaction: all of them, or none."""
+        with self.lock:
+            self.grouped += 1
+            try:
+                yield
+            except BaseException:
+                self.db.rollback()
+                raise
+            else:
+                self.db.commit()
+            finally:
+                self.grouped -= 1
 
     def rows(self, sql: str, args=()) -> list[dict]:
         with self.lock:
@@ -150,7 +193,8 @@ class Store:
     def open_session(self, sid: str, ip: str, port: int, geo: dict | None = None, **extra) -> None:
         geo = geo or {}
         self.write(
-            "INSERT INTO sessions(id,started,ip,port,country,city,lat,lon,demo) VALUES(?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO sessions(id,started,ip,port,country,city,lat,lon,demo,sensor,engine,protocol,host,arm,label) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 sid,
                 extra.get("started") or time.time(),
@@ -161,11 +205,27 @@ class Store:
                 geo.get("lat"),
                 geo.get("lon"),
                 int(extra.get("demo", 0)),
+                extra.get("sensor", "local"),
+                extra.get("engine", "native"),
+                extra.get("protocol", "ssh"),
+                clip(extra.get("host"), 100),
+                clip(extra.get("arm"), 200),
+                extra.get("label"),
             ),
         )
 
     def update_session(self, sid: str, **values) -> None:
-        allowed = {"client", "hassh", "username", "mode", "end_reason", "ended"}
+        allowed = {
+            "client",
+            "hassh",
+            "username",
+            "mode",
+            "end_reason",
+            "ended",
+            "host",
+            "arm",
+            "label",
+        }
         items = {k: clip(v, 300) if isinstance(v, str) else v for k, v in values.items() if k in allowed}  # fmt: skip
         if items:
             sets = ",".join(f"{k}=?" for k in items)
@@ -197,7 +257,8 @@ class Store:
                 "INSERT INTO frames(session_id,t,kind,data) VALUES(?,?,?,?)",
                 [(sid, t, kind, clip(data, 65536)) for t, kind, data in frames],
             )
-            self.db.commit()
+            if not self.grouped:
+                self.db.commit()
 
     def add_event(self, sid, kind, value, detail=None, ts=None) -> None:
         self.write(
@@ -211,6 +272,12 @@ class Store:
             (sid, ts or time.time(), stage, clip(command), int(allowed), rule, clip(reason, 300), exit, duration_ms, bytes),
         )  # fmt: skip
 
+    def add_lure_use(self, sid, lure, action, detail=None, ts=None) -> None:
+        self.write(
+            "INSERT INTO lure_uses(session_id,ts,lure,action,detail) VALUES(?,?,?,?,?)",
+            (sid, ts or time.time(), lure, action, clip(detail, 500)),
+        )
+
     # --- spending
     def add_spend(self, scopes: list[str], amount: float, day: str) -> None:
         with self.lock:
@@ -218,7 +285,8 @@ class Store:
                 "INSERT INTO spend VALUES(?,?,?) ON CONFLICT(day,scope) DO UPDATE SET amount=amount+excluded.amount",
                 [(day, scope, amount) for scope in scopes],
             )
-            self.db.commit()
+            if not self.grouped:
+                self.db.commit()
 
     def spent(self, scope: str, prefix: str) -> float:
         """Total for a day ('2026-12-25') or a month ('2026-12')."""
@@ -251,6 +319,7 @@ class Store:
             day = time.strftime("%Y-%m-%d", time.gmtime(limit))
             # Per-IP counters are personal data; global totals are not and stay for the accounts.
             self.db.execute("DELETE FROM spend WHERE scope!='global' AND day<?", (day,))
+            self.db.execute("DELETE FROM seen_events WHERE ts<?", (limit,))
             self.db.execute(
                 "DELETE FROM ai_cache WHERE created<?", (now - self.settings.ai_cache_ttl,)
             )

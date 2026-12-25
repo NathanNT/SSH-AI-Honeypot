@@ -16,6 +16,7 @@ dependencies = [
   "uvicorn>=0.40,<1",
   "jinja2>=3.1.6,<4",
   "python-multipart>=0.0.20",
+  "jsonschema>=4.23,<5",
 ]
 
 [project.optional-dependencies]
@@ -32,6 +33,7 @@ version = { attr = "ssh_ai_honeypot.__version__" }
 include = ["ssh_ai_honeypot*"]
 
 [tool.setuptools.package-data]
+"ssh_ai_honeypot" = ["*.json"]
 "ssh_ai_honeypot.ai" = ["*.json"]
 "ssh_ai_honeypot.dashboard" = ["templates/*", "static/*"]
 

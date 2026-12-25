@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssh-ai-honeypot.invalid/schema/event/1",
+  "title": "Sensor event, version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "id", "ts", "sensor", "engine", "protocol", "session", "src", "type", "data"],
+  "properties": {
+    "v": {"const": 1},
+    "id": {"type": "string", "pattern": "^[0-9a-f]{32}$", "description": "Same event, same id: sending twice is harmless"},
+    "ts": {"type": "number", "minimum": 0, "description": "Unix time in seconds, UTC"},
+    "sensor": {"$ref": "#/$defs/name"},
+    "engine": {"enum": ["native", "cowrie", "beelzebub", "simulator"]},
+    "protocol": {"enum": ["ssh", "telnet", "http"]},
+    "session": {"type": "string", "minLength": 1, "maxLength": 80, "description": "Unique within the sensor"},
+    "src": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ip"],
+      "properties": {
+        "ip": {"type": "string", "minLength": 2, "maxLength": 45},
+        "port": {"type": "integer", "minimum": 0, "maximum": 65535}
+      }
+    },
+    "type": {"enum": ["session.start", "session.end", "client", "auth", "command", "request", "output", "file", "tunnel", "persistence", "answer", "decision"]},
+    "data": {"type": "object"}
+  },
+  "allOf": [
+    {"if": {"properties": {"type": {"const": "session.start"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/start"}}}},
+    {"if": {"properties": {"type": {"const": "session.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/end"}}}},
+    {"if": {"properties": {"type": {"const": "client"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/client"}}}},
+    {"if": {"properties": {"type": {"const": "auth"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/auth"}}}},
+    {"if": {"properties": {"type": {"const": "command"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/command"}}}},
+    {"if": {"properties": {"type": {"const": "request"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/request"}}}},
+    {"if": {"properties": {"type": {"const": "output"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/output"}}}},
+    {"if": {"properties": {"type": {"const": "file"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/file"}}}},
+    {"if": {"properties": {"type": {"const": "tunnel"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/tunnel"}}}},
+    {"if": {"properties": {"type": {"const": "persistence"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/persistence"}}}},
+    {"if": {"properties": {"type": {"const": "answer"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/answer"}}}},
+    {"if": {"properties": {"type": {"const": "decision"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/decision"}}}}
+  ],
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"},
+    "short": {"type": ["string", "null"], "maxLength": 500},
+    "text": {"type": ["string", "null"], "maxLength": 20000},
+    "ms": {"type": ["number", "null"], "minimum": 0},
+    "start": {"type": "object", "additionalProperties": false, "properties": {"host": {"$ref": "#/$defs/short"}, "arm": {"$ref": "#/$defs/short"}}},
+    "end": {"type": "object", "additionalProperties": false, "properties": {"reason": {"$ref": "#/$defs/short"}}},
+    "client": {"type": "object", "additionalProperties": false, "properties": {"version": {"$ref": "#/$defs/short"}, "hassh": {"$ref": "#/$defs/short"}}},
+    "auth": {
+      "type": "object", "additionalProperties": false, "required": ["method", "username", "accepted"],
+      "properties": {
+        "method": {"enum": ["password", "publickey", "form"]}, "username": {"$ref": "#/$defs/short"},
+        "password": {"$ref": "#/$defs/short"}, "fingerprint": {"$ref": "#/$defs/short"}, "accepted": {"type": "boolean"}
+      }
+    },
+    "command": {
+      "type": "object", "additionalProperties": false, "required": ["line"],
+      "properties": {
+        "line": {"type": "string", "maxLength": 20000}, "output": {"$ref": "#/$defs/text"}, "mode": {"enum": ["shell", "exec"]},
+        "status": {"type": ["integer", "null"]}, "duration_ms": {"$ref": "#/$defs/ms"},
+        "answer": {"enum": ["local", "cache", "model", "sandbox", "fallback"]}
+      }
+    },
+    "request": {
+      "type": "object", "additionalProperties": false, "required": ["method", "path"],
+      "properties": {
+        "method": {"type": "string", "maxLength": 20}, "path": {"type": "string", "maxLength": 4000}, "host": {"$ref": "#/$defs/short"},
+        "user_agent": {"$ref": "#/$defs/short"}, "body": {"$ref": "#/$defs/text"}, "status": {"type": ["integer", "null"]}
+      }
+    },
+    "output": {
+      "type": "object", "additionalProperties": false, "required": ["t", "text"],
+      "properties": {"t": {"type": "number", "minimum": 0}, "text": {"type": "string", "maxLength": 65536}, "kind": {"enum": ["o", "i"]}}
+    },
+    "file": {
+      "type": "object", "additionalProperties": false, "required": ["direction"],
+      "properties": {
+        "direction": {"enum": ["download", "upload", "execute"]}, "url": {"$ref": "#/$defs/text"}, "name": {"$ref": "#/$defs/short"},
+        "sha256": {"$ref": "#/$defs/short"}, "size": {"type": ["integer", "null"], "minimum": 0}, "tool": {"$ref": "#/$defs/short"}
+      }
+    },
+    "tunnel": {"type": "object", "additionalProperties": false, "required": ["destination"], "properties": {"destination": {"$ref": "#/$defs/short"}}},
+    "persistence": {
+      "type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {"kind": {"enum": ["crontab", "account", "credential"]}, "value": {"$ref": "#/$defs/text"}, "note": {"$ref": "#/$defs/short"}}
+    },
+    "answer": {
+      "type": "object", "additionalProperties": false, "required": ["command", "source"],
+      "properties": {
+        "command": {"type": "string", "maxLength": 20000}, "source": {"$ref": "#/$defs/short"}, "model": {"$ref": "#/$defs/short"},
+        "ttft_ms": {"$ref": "#/$defs/ms"}, "total_ms": {"$ref": "#/$defs/ms"},
+        "tokens": {"type": ["array", "null"], "items": {"type": ["integer", "null"]}, "minItems": 3, "maxItems": 3},
+        "cost": {"type": ["number", "null"], "minimum": 0}, "error": {"$ref": "#/$defs/short"}
+      }
+    },
+    "decision": {
+      "type": "object", "additionalProperties": false, "required": ["stage", "command", "allowed", "reason"],
+      "properties": {
+        "stage": {"enum": ["eligibility", "proposal", "execution", "isolation"]}, "command": {"type": "string", "maxLength": 20000},
+        "allowed": {"type": "boolean"}, "rule": {"$ref": "#/$defs/short"}, "reason": {"type": "string", "maxLength": 500},
+        "exit": {"type": ["integer", "null"]}, "duration_ms": {"$ref": "#/$defs/ms"}, "bytes": {"type": ["integer", "null"], "minimum": 0}
+      }
+    }
+  }
+}

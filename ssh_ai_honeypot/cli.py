@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import secrets
 import sys
+import time
+from pathlib import Path
 
 from . import __version__
 from .config import ConfigError, Settings
@@ -18,6 +21,16 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("dashboard", help="run the private dashboard")
     sub.add_parser("hash-password", help="create HONEY_DASH_PASSWORD_HASH")
     sub.add_parser("check-config", help="validate the settings and list the usable models")
+    sub.add_parser("collect", help="receive the events of remote sensors")
+    sub.add_parser("forward", help="send this sensor's events to the console")
+    sensor = sub.add_parser("sensor", help="list the sensors, or add, disable one")
+    sensor.add_argument("action", choices=("list", "add", "disable"))
+    sensor.add_argument("name", nargs="?", default="")
+    world = sub.add_parser(
+        "world", help="show the planted accounts, or write the other engines' files"
+    )
+    world.add_argument("action", choices=("show", "render", "seed"))
+    world.add_argument("folder", nargs="?", default="deploy/generated")
     sub.add_parser("check-isolation", help="run the sandbox isolation checks, then stop")
     demo = sub.add_parser("demo", help="add invented sessions to the database")
     demo.add_argument("--count", type=int, default=60)
@@ -76,6 +89,19 @@ def run(args) -> int:
             print(f"skipped  {note}")
         print(f"sandbox  {settings.sandbox_backend if settings.sandbox_enabled else 'off'}")
         return 0
+    if args.command == "world":
+        return manage_world(settings, args.action, args.folder)
+    if args.command == "collect":
+        from .collector import run as run_collector
+        from .world import from_settings as world_from_settings
+
+        run_collector(settings, world_from_settings(settings))
+        return 0
+    if args.command == "forward":
+        from .forward import Forwarder
+
+        Forwarder(settings).run()
+        return 0
     if args.command == "check-isolation":
         return check_isolation(settings)
 
@@ -88,6 +114,8 @@ def run(args) -> int:
 
             done = store.delete_demo() if args.remove else seed(store, settings, args.count)
             print(f"{done} demo sessions {'deleted' if args.remove else 'added'} ({store.path})")
+        elif args.command == "sensor":
+            manage_sensor(store, args.action, args.name)
         elif args.command == "purge":
             print(f"{store.purge()} sessions deleted (older than {settings.retention_days} days)")
         elif args.command == "forget":
@@ -109,6 +137,44 @@ def run(args) -> int:
         return 0
     finally:
         store.close()
+
+
+def manage_world(settings: Settings, action: str, folder: str) -> int:
+    from .world import from_settings
+    from .world.render import render
+
+    if action == "seed":
+        print("HONEY_WORLD_SEED=" + secrets.token_hex(16))
+        return 0
+    world = from_settings(settings)
+    if world is None:
+        raise ConfigError("set HONEY_WORLD_SEED first (ssh-ai-honeypot world seed)")
+    if action == "render":
+        for path in render(world, Path(folder)):
+            print(path)
+        return 0
+    for lure in world.lures.values():
+        where = ", ".join(f"{host}:{path}" for host, path in lure.planted)
+        print(
+            f"{lure.id}: {lure.username} / {lure.password}\n  planted on {where}\n  valid on {', '.join(lure.works_on)}"
+        )
+    print(f"agent-marker: {world.marker_command if settings.world_marker else 'off'}")
+    return 0
+
+
+def manage_sensor(store, action: str, name: str) -> None:
+    from .collector import add_sensor
+
+    if action == "add":
+        print(f"HONEY_SENSOR_NAME={name}\nHONEY_SENSOR_SECRET={add_sensor(store, name)}")
+    elif action == "disable":
+        store.write("UPDATE sensors SET enabled=0 WHERE name=?", (name,))
+        print(f"{name}: disabled")
+    else:
+        for s in store.rows("SELECT * FROM sensors ORDER BY name"):
+            seen = time.strftime("%Y-%m-%d %H:%M", time.gmtime(s["last_seen"])) if s["last_seen"] else "never"  # fmt: skip
+            state = "active" if s["enabled"] else "disabled"
+            print(f"{s['name']:<24} {state:<9} last seen {seen}, {s['received']} events, {s['rejected']} refused")  # fmt: skip
 
 
 def check_isolation(settings: Settings) -> int:
