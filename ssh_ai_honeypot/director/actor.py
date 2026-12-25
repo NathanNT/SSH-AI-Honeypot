@@ -5,7 +5,10 @@ Nothing here waits. A director that is slow, wrong or absent leaves the decor as
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import os
 import shlex
 import threading
 from types import SimpleNamespace
@@ -23,9 +26,11 @@ class Wings:
     def __init__(self, settings: Settings, store: Store, persona):
         self.settings, self.store, self.persona = settings, store, persona
         self.ledger = Ledger(store)
+        # In memory only: the database cannot be used to find an address again, even a truncated one.
+        self.key = os.urandom(32)
 
     def unit(self, ip: str) -> str:
-        return self.store.ip_scope(ip_unit(ip))
+        return hmac.new(self.key, ip_unit(ip).encode(), hashlib.sha256).hexdigest()[:24]
 
     def refresh(self, vfs: Vfs, ip: str) -> None:
         """Before each command: move to the last published version, if it still fits."""
@@ -36,6 +41,7 @@ class Wings:
             if wanted == current:
                 return
             if not wanted:
+                self.leave(vfs)
                 vfs.stage, vfs.prepared = None, {}
                 return
             row = self.ledger.published(unit)
@@ -52,7 +58,17 @@ class Wings:
             return
 
     @staticmethod
-    def install(vfs: Vfs, stage: Stage) -> None:
+    def leave(vfs: Vfs) -> None:
+        """Take back the accounts that the current version added to the visitor's own file."""
+        mine = vfs.overlay.get("/etc/passwd")
+        if mine and vfs.stage and mine.origin != "attacker":
+            gone = tuple(f"{login}:x:10" for login in vfs.stage.scene.users)
+            kept = [x for x in mine.content.splitlines() if not (gone and x.startswith(gone))]
+            mine.content = "\n".join(kept) + "\n"
+
+    @classmethod
+    def install(cls, vfs: Vfs, stage: Stage) -> None:
+        cls.leave(vfs)
         vfs.stage, vfs.prepared = stage, stage.nodes
         # The account used to log in was added to this visitor's own copy of the file.
         mine, ours = vfs.overlay.get("/etc/passwd"), stage.nodes.get("/etc/passwd")

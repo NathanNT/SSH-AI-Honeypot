@@ -106,13 +106,14 @@
         "exit": {"type": ["integer", "null"]}, "duration_ms": {"$ref": "#/$defs/ms"}, "bytes": {"type": ["integer", "null"], "minimum": 0}
       }
     },
+    "moment": {"type": "number", "minimum": 0, "maximum": 4102444800},
     "run": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
     "director_run": {
       "type": "object", "additionalProperties": false, "required": ["run", "harness", "state", "started"],
       "properties": {
         "run": {"$ref": "#/$defs/run"}, "harness": {"enum": ["fake", "claude", "codex"]}, "model": {"$ref": "#/$defs/short"},
         "state": {"enum": ["running", "done", "failed", "limit", "refused"]}, "reason": {"$ref": "#/$defs/short"},
-        "started": {"type": "number", "minimum": 0}, "cost": {"type": "number", "minimum": 0, "maximum": 1000}, "error": {"$ref": "#/$defs/short"}
+        "started": {"$ref": "#/$defs/moment"}, "cost": {"type": "number", "minimum": 0, "maximum": 1000}, "error": {"$ref": "#/$defs/short"}
       }
     },
     "director_action": {
@@ -125,8 +126,8 @@
     "director_version": {
       "type": "object", "additionalProperties": false, "required": ["run", "created", "state", "items", "problems"],
       "properties": {
-        "run": {"$ref": "#/$defs/run"}, "created": {"type": "number", "minimum": 0}, "note": {"$ref": "#/$defs/short"},
-        "state": {"enum": ["draft", "published", "rejected", "withdrawn"]}, "shown": {"type": ["number", "null"], "minimum": 0},
+        "run": {"$ref": "#/$defs/run"}, "created": {"$ref": "#/$defs/moment"}, "note": {"$ref": "#/$defs/short"},
+        "state": {"enum": ["draft", "published", "rejected", "withdrawn"]}, "shown": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/moment"}]},
         "items": {"type": "array", "maxItems": 80, "items": {"type": "string", "maxLength": 600}},
         "problems": {
           "type": "array", "maxItems": 60,

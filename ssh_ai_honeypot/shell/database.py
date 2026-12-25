@@ -102,6 +102,12 @@ class Session:
 
     # --- statements: (columns, rows), or a message
     def run(self, text: str) -> tuple[list[str], list[list]] | str:
+        try:
+            return self.execute(text)
+        except (LookupError, ValueError, TypeError, RecursionError) as exc:
+            raise LostConnection from exc  # an unexpected shape: the visitor stays in the client
+
+    def execute(self, text: str) -> tuple[list[str], list[list]] | str:
         text = re.sub(r"(?m)(?:^|\s)(?:--\s|#).*$", " ", text).strip().rstrip(";").strip()
         text = re.sub(r"\\[gG]$", "", text).strip()
         if not text:
@@ -230,7 +236,7 @@ class Session:
             raise LostConnection
         if [w for _k, w in wanted[0]] == ["*"] and len(wanted) == 1:
             return columns, rows
-        if len(wanted) == 1 and lower[1] == "count" and wanted[0][1][1] == "(":
+        if len(wanted) == 1 and len(wanted[0]) == 4 and lower[1:3] == ["count", "("]:
             return ["".join(w for _k, w in wanted[0])], [[len(rows)]]
         if any(len(item) != 1 for item in wanted):
             raise LostConnection
@@ -493,6 +499,9 @@ def mysqldump(sh, argv, io):
             io.out.write(f"Usage: {argv[0]} [OPTIONS] database [tables]\nOR     {argv[0]} [OPTIONS] --databases DB1 [DB2 DB3...]\nOR     {argv[0]} [OPTIONS] --all-databases\n")  # fmt: skip
             return 1
         session.current = next(iter(session.databases))
+    if session.current not in session.databases:
+        io.err.write(f"{argv[0]}: Dumping '{session.current}' DB content is not supported\n")
+        return 2
     io.out.write(f"-- MariaDB dump 10.19  Distrib 10.11.14-MariaDB, for debian-linux-gnu (x86_64)\n--\n-- Host: {session.host}    Database: {session.current}\n-- ------------------------------------------------------\n-- Server version\t{VERSION}\n\n")  # fmt: skip
     for name, t in sorted(session.databases[session.current]["tables"].items()):
         if picked and name not in picked:

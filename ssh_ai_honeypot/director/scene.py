@@ -10,6 +10,7 @@ import copy
 import hashlib
 import ipaddress
 import json
+import math
 import posixpath
 import re
 import time
@@ -20,6 +21,7 @@ from ..world import ADDRESSES, DOMAIN, World
 
 MAX_FILES, MAX_FILE, MAX_TOTAL = 40, 64 * 1024, 512 * 1024
 MAX_HOSTS, MAX_SERVICES, MAX_USERS, MAX_SECRETS = 6, 8, 6, 12
+MAX_SCENE = 1024 * 1024  # everything together, once written as JSON
 MAX_DATABASES, MAX_TABLES, MAX_COLUMNS, MAX_ROWS, MAX_CELL = 3, 12, 16, 400, 500
 DAY = 86400
 PLACEHOLDER = re.compile(r"\{\{secret:([a-z0-9-]{1,30})\}\}")
@@ -132,6 +134,7 @@ class Scene:
         for row in rows:
             need(isinstance(row, list) and len(row) == len(columns), "rows: one value per column")
             need(all(v is None or isinstance(v, str | int | float) for v in row), "rows: text, numbers or null")  # fmt: skip
+            need(not any(isinstance(v, bool) or isinstance(v, float) and not math.isfinite(v) or isinstance(v, int) and abs(v) > 10**15 for v in row), "rows: ordinary numbers")  # fmt: skip
             need(all(len(str(v)) <= MAX_CELL for v in row), f"rows: {MAX_CELL} characters per value")  # fmt: skip
         tables[table] = {"columns": list(columns), "rows": kept + rows}
         return len(tables[table]["rows"])
@@ -165,6 +168,21 @@ class Scene:
         for key, db in self.databases.items():
             for table, t in db["tables"].items():
                 yield f"{key}.{table}", "\n".join("\t".join("" if v is None else str(v) for v in r) for r in t["rows"])  # fmt: skip
+
+    def names(self):
+        """(where, text) for the names the visitor could read, which are text too."""
+        for path in self.files:
+            yield path, path
+        for login in self.users:
+            yield f"user {login}", login
+        for name, host in self.hosts.items():
+            words = [name, host["role"], *(s["name"] for s in host["services"])]
+            words += [p for s in host["services"] for p in s["pages"]]
+            yield f"machine {name}", "\n".join(words)
+        for key, db in self.databases.items():
+            words = [key, db["user"], *db["tables"]]
+            words += [c for t in db["tables"].values() for c in t["columns"]]
+            yield key, "\n".join(words)
 
     def summary(self) -> list[str]:
         """One line per item: for the log, the dashboard and the actor's model."""
@@ -243,6 +261,9 @@ class Stage:
             for login, name in sorted(scene.users.items()):
                 text += f"{login}:x:{uid}:{uid}:{name},,,:/home/{login}:/bin/bash\n"
                 nodes[f"/home/{login}"] = Node("dir", "", 0o755, login, login, old)
+                for skel in (".bashrc", ".profile", ".bash_logout"):
+                    skeleton = persona.base[f"/etc/skel/{skel}"].content
+                    nodes[f"/home/{login}/{skel}"] = Node("file", skeleton, 0o644, login, login, old)  # fmt: skip
                 uid += 1
             nodes["/etc/passwd"] = Node("file", text, 0o644, mtime=old)
         for path, item in sorted(scene.files.items()):

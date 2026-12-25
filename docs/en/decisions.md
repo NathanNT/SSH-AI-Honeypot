@@ -32,7 +32,7 @@ The choices of phase 2 (several decoys, fictional company, estimates, campaigns)
 | "Undetermined" as a possible answer | A wrong label is worse than none. |
 | Director and actor linked by the database only | The visitor never waits, and either can fail alone. |
 | The director names secrets, it never sees them | What an agent does not know cannot be talked out of it. |
-| Containers restarted after each job, rather than started by the director | Starting them would need the container engine, which amounts to full rights on the machine. |
+| The container restarts after each job, rather than being started by the director | Starting it would need the container engine, which amounts to full rights on the machine. |
 | Three processes: tools, relay, box | None holds the visitors' data, the key and the agent together. |
 | A home-made reader of SQL over lists | A real database engine would be one more program exposed to attackers. |
 

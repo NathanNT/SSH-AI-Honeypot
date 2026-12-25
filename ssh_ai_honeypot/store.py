@@ -93,7 +93,7 @@ CREATE INDEX IF NOT EXISTS director_versions_session ON director_versions(sessio
 CREATE TABLE IF NOT EXISTS director_seen(
   id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   unit TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS director_seen_unit ON director_seen(unit);
+CREATE UNIQUE INDEX IF NOT EXISTS director_seen_once ON director_seen(unit, kind, name);
 CREATE INDEX IF NOT EXISTS director_seen_session ON director_seen(session_id);
 CREATE TABLE IF NOT EXISTS director_proposals(
   id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -109,6 +109,7 @@ ADDED = {
         "protocol": "TEXT NOT NULL DEFAULT 'ssh'",
         "host": "TEXT",
         "arm": "TEXT",
+        "unit": "TEXT",  # the visitor, for the director: a key that dies with the exposed process
         "label": "TEXT",  # true nature of a simulated session, for measuring errors
     }
 }
@@ -260,6 +261,7 @@ class Store:
             "host",
             "arm",
             "label",
+            "unit",
         }
         items = {k: clip(v, 300) if isinstance(v, str) else v for k, v in values.items() if k in allowed}  # fmt: skip
         if items:

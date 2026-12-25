@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 
 from .ai.engine import Engine, Visitor
-from .config import Settings
+from .config import ConfigError, Settings
 from .director.actor import Wings
 from .geo import GeoLookup
 from .limits import AuthGate, BanList, ConnectionSlots, RateLimiter, Table, ip_unit
@@ -327,6 +327,8 @@ class HoneypotServer:
                     state = self.state_for(ip, keeper.username)
                     arm = self.engine.assign(ip)
                     self.store.update_session(sid, username=keeper.username, arm=arm)
+                    if self.wings:
+                        self.store.update_session(sid, unit=self.wings.unit(ip))
                     lease = self.sandbox.acquire(sid) if self.sandbox else None
                 while keeper.jobs:
                     channel, command = keeper.jobs.pop(0)
@@ -586,6 +588,8 @@ def complete(shell: Shell, text: str) -> str:
 
 
 def serve(settings: Settings) -> None:
+    if settings.director and not settings.world_seed:
+        raise ConfigError("HONEY_DIRECTOR needs HONEY_WORLD_SEED: the decor belongs to the fictional company")  # fmt: skip
     store = Store(settings)
     sandbox = Sandbox.start(settings, store)  # raises when isolation is not proven
     persona = Persona(settings, world_from_settings(settings))

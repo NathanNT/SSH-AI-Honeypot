@@ -49,7 +49,7 @@ Connectez-vous, puis tapez `cat /var/www/portail/.env`, `ls /home` et `ping db01
 | Données personnelles | e-mail, téléphone, adresse, compte ou carte bancaire hors des plages réservées à la fiction |
 | Danger | programmes, contenu web actif, commandes destructrices, séquences de terminal, liens vers de vrais sites |
 | Révélation | mots qui trahissent le leurre |
-| Taille | 40 fichiers de 64 Ko, 3 bases, 12 tables de 400 lignes, 6 machines |
+| Taille | 1 Mo en tout : au plus 40 fichiers de 64 Ko, 3 bases, 12 tables de 400 lignes, 6 machines |
 
 Ces règles lisent des mots, pas un sens. Une phrase inventée sur une entreprise qui existe par hasard passerait.
 
@@ -60,7 +60,8 @@ décor ; écrire fichiers, comptes, machines, bases et secrets pièges ; jouer d
 contrôler ; publier ; et demander une commande sur la [VM jetable](vm-isolation.md).
 
 - Aucun outil ne reçoit de session en argument : le laissez-passer de la préparation décide, et n'ouvre qu'un visiteur.
-- Les secrets pièges s'écrivent `{{secret:nom}}`. La valeur est mise en place pour le visiteur, jamais montrée à l'agent.
+- Les secrets pièges s'écrivent `{{secret:nom}}`. La valeur est mise en place pour le visiteur, jamais montrée à l'agent :
+  quand il joue des commandes, c'est sur une copie qui contient d'autres secrets.
 - Une demande pour la VM est jugée par la même politique fixe que celles du modèle, une fois par l'outil et de
   nouveau par le processus qui tient la VM.
 
@@ -89,8 +90,8 @@ Deux programmes agents sont pris en charge par leur paquet Python officiel : le
 [Codex SDK](https://learn.chatgpt.com/docs/codex-sdk). Tous deux lancent le programme de leur éditeur ; ils ne sont
 donc installés que dans la boîte.
 
-**Jamais sur un ordinateur personnel.** Prenez une machine Linux dédiée avec Docker, et mieux encore
-[gVisor](https://gvisor.dev) ou une machine virtuelle autour.
+**Jamais sur un ordinateur personnel.** Prenez une machine Linux dédiée avec Docker Engine 28 ou plus
+récent, et mieux encore une machine virtuelle autour. Les contrôles ne reconnaissent pas gVisor, qui serait refusé.
 
 1. Créez une clé réservée à cet usage, avec une limite de dépense chez le fournisseur. Une clé d'API, pas la
    connexion d'un abonnement : Anthropic ne permet pas aux produits de s'appuyer dessus, et OpenAI conseille les clés pour l'automatisation.
@@ -108,19 +109,20 @@ Le journal doit montrer huit lignes qui commencent par `ok`. Sinon la boîte ref
 ### Ce que la boîte doit prouver
 
 Avant de demander un travail, le programme de la boîte vérifie de l'intérieur : un conteneur dont il est le premier
-processus ; aucun privilège ; un disque en lecture seule et aucun dossier de l'hôte ; ni clé ni réglages personnels ;
-aucun chemin vers Internet ; aucun vers les leurres, la console ou la VM ; les deux portes dont il a besoin ; mémoire et
-processus limités. Un contrôle impossible compte comme un échec. Le service du directeur lit aussi ce compte rendu, et
+processus, et pas sous Docker Desktop ou WSL ; aucun privilège ; un disque en lecture seule, un dossier de travail vide et
+rien de l'hôte ; ni clé ni réglages personnels ; aucun chemin vers Internet ; aucun vers l'hôte, les leurres ou la
+console ; les deux portes dont il a besoin ; mémoire et processus limités. Un contrôle impossible compte comme un échec. Le service du directeur lit aussi ce compte rendu, et
 garde le travail s'il manque quelque chose. Sur un ordinateur ordinaire, le premier contrôle échoue et rien d'autre n'est tenté.
 
-Chaque travail a droit à un conteneur neuf : quand le programme s'arrête, tout ce qu'il contenait disparaît.
+Après chaque travail, le programme s'arrête et le conteneur redémarre : son disque est en lecture seule et son dossier de
+travail est en mémoire, donc rien ne survit.
 
 ### Ce que l'agent peut faire
 
 Les outils intégrés sont retirés, les fichiers de réglages ignorés, et ce qui n'est pas permis est refusé sans question.
 `HONEY_DIRECTOR_SHELL=1` ajoute un terminal dans la boîte ; les outils web restent coupés. Le relais retire aussi les
-outils que le fournisseur exécuterait lui-même, comme la recherche web, et refuse tout contenu à aller chercher à une
-adresse : ce serait une autre sortie.
+outils que le fournisseur exécuterait lui-même, comme la recherche web, et ne laisse passer que du texte et des appels
+d'outils : une image ou une adresse à consulter serait une autre sortie.
 
 ## Conditions d'usage
 
@@ -139,5 +141,8 @@ demandez au fournisseur avant un usage réel. Un modèle peut aussi décliner ; 
   des systèmes imités.
 - Le relais a été testé face à un fournisseur imité. Il retire les champs qu'il ne connaît pas : un programme qui
   dépend de l'un d'eux pourrait échouer.
-- Les contrôles ont été testés sur des exemples choisis par leur auteur.
+- Le code a été relu une fois par un agent indépendant, le 25 décembre 2026. Ses 25 constats ont été corrigés, chacun avec
+  un test (`tests/test_director.py`). Ce n'est pas un audit.
+- Ce que le visiteur a tapé ou vu est montré au directeur avec les secrets pièges masqués. Un visiteur qui déguise un
+  secret déjà lu (à l'envers, encodé) peut le faire lire au directeur : il ne révèle que ce qu'il sait déjà.
 - Une machine ou une base créée par le directeur n'existe que sur `web01`, pas sur les autres leurres.

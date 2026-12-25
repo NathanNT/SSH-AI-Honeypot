@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 TEXT = {
     # navigation
@@ -427,6 +428,12 @@ BACKSTAGE = [
     (r"interrupted", "interrompue"),
     (r"the visitor has already listed (.*)", r"le visiteur a déjà listé \1"),
     (r"the visitor has already read or listed this file", "le visiteur a déjà lu ou listé ce fichier"),
+    (r"the visitor has already been told that this account does not exist", "le visiteur sait déjà que ce compte n'existe pas"),
+    (r"the visitor has made or removed something here", "le visiteur a créé ou supprimé quelque chose ici"),
+    (r"an account followed by what looks like its password.*", "compte suivi de ce qui ressemble à son mot de passe"),
+    (r"this is a folder", "ceci est un dossier"),
+    (r"(\S+) is not a folder", r"\1 n'est pas un dossier"),
+    (r"this run is over", "cette préparation est terminée"),
     (r"the visitor has already been told that it does not exist", "le visiteur sait déjà que ce fichier n'existe pas"),
     (r"the visitor has already been told that this (?:machine|database) does not exist", "le visiteur a déjà appris que cet élément n'existe pas"),
     (r"the visitor has already opened this database", "le visiteur a déjà ouvert cette base"),
@@ -458,3 +465,11 @@ def backstage(text: str, lang: str) -> str:
             if re.fullmatch(pattern, text, re.S):
                 return re.sub(r"\((\d+) rows\)", r"(\1 lignes)", re.sub(pattern, french, text, count=1, flags=re.S))  # fmt: skip
     return text
+
+
+def when(ts) -> str:
+    """UTC date and time. A sensor may send anything: an impossible time must not break the page."""
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts)) if ts else "–"
+    except (OverflowError, ValueError, OSError, TypeError):
+        return "–"

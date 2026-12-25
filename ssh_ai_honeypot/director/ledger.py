@@ -66,6 +66,17 @@ class Ledger:
             text = json.dumps([p.as_dict() for p in problems], ensure_ascii=False)
             self.store.write("UPDATE director_versions SET problems=? WHERE id=?", (text, version))
 
+    def publish(self, run: str, version: int) -> bool:
+        """In one step with the state of the run: a run that is over publishes nothing."""
+        with self.store.lock:
+            self.store.write(
+                "UPDATE director_versions SET state='published', changed=? WHERE id=? AND state='draft' "
+                "AND EXISTS(SELECT 1 FROM director_runs WHERE id=? AND state='running')",
+                (time.time(), version, run),
+            )
+            row = self.store.one("SELECT state FROM director_versions WHERE id=?", (version,))
+        return bool(row and row["state"] == "published")
+
     def withdraw(self, version: int) -> bool:
         """Undo a publication: the visitor falls back on the version before."""
         row = self.store.one("SELECT state FROM director_versions WHERE id=?", (version,))
@@ -92,7 +103,7 @@ class Ledger:
         with self.store.group():
             for kind, name, value in news:
                 self.store.write(
-                    "INSERT INTO director_seen(session_id,unit,kind,name,value) VALUES(?,?,?,?,?)",
+                    "INSERT OR IGNORE INTO director_seen(session_id,unit,kind,name,value) VALUES(?,?,?,?,?)",
                     (sid, unit, kind, clip(name, 1100), value),
                 )
 

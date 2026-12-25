@@ -32,7 +32,7 @@ Les choix de la phase 2 (plusieurs leurres, entreprise fictive, estimations, cam
 | « Indéterminé » comme réponse possible | Une fausse étiquette est pire que pas d'étiquette. |
 | Directeur et acteur reliés par la seule base de données | Le visiteur n'attend jamais, et chacun peut échouer seul. |
 | Le directeur nomme les secrets, il ne les voit jamais | On ne peut pas soutirer à un agent ce qu'il ignore. |
-| Des conteneurs relancés après chaque travail, plutôt que lancés par le directeur | Les lancer demanderait l'accès au moteur de conteneurs, soit tous les droits sur la machine. |
+| Le conteneur redémarre après chaque travail, plutôt que d'être lancé par le directeur | Le lancer demanderait l'accès au moteur de conteneurs, soit tous les droits sur la machine. |
 | Trois processus : outils, relais, boîte | Aucun ne détient à la fois les données des visiteurs, la clé et l'agent. |
 | Un petit lecteur de SQL maison, sur des listes | Un vrai moteur de base de données serait un programme de plus exposé aux attaquants. |
 

@@ -40,6 +40,10 @@ Pour une large exposition, préférez Cowrie. Une relecture indépendante du she
 façons pour un visiteur de le bloquer ou de le saturer ; elles sont corrigées et testées, mais le code de
 Cowrie a rencontré bien plus d'attaquants.
 
+[Le directeur](director.md) s'appuie sur le paquet officiel `mcp` (MIT) pour ses outils, et pilote le Claude Agent SDK
+(MIT, sous les conditions commerciales d'Anthropic) ou le Codex SDK (Apache-2.0) plutôt qu'une boucle maison. Les deux
+derniers apportent le programme de leur éditeur : ils ont été évalués d'après leur code et leur documentation, jamais lancés ici.
+
 ## Pourquoi garder du code
 
 **Le moteur SSH.** Cowrie utilise soit son shell émulé, soit son mode LLM, pas les deux : avec le second,

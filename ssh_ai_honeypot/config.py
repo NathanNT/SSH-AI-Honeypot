@@ -229,7 +229,6 @@ class Settings:
         for name in ("budget_global_day", "budget_global_month", "budget_ip_day"):
             need(getattr(self, name) >= 0, f"{name} must not be negative")
         need(self.director in {"", "fake", "claude", "codex"}, "HONEY_DIRECTOR must be fake, claude or codex")  # fmt: skip
-        need(not self.director or bool(self.world_seed), "HONEY_DIRECTOR needs HONEY_WORLD_SEED: the decor belongs to the fictional company")  # fmt: skip
         for name in ("director_usd_run", "director_usd_session", "director_usd_day", "director_runs_day"):  # fmt: skip
             need(getattr(self, name) >= 0, f"{name} must not be negative")
         if self.sandbox_enabled:

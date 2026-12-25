@@ -4,7 +4,7 @@
 #
 # Run it on a dedicated machine only: never on a personal computer. See docs/en/director.md.
 #
-#   director-box    the agent program. Nothing of value inside, one job, then a new container.
+#   director-box    the agent program. Nothing of value inside, one job, then a fresh start.
 #   director-relay  the only holder of the provider's key, and the only one with a way out.
 #   director        tools, checks and publication. Reads the decoy's database, holds no key.
 name: honeypot-platform
@@ -12,7 +12,7 @@ name: honeypot-platform
 services:
   web01-ssh:
     environment:
-      HONEY_DIRECTOR: ${HONEY_DIRECTOR:?fake, claude or codex}
+      HONEY_DIRECTOR: ${HONEY_DIRECTOR:?claude or codex}
 
   director:
     image: ssh-ai-honeypot:3
@@ -74,7 +74,7 @@ services:
       dockerfile: deploy/director.Dockerfile
       args: {AGENT: "${HONEY_DIRECTOR}"}
     image: ssh-ai-honeypot-director:3
-    restart: always # after each job: a new container, an empty disk
+    restart: always # after each job: read-only disk, memory emptied
     user: "10002:10002"
     read_only: true
     cap_drop: [ALL]
@@ -84,7 +84,6 @@ services:
     cpus: 2
     tmpfs: ["/tmp:size=512m,uid=10002,gid=10002,mode=0700"]
     networks: [box]
-    # With gVisor installed on the host: runtime: runsc
     environment:
       HONEY_DIRECTOR_URL: http://director:8790
       HONEY_RELAY_URL: http://director-relay:8791
@@ -92,7 +91,12 @@ services:
     depends_on: [director, director-relay]
 
 networks:
-  box: {internal: true}
+  box:
+    internal: true
+    # The host itself has no address on this network. Needs Docker Engine 28 or later.
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
   outside: {}
 
 volumes: {relay: {}}

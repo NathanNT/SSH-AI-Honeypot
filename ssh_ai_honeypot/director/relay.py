@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from dataclasses import dataclass
 
 import httpx
 from starlette.applications import Starlette
@@ -31,7 +32,7 @@ ROUTES = {
     "codex": ("openai", "/openai/v1/responses", "https://api.openai.com/v1/responses", "max_output_tokens",
               {"model", "input", "instructions", "max_output_tokens", "stream", "tools", "tool_choice", "reasoning", "text", "parallel_tool_calls", "include", "prompt_cache_key"}),
 }  # fmt: skip
-FETCHED = {"image", "document", "input_image", "input_file", "video", "audio"}
+MAX_OPEN = 2  # requests of one run at the same time
 
 
 class RequestRefused(Exception):
@@ -50,22 +51,50 @@ def spec_of(settings: Settings) -> tuple[ModelSpec, Price]:
     return spec, price
 
 
-def fetches(value, depth: int = 0) -> bool:
-    """Does something here ask the provider to fetch an address or a stored file?"""
-    if depth > 40:
+def plain(value) -> bool:
+    """Text, or a list of blocks of text."""
+    if isinstance(value, str):
         return True
-    if isinstance(value, list):
-        return any(fetches(v, depth + 1) for v in value)
-    if not isinstance(value, dict):
+    kinds = ("text", "input_text", "output_text", "refusal", "summary_text", "reasoning_text")
+    return isinstance(value, list) and all(isinstance(b, dict) and b.get("type") in kinds and isinstance(b.get("text", b.get("refusal")), str) for b in value)  # fmt: skip
+
+
+def known_message(m) -> bool:
+    """Claude: only text, thinking and calls to our own tools. No image, file or address: the provider
+
+    would fetch some of them, and their cost cannot be told from their size.
+    """
+    if not isinstance(m, dict) or m.get("role") not in ("user", "assistant", "system"):
         return False
-    if value.get("type") in FETCHED:
-        source = value.get("source")
-        if isinstance(source, dict) and source.get("type") not in ("base64", "text", "content"):
-            return True
-        for name in ("image_url", "file_url", "url", "file_id"):
-            if value.get(name) and not str(value[name]).startswith("data:"):
-                return True
-    return any(fetches(v, depth + 1) for v in value.values())
+    if isinstance(m.get("content"), str):
+        return True
+    for b in m["content"] if isinstance(m.get("content"), list) else [None]:
+        kind = b.get("type") if isinstance(b, dict) else None
+        if kind == "tool_result":
+            if not plain(b.get("content") or ""):
+                return False
+        elif kind not in ("text", "tool_use", "thinking", "redacted_thinking"):
+            return False
+    return True
+
+
+def known_item(item) -> bool:
+    """Codex: the same rule for the items of the Responses API."""
+    kind = item.get("type", "message") if isinstance(item, dict) else None
+    if kind == "message":
+        return plain(item.get("content") or "")
+    if kind in ("function_call_output", "custom_tool_call_output"):
+        return plain(item.get("output") or "")
+    return kind in ("function_call", "custom_tool_call", "reasoning")
+
+
+def same_price(value):
+    """Longer cache times cost more than the price list says: keep the ordinary one."""
+    if isinstance(value, list):
+        return [same_price(v) for v in value]
+    if isinstance(value, dict):
+        return {k: {"type": "ephemeral"} if k == "cache_control" and v else same_price(v) for k, v in value.items()}  # fmt: skip
+    return value
 
 
 def local_tool(tool: dict, kinds: tuple) -> bool:
@@ -82,17 +111,29 @@ def clean(body, harness: str, model: str) -> dict:
     if not isinstance(body, dict):
         raise RequestRefused("not an object")
     out = {k: v for k, v in body.items() if k in allowed}
-    if fetches([out.get("messages"), out.get("system"), out.get("input")]):
-        raise RequestRefused("content to fetch from an address")
+    if harness == "claude":
+        messages, system = out.get("messages"), out.get("system") or ""
+        good = isinstance(messages, list) and all(map(known_message, messages)) and plain(system)
+    else:
+        items = out.get("input") or ""
+        good = plain(items) or isinstance(items, list) and all(map(known_item, items))
+        good = good and isinstance(out.get("instructions") or "", str)
+    if not good:
+        raise RequestRefused("only text and tool calls go through")
     kinds = (None, "custom") if harness == "claude" else ("function", "custom")
     offered = out.get("tools") or []
     if not isinstance(offered, list):
         raise RequestRefused("tools")
     # Search, fetch, code execution and remote connectors run at the provider, which has the Internet.
     out["tools"] = [t for t in offered if isinstance(t, dict) and local_tool(t, kinds)]
+    choice = out.get("tool_choice")
+    names = {t.get("name") for t in out["tools"]}
+    if isinstance(choice, dict) and choice.get("name") not in names and choice.get("type") not in ("auto", "any", "none"):  # fmt: skip
+        out.pop("tool_choice")
     if not out["tools"]:
         out.pop("tools")
         out.pop("tool_choice", None)
+    out = same_price(out)
     out["model"] = model
     wanted = body.get(limit)
     out[limit] = min(wanted, MAX_OUTPUT_TOKENS) if isinstance(wanted, int) and wanted > 0 else MAX_OUTPUT_TOKENS  # fmt: skip
@@ -153,6 +194,31 @@ class Meter:
         return Usage(u["input_tokens"] + cached + written, cached, written, u["output_tokens"])
 
 
+@dataclass
+class Hold:
+    """Money set aside for one request."""
+
+    run: str
+    scopes: tuple[str, str]
+    amount: float
+    day: str
+    closed: bool = False
+
+
+class Metered(StreamingResponse):
+    """Settles the account even if the box hangs up before the first byte."""
+
+    def __init__(self, *args, finish, **more):
+        super().__init__(*args, **more)
+        self.finish = finish
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.finish()
+
+
 class Relay:
     def __init__(self, settings: Settings, store: Store, client: httpx.AsyncClient | None = None):
         self.settings, self.store = settings, store
@@ -166,7 +232,9 @@ class Relay:
         if len(settings.director_secret) < 24:
             raise ConfigError("HONEY_DIRECTOR_SECRET: 24 characters or more")
         self.client = client or httpx.AsyncClient(timeout=httpx.Timeout(120, connect=10), follow_redirects=False)  # fmt: skip
-        self.lock, self.pending = threading.Lock(), {}
+        self.lock = threading.RLock()
+        self.pending: dict[tuple[str, str], float] = {}
+        self.open: dict[str, int] = {}
         path = ROUTES[settings.director][1]
         self.app = Starlette(
             routes=[
@@ -176,34 +244,42 @@ class Relay:
             ]
         )
 
-    # --- money
-    def used(self, scope: str, period: str = "") -> float:
-        return self.store.spent(scope, period) + self.pending.get(scope, 0.0)
+    # --- money. Reservations are kept by day, so that a leak could not outlive it.
+    def used(self, scope: str, day: str = "") -> float:
+        waiting = sum(v for (name, d), v in self.pending.items() if name == scope and d.startswith(day))  # fmt: skip
+        return self.store.spent(scope, day) + waiting
 
-    def reserve(self, run: dict, amount: float) -> str:
+    def reserve(self, run: dict, amount: float) -> Hold | str:
         day = time.strftime("%Y-%m-%d", time.gmtime())
+        scopes = ("run:" + run["run"], "director")
         with self.lock:
-            cap = min(run["usd"], self.settings.director_usd_run)
-            if self.used("run:" + run["run"]) + amount > cap:
+            if self.open.get(run["run"], 0) >= MAX_OPEN:
+                return "too many requests at once"
+            if self.used(scopes[0]) + amount > min(run["usd"], self.settings.director_usd_run):
                 return "cap of the run reached"
             if self.used("director", day) + amount > self.settings.director_usd_day:
                 return "cap of the day reached"
-            for scope in ("run:" + run["run"], "director"):
-                self.pending[scope] = self.pending.get(scope, 0.0) + amount
-        return ""
-
-    def settle(self, run: dict, amount: float, usage: Usage | None) -> None:
-        """Without a token count, the reservation stands."""
-        cost = self.price.cost(usage) if usage else amount
-        scopes = ["run:" + run["run"], "director"]
-        with self.lock:
-            self.store.add_spend(scopes, cost, time.strftime("%Y-%m-%d", time.gmtime()))
+            self.open[run["run"]] = self.open.get(run["run"], 0) + 1
             for scope in scopes:
-                left = self.pending.get(scope, 0.0) - amount
+                self.pending[scope, day] = self.pending.get((scope, day), 0.0) + amount
+        return Hold(run["run"], scopes, amount, day)
+
+    def settle(self, hold: Hold, usage: Usage | None) -> None:
+        """Once per request, whatever happened. Without a token count, the reservation stands."""
+        with self.lock:
+            if hold.closed:
+                return
+            hold.closed = True
+            self.store.add_spend(list(hold.scopes), self.price.cost(usage) if usage else hold.amount, hold.day)  # fmt: skip
+            for scope in hold.scopes:
+                left = self.pending.get((scope, hold.day), 0.0) - hold.amount
                 if left > 1e-12:
-                    self.pending[scope] = left
+                    self.pending[scope, hold.day] = left
                 else:
-                    self.pending.pop(scope, None)
+                    self.pending.pop((scope, hold.day), None)
+            self.open[hold.run] -= 1
+            if not self.open[hold.run]:
+                del self.open[hold.run]
 
     # --- requests
     def run_of(self, request: Request) -> dict | None:
@@ -213,7 +289,7 @@ class Relay:
         run = self.run_of(request)
         if run is None:
             return refusal(401, "pass refused")
-        return JSONResponse({"usd": self.store.spent("run:" + run["run"], "")})
+        return JSONResponse({"usd": self.used("run:" + run["run"])})
 
     async def forward(self, request: Request) -> Response:
         run = self.run_of(request)
@@ -235,9 +311,9 @@ class Relay:
         payload = json.dumps(body).encode()
         rate = max(self.price.tokens_in, self.price.write)
         amount = (token_bound(payload) * rate + body[limit] * self.price.out) / 1e6
-        problem = self.reserve(run, amount)
-        if problem:
-            return refusal(403, problem)
+        hold = self.reserve(run, amount)
+        if isinstance(hold, str):
+            return refusal(403, hold)
         # Headers are written here, never copied: the box cannot add one.
         headers = {"content-type": "application/json"}
         if provider == "anthropic":
@@ -245,33 +321,37 @@ class Relay:
         else:
             headers["authorization"] = "Bearer " + self.key
         url = self.settings.secrets.get("HONEY_DIRECTOR_BASE_URL") or upstream
+        answer = None
         try:
             sent = self.client.build_request("POST", url, content=payload, headers=headers)
             answer = await self.client.send(sent, stream=True)
+            if answer.status_code != 200:
+                self.settle(hold, Usage())
+                await answer.aclose()
+                # The provider's own text may name the account: only the number goes through.
+                return refusal(answer.status_code, f"the provider answered {answer.status_code}")
         except httpx.HTTPError:
-            self.settle(run, amount, None)
+            self.settle(hold, None)
             return refusal(502, "the provider does not answer")
-        if answer.status_code != 200:
-            await answer.aclose()
-            self.settle(run, amount, Usage())
-            # The provider's own text may name the account: only the number goes through.
-            return refusal(answer.status_code, f"the provider answered {answer.status_code}")
+        except BaseException:  # the box hung up: count, then let go
+            self.settle(hold, None)
+            raise
         meter = Meter(harness)
 
         async def stream():
             whole = b""
-            try:
-                async for chunk in answer.aiter_bytes():
-                    meter.feed(chunk)
-                    whole = whole + chunk if not body.get("stream") else b""
-                    yield chunk
-                meter.read(whole or meter.rest.removeprefix(b"data:"))
-            finally:
-                self.settle(run, amount, meter.usage)
-                await answer.aclose()
+            async for chunk in answer.aiter_bytes():
+                meter.feed(chunk)
+                whole = whole + chunk if not body.get("stream") else b""
+                yield chunk
+            meter.read(whole or meter.rest.removeprefix(b"data:"))
+
+        async def finish() -> None:
+            self.settle(hold, meter.usage)
+            await answer.aclose()
 
         kind = answer.headers.get("content-type", "application/json").split(";")[0]
-        return StreamingResponse(stream(), media_type=kind)
+        return Metered(stream(), media_type=kind, finish=finish)
 
 
 def refusal(status: int, message: str) -> Response:

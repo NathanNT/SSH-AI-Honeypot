@@ -48,3 +48,9 @@ jobs:
         run: |
           docker run --rm ssh-ai-honeypot:ci check-config
           docker run --rm --entrypoint sh ssh-ai-honeypot:ci -c 'test ! -e /app/.env && test "$(id -u)" = 10001'
+      # The agent program is installed in the image, never started here.
+      - run: docker build -f deploy/director.Dockerfile -t director-box:ci .
+      - name: The director's box refuses to work when it is not isolated
+        run: |
+          if docker run --rm director-box:ci director check-box; then exit 1; fi
+          test -z "$(docker run --rm --entrypoint env director-box:ci | grep -iE 'key|secret|token')"

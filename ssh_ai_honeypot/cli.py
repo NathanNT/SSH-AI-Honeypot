@@ -184,6 +184,7 @@ def direct(settings: Settings, action: str, version: int) -> int:
         return 0 if report.ok else 1
 
     from .director.ledger import Ledger
+    from .sanitize import visible
     from .store import Store
 
     store = Store(settings)
@@ -195,7 +196,7 @@ def direct(settings: Settings, action: str, version: int) -> int:
             return 0
         for v in store.rows("SELECT id,session_id,state,created,note FROM director_versions ORDER BY id DESC LIMIT 50"):  # fmt: skip
             when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(v["created"]))
-            print(f"{v['id']:>5}  {when}  {v['state']:<10} session {v['session_id']}  {v['note'] or ''}")  # fmt: skip
+            print(f"{v['id']:>5}  {when}  {v['state']:<10} session {v['session_id']}  {visible(v['note'] or '')}")  # fmt: skip
         return 0
     finally:
         store.close()

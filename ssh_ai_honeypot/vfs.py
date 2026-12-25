@@ -62,6 +62,7 @@ class Seen:
     files: dict[str, str] = field(default_factory=dict)  # path -> fingerprint
     folders: set[str] = field(default_factory=set)  # listed
     missing: set[str] = field(default_factory=set)
+    own: set[str] = field(default_factory=set)  # created, changed or deleted by the visitor
     facts: set[str] = field(default_factory=set)  # "db:db01/portail", "host:intra01", ...
     news: list[tuple[str, str, str]] = field(default_factory=list)  # not yet sent to the director
     full: bool = False
@@ -69,11 +70,11 @@ class Seen:
     LIMIT = 6000
 
     def add(self, kind: str, name: str, value: str = "") -> None:
-        table = {"file": self.files, "folder": self.folders, "missing": self.missing}.get(kind, self.facts)  # fmt: skip
+        table = {"file": self.files, "folder": self.folders, "missing": self.missing, "own": self.own}.get(kind, self.facts)  # fmt: skip
         key = f"{kind}:{name}" if table is self.facts else name
         if key in table or self.full:
             return
-        if len(self.files) + len(self.folders) + len(self.missing) + len(self.facts) >= self.LIMIT:
+        if sum(map(len, (self.files, self.folders, self.missing, self.own, self.facts))) >= self.LIMIT:  # fmt: skip
             self.full = True
             self.news.append(("full", "", ""))
             return
@@ -191,6 +192,16 @@ class Vfs:
             raise VfsError("No space left on device")
         self.overlay[path] = node
         self.used += delta
+        self.seen.add("own", path)
+
+    def under(self, folder: str) -> dict[str, Node]:
+        """Everything below a folder, as the visitor finds it. Counts as listed, folder by folder."""
+        prefix = folder.rstrip("/") + "/"
+        merged = {**self.base, **self.prepared, **self.overlay}
+        out = {p: n for p, n in sorted(merged.items()) if n and p.startswith(prefix)}
+        for path in (folder, *(p for p, n in out.items() if n.kind == "dir")):
+            self.seen.add("folder", path)
+        return out
 
     def _parent_writable(self, path: str, user: str) -> None:
         parent = self.get(posixpath.dirname(path))

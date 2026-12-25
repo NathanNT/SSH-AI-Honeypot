@@ -1,6 +1,7 @@
 """Runs inside the box: prove the isolation, take one job, run the agent program, leave.
 
-The container starts again from its image for the next job, so nothing survives a run.
+The container then starts again for the next job. Its disk is read-only and its work folder is in memory, so
+nothing survives a run; the check of an empty work folder makes sure of it.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import time
 import httpx
 
 from ..config import Settings
+from ..sanitize import visible
 from .box import Probe, Report, close_memory, inspect
 from .harness import HARNESSES, Job, Outcome
 
@@ -52,7 +54,7 @@ def main(settings: Settings, harnesses=HARNESSES, prepared=None, wait: float = 2
             time.sleep(wait)
         job = Job(**answer.json())
         outcome = attempt(job, harnesses)
-        print(f"run {job.run}: {outcome.state} {outcome.error}", flush=True)
+        print(f"run {job.run}: {outcome.state} {visible(outcome.error)}", flush=True)
         try:
             client.post(door + "/box/done", json={"run": job.run, "state": outcome.state, "error": outcome.error})  # fmt: skip
         except httpx.HTTPError:

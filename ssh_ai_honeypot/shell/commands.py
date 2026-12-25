@@ -1102,7 +1102,10 @@ def du(sh, argv, io):
             io.err.write(f"du: cannot access '{name}': No such file or directory\n")
             continue
         real = sh.vfs.resolve(path).rstrip("/") + "/"
-        size = sum(n.length for p, n in {**sh.vfs.base, **sh.vfs.overlay}.items() if n and p.startswith(real))  # fmt: skip
+        inside = sh.vfs.under(real.rstrip("/") or "/")
+        for p in inside:
+            sh.vfs.get(p)  # its size has been shown
+        size = sum(n.length for n in inside.values())
         kb = max(4, size // 1024) if real != "/" else 11832004
         io.out.write(f"{human(kb * 1024) if 'h' in flags else kb}\t{name}\n")
 
@@ -1374,8 +1377,8 @@ def grep(sh, argv, io):
             if node and node.kind == "file":
                 names.append(root)
                 continue
-            for p, n in sorted({**sh.vfs.base, **sh.vfs.overlay}.items()):
-                if n and n.kind == "file" and not n.binary and p.startswith(base.rstrip("/") + "/") and sh.vfs.allowed(n, sh.user, 4):  # fmt: skip
+            for p, n in sh.vfs.under(base).items():
+                if n.kind == "file" and not n.binary and sh.vfs.allowed(n, sh.user, 4):
                     names.append(root.rstrip("/") + p[len(base.rstrip("/")) :])
     hit, many = False, len(names) > 1 or "r" in flags or "H" in flags
     for name, text in inputs(sh, names, io, "grep"):
@@ -2034,6 +2037,11 @@ def useradd(sh, argv, io):
 def getent(sh, argv, io):
     if len(argv) < 2 or argv[1] not in ("passwd", "group", "hosts"):
         return DELEGATE
+    if argv[1] == "hosts" and len(argv) > 2:
+        found = neighbour(sh, argv[2])
+        if found:
+            io.out.write(f"{found[1]:<15} {found[0]}.{sh.persona.domain} {found[0]}\n")
+            return 0
     rows = lines_of(sh.read("/etc/" + argv[1]))
     if len(argv) > 2:
         rows = [r for r in rows if r.split(":")[0] == argv[2]]
@@ -2106,18 +2114,29 @@ def neighbour(sh, host: str) -> tuple[str, str, list[dict]] | None:
         found = next(((n, a, []) for n, a in known.items() if short in (n, a)), None)
     if found and found[0] == sh.persona.hostname:
         return None
-    if found and found[2]:
+    if found:
         sh.vfs.seen.add("host", found[0])
-    elif found is None and not is_self(sh, host) and (not resolves(host) or host.endswith("." + sh.persona.domain)):  # fmt: skip
+    elif not is_self(sh, host) and (not resolves(host) or absent(sh, host) or host.endswith("." + sh.persona.domain)):  # fmt: skip
         sh.vfs.seen.add("nohost", host[:200])
     return found
 
 
+def absent(sh, host: str) -> bool:
+    """An address of the company's own network where nothing answers. The router does not say so: ARP does."""
+    net = sh.persona.private_ip.rsplit(".", 1)[0]
+    return bool(sh.persona.world) and re.fullmatch(re.escape(net) + r"\.\d{1,3}", host) is not None
+
+
+REASON = {200: "OK", 403: "Forbidden", 404: "Not Found"}
+
+
 def web_page(sh, found, url, port) -> tuple[int, str] | None:
     """(status, body) from a machine prepared by the director; None if nothing listens there."""
-    service = next((s for s in found[2] if s["port"] == port and s["pages"]), None)
+    service = next((s for s in found[2] if s["port"] == port and (s["pages"] or s["name"].startswith("http"))), None)  # fmt: skip
     if service is None:
         return None
+    if not service["pages"]:
+        return 403, "<html>\r\n<head><title>403 Forbidden</title></head>\r\n<body>\r\n<center><h1>403 Forbidden</h1></center>\r\n<hr><center>nginx/1.22.1</center>\r\n</body>\r\n</html>\r\n"  # fmt: skip
     body = service["pages"].get(url.path or "/")
     if body is None:
         return 404, "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.22.1</center>\r\n</body>\r\n</html>\r\n"  # fmt: skip
@@ -2178,8 +2197,13 @@ def wget(sh, argv, io):
         sh.emit("url", {"url": full, "tool": "wget"})
         found = neighbour(sh, url.hostname)
         page = web_page(sh, found, url, port) if found else None
-        if found and not page:
+        if not page and (found or absent(sh, url.hostname)):
             sh.sleep(0.2)
+            if not found or found[0] in sh.persona.neighbours():
+                why = "Connection timed out" if found else "No route to host"
+                if not quiet:
+                    io.err.write(f"--{sh.persona.now():%Y-%m-%d %H:%M:%S}--  {full}\nConnecting to {url.hostname}:{port}... failed: {why}.\n")  # fmt: skip
+                return 4
             if not quiet:
                 io.err.write(f"--{sh.persona.now():%Y-%m-%d %H:%M:%S}--  {full}\nConnecting to {url.hostname} ({url.hostname})|{found[1]}|:{port}... failed: Connection refused.\n")  # fmt: skip
             return 4
@@ -2200,9 +2224,11 @@ def wget(sh, argv, io):
         if not quiet:
             io.err.write("connected.\nHTTP request sent, awaiting response... ")
         sh.sleep(0.2)
-        if page and page[0] == 404:
+        if page and page[0] != 200:
             if not quiet:
-                io.err.write(f"404 Not Found\n{now} ERROR 404: Not Found.\n\n")
+                io.err.write(
+                    f"{page[0]} {REASON[page[0]]}\n{now} ERROR {page[0]}: {REASON[page[0]]}.\n\n"
+                )
             return 8
         if name == "-":
             if not quiet:
@@ -2268,13 +2294,21 @@ def curl(sh, argv, io):
         sh.emit("url", {"url": full, "tool": "curl"})
         sh.sleep(0.3)
         found = neighbour(sh, url.hostname)
+        if not found and absent(sh, url.hostname):
+            sh.sleep(3.0)
+            io.err.write(f"curl: (7) Failed to connect to {url.hostname} port {port} after 3068 ms: Couldn't connect to server\n")  # fmt: skip
+            return 7
         if found:
             page = web_page(sh, found, url, port)
+            if page is None and found[0] in sh.persona.neighbours():
+                sh.sleep(min(6.0, sh.persona.settings.max_sleep))
+                io.err.write(f"curl: (28) Failed to connect to {url.hostname} port {port} after 130211 ms: Couldn't connect to server\n")  # fmt: skip
+                return 28
             if page is None:
                 io.err.write(f"curl: (7) Failed to connect to {url.hostname} port {port} after 2 ms: Couldn't connect to server\n")  # fmt: skip
                 return 7
             if head:
-                io.out.write(f"HTTP/1.1 {page[0]} {'OK' if page[0] == 200 else 'Not Found'}\r\nServer: nginx/1.22.1\r\nDate: {sh.persona.now():%a, %d %b %Y %H:%M:%S} GMT\r\nContent-Type: text/html\r\nContent-Length: {len(page[1].encode())}\r\nConnection: keep-alive\r\n\r\n")  # fmt: skip
+                io.out.write(f"HTTP/1.1 {page[0]} {REASON[page[0]]}\r\nServer: nginx/1.22.1\r\nDate: {sh.persona.now():%a, %d %b %Y %H:%M:%S} GMT\r\nContent-Type: text/html\r\nContent-Length: {len(page[1].encode())}\r\nConnection: keep-alive\r\n\r\n")  # fmt: skip
             elif output and output != "-" or remote:
                 sh.vfs.write(sh.path(output or url.path.rsplit("/", 1)[-1] or "index.html"), page[1], sh.user, origin="url:" + full[:500])  # fmt: skip
             else:
@@ -2323,8 +2357,20 @@ def network_client(sh, argv, io):
     sh.emit("url", {"url": f"{argv[0]}://{' '.join(words)[:300]}", "tool": argv[0]})
     clean = re.sub(r"^.*@|:.*$", "", host)
     found = neighbour(sh, clean)
-    if found and found[2]:
+    if found:
         return prepared_client(sh, argv, io, words, host, found)
+    if absent(sh, clean):
+        sh.sleep(3.0)
+        ports = [w for w in words if w.isascii() and w.isdigit() and len(w) < 6]
+        port = ports[-1] if ports else "22"
+        if argv[0] in ("nc", "ncat"):
+            io.err.write(f"(UNKNOWN) [{clean}] {port} (?) : No route to host\n" if "v" in "".join(argv[1:]) else "")  # fmt: skip
+            return 1
+        if argv[0] in ("ssh", "scp", "sftp", "rsync"):
+            io.err.write(f"ssh: connect to host {clean} port {port}: No route to host\n")
+            return 255
+        io.err.write(f"{argv[0]}: connect to address {clean}: No route to host\n")
+        return 1
     sh.sleep(min(6.0, sh.persona.settings.max_sleep))
     if argv[0] in ("ssh", "scp", "sftp", "rsync"):
         io.err.write(f"ssh: connect to host {clean} port 22: Connection timed out\n")
@@ -2344,6 +2390,15 @@ def prepared_client(sh, argv, io, words, host, found) -> int:
     ports = [int(w) for w in words if w.isascii() and w.isdigit() and len(w) < 6]
     port = ports[-1] if ports else {"telnet": 23, "ftp": 21, "ftpget": 21, "tftp": 69, "rsync": 22}.get(tool, 22)  # fmt: skip
     service = next((s for s in services if s["port"] == port), None)
+    if service is None and name in sh.persona.neighbours():
+        # The fixed machines filter their other ports: the same silence before and after a publication.
+        sh.sleep(min(6.0, sh.persona.settings.max_sleep))
+        if tool in ("ssh", "scp", "sftp", "rsync"):
+            io.err.write(f"ssh: connect to host {name} port {port}: Connection timed out\n")
+            return 255
+        if tool not in ("nc", "ncat") or any(re.fullmatch(r"-\w*v\w*", a) for a in argv):
+            io.err.write(f"{name}.{sh.persona.domain} [{address}] {port} (?) : Connection timed out\n" if tool in ("nc", "ncat") else f"{tool}: connect: Connection timed out\n")  # fmt: skip
+        return 1
     sh.sleep(0.1)
     if tool in ("ssh", "scp", "sftp", "rsync"):
         if service is None:
@@ -2401,6 +2456,16 @@ def ping(sh, argv, io):
     address = "127.0.0.1" if host == "localhost" else fake_address(host)
     if found:
         return ping_inside(sh, io, found, min(count, 10))
+    if absent(sh, host):
+        count = min(count, 10)
+        io.out.write(f"PING {host} ({host}) 56(84) bytes of data.\n")
+        for i in range(1, count + 1):
+            sh.sleep(1.0)
+            io.out.write(
+                f"From {sh.persona.private_ip} icmp_seq={i} Destination Host Unreachable\n"
+            )
+        io.out.write(f"\n--- {host} ping statistics ---\n{count} packets transmitted, 0 received, +{count} errors, 100% packet loss, time {(count - 1) * 1022}ms\n\n")  # fmt: skip
+        return 1
     sh.emit("url", {"url": f"icmp://{host[:200]}", "tool": "ping"})
     io.out.write(f"PING {host} ({address}) 56(84) bytes of data.\n")
     times = []

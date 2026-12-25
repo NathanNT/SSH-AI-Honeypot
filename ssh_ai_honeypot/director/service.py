@@ -45,6 +45,8 @@ class Backstage:
         self.job: Job | None = None
         self.relay_pass = ""
         self.memo: dict[str, int] = {}
+        if persona.world is None:
+            raise ConfigError("HONEY_DIRECTOR needs HONEY_WORLD_SEED: the decor belongs to the fictional company")  # fmt: skip
         if settings.director != "fake":
             self.demand()
         # A run left open by a crash can never finish.
@@ -66,13 +68,14 @@ class Backstage:
     # --- life of a run
     def tick(self) -> dict | None:
         """Close what is late, then start at most one run. Returns the run started."""
+        current = self.toolbox
+        if current:
+            if time.time() > current.deadline + 5:
+                self.finish("limit", "time is up")
+            return None
+        chosen = candidate(self.store, self.settings, self.memo)  # reads much: outside the lock
         with self.lock:
-            if self.toolbox:
-                if time.time() > self.toolbox.deadline + 5:
-                    self.finish("limit", "time is up")
-                return None
-            chosen = candidate(self.store, self.settings, self.memo)
-            return self.start(chosen) if chosen else None
+            return self.start(chosen) if chosen and self.toolbox is None else None
 
     def start(self, chosen: dict) -> dict:
         s = self.settings
@@ -106,9 +109,8 @@ class Backstage:
             state, error = "limit", str(exc)
         except Exception as exc:  # the scripted director must not stop the service
             state, error = "failed", type(exc).__name__
-        with self.lock:
-            if self.toolbox is toolbox:
-                self.finish(state, error)
+        if self.toolbox is toolbox:
+            self.finish(state, error)
 
     def finish(self, state: str, error: str = "") -> None:
         with self.lock:

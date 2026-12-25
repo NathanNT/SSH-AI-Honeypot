@@ -126,7 +126,7 @@ class Dashboard:
         self.env.filters.update(
             visible=visible,
             defang=defang,
-            when=lambda ts: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts)) if ts else "–",
+            when=i18n.when,
             duration=i18n.duration,
         )
         # Our own file, generated from public map data: the only markup inserted as is.

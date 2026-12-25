@@ -18,6 +18,7 @@ ssh-ai-honeypot dashboard     # http://127.0.0.1:8787
 | Réponses IA | latence (p50, p95), jetons et coût par modèle, plafonds, derniers échecs |
 | Comparaison | groupes de modèles comparés sur de vrais visiteurs |
 | Passages en VM | chaque décision et son motif |
+| Coulisses | ce que [le directeur](director.md) a préparé, ses actions, les contrôles, retrait d'une version |
 | Données | capteurs, conservation, effacement d'une adresse, suppression de la démonstration |
 
 Une session en cours est suivie en direct. La relecture raccourcit les pauses de plus de deux secondes.
@@ -47,6 +48,9 @@ les chiffres des modèles aussi.
 | Réponses IA | [ordinateur](../images/answers-desktop.jpg) | [téléphone](../images/answers-mobile.jpg) |
 | Comparaison | [ordinateur](../images/comparison-desktop.jpg) | [téléphone](../images/comparison-mobile.jpg) |
 | Passages en VM | [ordinateur](../images/vm-desktop.jpg) | [téléphone](../images/vm-mobile.jpg) |
+| Coulisses | [ordinateur](../images/director-desktop.jpg) | [téléphone](../images/director-mobile.jpg) |
+| Une préparation | [ordinateur](../images/preparation-desktop.jpg) | [téléphone](../images/preparation-mobile.jpg) |
+| Une version arrêtée | [ordinateur](../images/stopped-desktop.jpg) | [téléphone](../images/stopped-mobile.jpg) |
 | Données | [ordinateur](../images/data-desktop.jpg) | [téléphone](../images/data-mobile.jpg) |
 
 ## Rapport de session

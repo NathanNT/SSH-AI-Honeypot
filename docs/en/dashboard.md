@@ -18,6 +18,7 @@ ssh-ai-honeypot dashboard     # http://127.0.0.1:8787
 | AI answers | latency (p50, p95), tokens and cost per model, caps, latest failures |
 | Comparison | model groups compared on real visitors |
 | VM pass-through | every decision and its reason |
+| Backstage | what [the director](director.md) prepared, its actions, the checks, withdrawal of a version |
 | Data | sensors, retention, erasure of an address, deletion of the demo |
 
 A session in progress is followed live. The replay shortens pauses longer than two seconds.
@@ -47,6 +48,9 @@ the model figures.
 | AI answers | [computer](../images/answers-desktop.jpg) | [phone](../images/answers-mobile.jpg) |
 | Comparison | [computer](../images/comparison-desktop.jpg) | [phone](../images/comparison-mobile.jpg) |
 | VM pass-through | [computer](../images/vm-desktop.jpg) | [phone](../images/vm-mobile.jpg) |
+| Backstage | [computer](../images/director-desktop.jpg) | [phone](../images/director-mobile.jpg) |
+| A preparation | [computer](../images/preparation-desktop.jpg) | [phone](../images/preparation-mobile.jpg) |
+| A stopped version | [computer](../images/stopped-desktop.jpg) | [phone](../images/stopped-mobile.jpg) |
 | Data | [computer](../images/data-desktop.jpg) | [phone](../images/data-mobile.jpg) |
 
 ## Session report

@@ -222,6 +222,7 @@ class Shell:
             cols = line.split(":")
             if len(cols) >= 4 and cols[0] == user and cols[2].isdigit():
                 return int(cols[2]), int(cols[3]) if cols[3].isdigit() else int(cols[2])
+        self.vfs.seen.add("nouser", user[:60])
         return None
 
     def passwd(self) -> str:

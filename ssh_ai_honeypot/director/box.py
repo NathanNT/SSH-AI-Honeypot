@@ -7,6 +7,7 @@ that cannot be carried out counts as failed.
 from __future__ import annotations
 
 import ctypes
+import ipaddress
 import os
 import re
 import socket
@@ -19,9 +20,20 @@ from urllib.parse import urlsplit
 FORBIDDEN_NAMES = re.compile(r"(?i)api_?key|secret|password|token|credential|^AWS_|^HONEY_WORLD|^OPENAI|^ANTHROPIC|^CLAUDE|^CODEX|^GITHUB|^SSH_")  # fmt: skip
 OUTSIDE = [("1.1.1.1", 443), ("8.8.8.8", 53), ("9.9.9.9", 443), ("169.254.169.254", 80)]
 NEIGHBOURS = [("web01-ssh", 2222), ("collector", 8789), ("dashboard", 8787), ("cowrie", 2222), ("beelzebub", 8080)]  # fmt: skip
-# Mounts that a container runtime always adds.
-RUNTIME_MOUNTS = {"/", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf"}
-VIRTUAL = {"proc", "sysfs", "tmpfs", "devpts", "mqueue", "cgroup", "cgroup2", "devtmpfs", "overlay", "shm", "9p"}  # fmt: skip
+HOST_PORTS = (22, 80, 443, 2222, 2375, 2376, 8080, 8787, 8789)
+# What a container runtime mounts, and nothing else: path -> kinds of file system.
+RUNTIME_MOUNTS = {
+    "/proc": {"proc"}, "/sys": {"sysfs"}, "/dev": {"tmpfs"}, "/dev/pts": {"devpts"}, "/dev/console": {"devpts"},
+    "/dev/shm": {"tmpfs"}, "/dev/mqueue": {"mqueue"}, "/tmp": {"tmpfs"}, "/etc/hosts": None, "/etc/hostname": None, "/etc/resolv.conf": None,
+}  # fmt: skip
+MASKS = {
+    "proc",
+    "tmpfs",
+    "devtmpfs",
+    "cgroup",
+    "cgroup2",
+}  # laid by the runtime over /proc and /sys
+DESKTOPS = re.compile(r"(?i)microsoft|wsl|linuxkit|docker-?desktop|orbstack|lima|colima")
 
 
 @dataclass
@@ -84,6 +96,8 @@ def in_container(p: Probe) -> str:
         return "not a Linux container: this computer is not a sandbox"
     if p.pid != 1:
         return "the runner is not the first process: another one could outlive the run"
+    if DESKTOPS.search(p.text("/proc/version")):
+        return "a container on a personal computer"
     marks = ("/.dockerenv", "/run/.containerenv")
     return "" if any(p.exists(m) for m in marks) else "no container runtime recognised"
 
@@ -110,10 +124,17 @@ def mounts(p: Probe) -> str:
             root_seen = True
             if "ro" not in options:
                 return "the root file system can be written to"
-        elif kind not in VIRTUAL and where not in RUNTIME_MOUNTS:
-            return f"a folder of the host is mounted on {where[:80]}"
+            continue
+        inside = where.startswith(("/proc/", "/sys/"))
+        known = MASKS if inside else RUNTIME_MOUNTS.get(where, set())
+        # The fourth field is the mounted part of the file system: "/", except for a folder taken from it.
+        whole = inside or known is None or fields[3] == "/" or where == "/dev/console"
+        if known is not None and kind not in known or not whole:
+            return f"something unexpected is mounted on {where[:80]}"
     if not root_seen:
         return "no root mount found"
+    if any((p.root / "tmp").iterdir()):
+        return "the work folder is not empty: a former run, or a folder of the host"
     for path in ("/var/run/docker.sock", "/run/docker.sock", "/run/containerd/containerd.sock"):
         if p.exists(path):
             return "the container engine is reachable"
@@ -145,10 +166,25 @@ def no_way_out(p: Probe) -> str:
 
 def no_neighbour(p: Probe) -> str:
     """The attacker's machines, the console and the VM are somewhere else."""
-    for host, port in NEIGHBOURS:
+    targets = NEIGHBOURS + [(host, port) for host in gateways(p) for port in HOST_PORTS]
+    for host, port in targets:
         if p.connect(host, port):
             return f"reaches {host}:{port}"
     return ""
+
+
+def gateways(p: Probe) -> list[str]:
+    """Where the host would stand on each of our networks: their first address."""
+    out = []
+    for line in p.text("/proc/net/route").splitlines()[1:]:
+        cells = line.split()
+        network, mask = (int.from_bytes(bytes.fromhex(cells[i])[::-1], "big") for i in (1, 7))
+        if not mask:
+            raise ValueError("a default route")
+        out.append(str(ipaddress.ip_address((network & mask) + 1)))
+    if not out:
+        raise ValueError("no network")
+    return out
 
 
 def two_doors(p: Probe) -> str:
