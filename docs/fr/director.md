@@ -19,6 +19,8 @@ base de données. Avant qu'il ne s'y connecte, le directeur a créé cette base 
 L'acteur n'attend jamais le directeur. Les deux ne se rencontrent que dans la base de données : avant chaque
 commande, l'acteur cherche une version nouvellement publiée ; après, il note ce que le visiteur a vu.
 
+![Page Coulisses, données de démonstration](../images/preparation-desktop.jpg)
+
 ## Essayer sans clé
 
 ```bash

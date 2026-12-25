@@ -19,6 +19,8 @@ database. Before they connect, the director has created that database and filled
 The actor never waits for the director. The two only meet in the database: before each command, the actor
 looks for a newly published version; after it, it writes down what the visitor has seen.
 
+![Backstage page, demo data](../images/preparation-desktop.jpg)
+
 ## Try it without a key
 
 ```bash
