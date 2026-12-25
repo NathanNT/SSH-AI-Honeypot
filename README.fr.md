@@ -53,6 +53,7 @@ avant de rendre le leurre accessible depuis Internet.
 | [Isolation de la VM](docs/fr/vm-isolation.md) | [VM isolation](docs/en/vm-isolation.md) |
 | [Tableau de bord](docs/fr/dashboard.md) | [Dashboard](docs/en/dashboard.md) |
 | [Sécurité et droit](docs/fr/security-legal.md) | [Security and legal notes](docs/en/security-legal.md) |
+| [Réutilisation et crédits](docs/fr/reuse.md) | [Reuse and credits](docs/en/reuse.md) |
 | [Choix et limites](docs/fr/decisions.md) | [Design choices and limits](docs/en/decisions.md) |
 
 ## Développement

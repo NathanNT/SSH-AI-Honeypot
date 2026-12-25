@@ -51,6 +51,7 @@ before making the honeypot reachable from the Internet.
 | [VM isolation](docs/en/vm-isolation.md) | [Isolation de la VM](docs/fr/vm-isolation.md) |
 | [Dashboard](docs/en/dashboard.md) | [Tableau de bord](docs/fr/dashboard.md) |
 | [Security and legal notes](docs/en/security-legal.md) | [Sécurité et droit](docs/fr/security-legal.md) |
+| [Reuse and credits](docs/en/reuse.md) | [Réutilisation et crédits](docs/fr/reuse.md) |
 | [Design choices and limits](docs/en/decisions.md) | [Choix et limites](docs/fr/decisions.md) |
 
 ## Development
