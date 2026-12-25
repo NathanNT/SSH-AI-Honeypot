@@ -32,16 +32,21 @@ class AuthGate:
         self.lock = threading.Lock()
         self.tries: Table = Table()
         self.accepted: Table = Table()
+        self.granted: set[bytes] = set()
 
     @staticmethod
     def _digest(username: str, password: str) -> bytes:
         return hashlib.sha256(f"{username}\0{password}".encode("utf-8", "replace")).digest()
 
+    def grant(self, username: str, password: str) -> None:
+        """Credentials that open the door at the first try, for anyone (planted accounts)."""
+        self.granted.add(self._digest(username, password))
+
     def attempt(self, unit: str, username: str, password: str) -> bool:
         now, key = self.clock(), self._digest(username, password)
         with self.lock:
             known = self.accepted.touch(unit, set)
-            if key in known:
+            if key in known or key in self.granted:
                 return True
             state = self.tries.touch(unit, lambda: [0, now])
             if now - state[1] > self.window:

@@ -29,6 +29,7 @@ from .shell import IO, ExitShell, Incomplete, Interrupted, Shell
 from .store import Store
 from .terminal import Disconnected, IdleTimeout, Recorder, Terminal
 from .vfs import Vfs
+from .world import from_settings as world_from_settings
 
 # Scanners send garbage all day long: paramiko would print a traceback for each one.
 logging.getLogger("paramiko").setLevel(logging.CRITICAL)
@@ -116,6 +117,10 @@ class Gatekeeper(paramiko.ServerInterface):
         gate = self.server.gate
         accepted = valid and gate.attempt(ip_unit(self.ip), username, password)
         self.server.store.add_auth(self.sid, "password", username, password, None, accepted)
+        if self.server.world:
+            self.server.world.on_auth(
+                self.server.store, self.sid, None, username, password, accepted
+            )
         if accepted:
             self.username = username
             return paramiko.AUTH_SUCCESSFUL
@@ -182,11 +187,17 @@ class HoneypotServer:
     def __init__(self, settings: Settings, store: Store | None = None, engine: Engine | None = None, sandbox: Sandbox | None = None):  # fmt: skip
         self.settings = settings
         self.store = store or Store(settings)
-        self.persona = engine.persona if engine else Persona(settings)
+        self.persona = (
+            engine.persona if engine else Persona(settings, world_from_settings(settings))
+        )
         self.sandbox = sandbox or (engine.sandbox if engine else None)
         self.engine = engine or Engine(settings, self.persona, self.store, sandbox=self.sandbox)
         self.host_keys = load_host_keys(settings.hostkey_dir)
         self.gate = AuthGate(settings.access_after_attempts, settings.attempt_reset_window)
+        self.world = self.persona.world
+        for lure in self.world.lures.values() if self.world else ():
+            if self.persona.hostname in lure.works_on:
+                self.gate.grant(lure.username, lure.password)
         self.rate = RateLimiter(settings.rate_max_commands, settings.rate_window)
         self.bans = BanList()
         self.slots = ConnectionSlots(settings.max_connections, settings.max_connections_per_ip)
@@ -460,6 +471,8 @@ class HoneypotServer:
                 if visitor.source == "local":
                     shell.transcript.append((text[:500], output[:1000]))
                     del shell.transcript[:-20]
+                if self.world:
+                    self.world.on_text(self.store, visitor.sid, None, text, output)
                 self.store.add_command(visitor.sid, mode, text, status, visitor.source, took, output)  # fmt: skip
                 term.recorder.flush()
 
@@ -509,7 +522,7 @@ def complete(shell: Shell, text: str) -> str:
 def serve(settings: Settings) -> None:
     store = Store(settings)
     sandbox = Sandbox.start(settings, store)  # raises when isolation is not proven
-    persona = Persona(settings)
+    persona = Persona(settings, world_from_settings(settings))
     engine = Engine(settings, persona, store, sandbox=sandbox)
     server = HoneypotServer(settings, store, engine, sandbox)
     port = server.bind()

@@ -98,12 +98,19 @@ def stable_int(text: str, low: int, high: int) -> int:
 @dataclass
 class Persona:
     settings: Settings
+    world: object | None = None  # a World, when the decoys share a fictional company
     boot_time: float = 0.0
     base: dict[str, Node] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.hostname = self.settings.hostname
         self.private_ip = self.settings.private_ip
+        self.domain = self.settings.domain
+        if self.world:
+            from .world import ADDRESSES, DOMAIN
+
+            self.hostname, self.domain = self.settings.world_host, DOMAIN
+            self.private_ip = ADDRESSES[self.hostname]
         self.gateway = self.private_ip.rsplit(".", 1)[0] + ".1"
         self.mac = "bc:24:11:" + ":".join(
             f"{stable_int(self.hostname + str(i), 0, 255):02x}" for i in range(3)
@@ -113,6 +120,23 @@ class Persona:
             quarter = int(time.time() // (90 * DAY)) * 90 * DAY
             self.boot_time = quarter - stable_int(self.hostname, 11, 60) * DAY - 5321
         self.base = self._build()
+        if self.world:
+            self._furnish()
+
+    def _furnish(self) -> None:
+        """Add the company's accounts and files to the plain Debian machine."""
+        stamp = self.boot_time - 60 * DAY
+        passwd = [x for x in self.base["/etc/passwd"].content.splitlines() if ":1000:" not in x]
+        for login, uid, name in self.world.users(self.hostname):
+            passwd.append(f"{login}:x:{uid}:{uid}:{name},,,:/home/{login}:/bin/bash")
+            self.base[f"/home/{login}"] = Node("dir", "", 0o755, login, login, stamp)
+        self.base["/etc/passwd"] = Node("file", "\n".join(passwd) + "\n", 0o644, mtime=stamp)
+        for path, item in self.world.files(self.hostname).items():
+            parts = path.strip("/").split("/")[:-1]
+            for i in range(1, len(parts) + 1):
+                folder = "/" + "/".join(parts[:i])
+                self.base.setdefault(folder, Node("dir", "", 0o755, mtime=stamp))
+            self.base[path] = Node("file", item.content, item.mode, item.owner, item.owner, stamp)
 
     # --- identity strings
     @property
@@ -134,7 +158,7 @@ class Persona:
     def summary(self) -> str:
         """Facts for the model prompt. Static per process: a good cacheable prefix."""
         return (
-            f"Hostname: {self.hostname} (FQDN {self.hostname}.{self.settings.domain})\n"
+            f"Hostname: {self.hostname} (FQDN {self.hostname}.{self.domain})\n"
             "OS: Debian GNU/Linux 12 (bookworm), x86_64, KVM guest\n"
             f"Kernel: Linux {self.hostname} {KERNEL} {KERNEL_BUILD} x86_64 GNU/Linux\n"
             f"CPU: {CPU_COUNT} x {CPU_MODEL}; RAM {MEM_KB} kB; no swap; no GPU\n"
@@ -144,7 +168,13 @@ class Persona:
             "Running services: ssh, nginx, mariadb, cron, dbus, systemd-journald, systemd-logind\n"
             "Installed: python 3.11.2, perl 5.36.0, gcc 12.2.0, php 8.2, git 2.39.5, openssl 3.0.17\n"
             "Not installed: docker, kubectl, node, java, go, nmap, masscan, ufw, fail2ban\n"
-            "Human users: root, deploy (uid 1000). Timezone UTC."
+            + (
+                "Human users: root, "
+                + ", ".join(f"{n} (uid {u})" for n, u, _ in self.world.users(self.hostname))
+                + ". The machine belongs to a small freight company. Timezone UTC."
+                if self.world
+                else "Human users: root, deploy (uid 1000). Timezone UTC."
+            )
         )
 
     # --- filesystem
@@ -272,7 +302,7 @@ class Persona:
         f("/etc/hostname", host + "\n")
         f(
             "/etc/hosts",
-            f"127.0.0.1\tlocalhost\n127.0.1.1\t{host}.{self.settings.domain}\t{host}\n\n"
+            f"127.0.0.1\tlocalhost\n127.0.1.1\t{host}.{self.domain}\t{host}\n\n"
             "# The following lines are desirable for IPv6 capable hosts\n"
             "::1     localhost ip6-localhost ip6-loopback\nff02::1 ip6-allnodes\n"
             "ff02::2 ip6-allrouters\n",
@@ -296,7 +326,7 @@ class Persona:
             "permitted by applicable law.\n",
         )
         f("/run/motd.dynamic", f"Linux {host} {KERNEL} {KERNEL_BUILD} x86_64\n")
-        f("/etc/resolv.conf", f"nameserver {self.gateway}\nsearch {self.settings.domain}\n")
+        f("/etc/resolv.conf", f"nameserver {self.gateway}\nsearch {self.domain}\n")
         f("/etc/timezone", "Etc/UTC\n")
         f("/etc/machine-id", hashlib.sha256(("mid" + host).encode()).hexdigest()[:32] + "\n")
         f("/etc/shells", "# /etc/shells: valid login shells\n/bin/sh\n/bin/bash\n/usr/bin/bash\n")

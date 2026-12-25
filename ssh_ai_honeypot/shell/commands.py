@@ -1515,13 +1515,12 @@ def arch(sh, argv, io):
 
 @cmd("hostname", "dnsdomainname", "domainname")
 def hostname(sh, argv, io):
-    settings = sh.persona.settings
     if argv[0] != "hostname" or "-d" in argv:
-        io.out.write(settings.domain + "\n")
+        io.out.write(sh.persona.domain + "\n")
     elif "-I" in argv or "-i" in argv:
         io.out.write(sh.persona.private_ip + " \n")
     elif "-f" in argv or "--fqdn" in argv:
-        io.out.write(f"{sh.persona.hostname}.{settings.domain}\n")
+        io.out.write(f"{sh.persona.hostname}.{sh.persona.domain}\n")
     elif len(argv) > 1 and not argv[1].startswith("-"):
         if sh.user != "root":
             io.err.write("hostname: you must be root to change the host name\n")
