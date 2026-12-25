@@ -188,6 +188,9 @@ class Dashboard:
             num=lambda v, d=0: i18n.number(v, lang, d),
             money=lambda v: i18n.money(v, lang),
             ms=lambda v: i18n.milliseconds(v, lang),
+            has_demo=bool(
+                login and self.store.one("SELECT 1 AS x FROM sessions WHERE demo=1 LIMIT 1")
+            ),  # fmt: skip
             why=lambda v: i18n.reason(v, lang),
             now=time.time(),
             **values,

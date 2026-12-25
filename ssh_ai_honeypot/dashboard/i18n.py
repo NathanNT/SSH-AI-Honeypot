@@ -183,6 +183,7 @@ TEXT = {
     "page.older": ("Plus anciennes", "Older"),
     "page.newer": ("Plus récentes", "Newer"),
     "live": ("en cours", "in progress"),
+    "demo.banner": ("données de démonstration", "demo data"),
     "demo": ("démo", "demo"),
     # one session
     "session.title": ("Session", "Session"),

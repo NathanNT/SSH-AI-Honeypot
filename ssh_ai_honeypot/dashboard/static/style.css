@@ -144,6 +144,7 @@ table { border-collapse: collapse; }
 .map circle:hover, .map circle:focus { fill-opacity: 1; outline: none; stroke: var(--ink); }
 
 .tag { padding: 1px 6px; border: 1px solid var(--line); border-radius: 3px; font-size: 13px; color: var(--soft); white-space: nowrap; }
+.tag.demo { color: var(--medium); border-color: currentColor; text-decoration: none; }
 .tag.live { border-color: var(--good); color: var(--good); }
 .sev, .verdict { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .sev svg { width: 11px; fill: currentColor; }

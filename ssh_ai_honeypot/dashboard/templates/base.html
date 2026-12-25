@@ -13,6 +13,7 @@
 <a class="skip" href="#main">{{ t('skip') }}</a>
 <header class="top">
   <a class="brand" href="/"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5l4.5 4.5L3 14.5M10 15h7"/></svg>{{ t('app') }}</a>
+  {% if has_demo %}<a class="tag demo" href="/data">{{ t('demo.banner') }}</a>{% endif %}
   <nav aria-label="{{ t('app') }}">
   {% for href, key in [('/', 'nav.overview'), ('/sessions', 'nav.sessions'), ('/journeys', 'nav.journeys'), ('/campaigns', 'nav.campaigns'), ('/credentials', 'nav.credentials'), ('/answers', 'nav.answers'), ('/experiment', 'nav.experiment'), ('/sandbox', 'nav.sandbox'), ('/data', 'nav.data')] %}
     <a href="{{ href }}"{% if path == href or (href != '/' and path.startswith(href)) %} aria-current="page"{% endif %}>{{ t(key) }}</a>
