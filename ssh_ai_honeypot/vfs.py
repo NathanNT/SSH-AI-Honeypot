@@ -40,6 +40,12 @@ class Node:
     origin: str = ""
 
     @property
+    def print(self) -> str:
+        """Fingerprint of everything `ls -l` and `cat` show."""
+        text = f"{self.mode} {self.owner} {self.group} {int(self.mtime)} {self.size} {self.content}"
+        return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
+
+    @property
     def length(self) -> int:
         if self.size is not None:
             return self.size
@@ -47,10 +53,46 @@ class Node:
 
 
 @dataclass
+class Seen:
+    """What the visitor has been shown, so that nobody can change it behind their back.
+
+    It errs on the side of "shown": an internal lookup counts too. Past the limit, everything does.
+    """
+
+    files: dict[str, str] = field(default_factory=dict)  # path -> fingerprint
+    folders: set[str] = field(default_factory=set)  # listed
+    missing: set[str] = field(default_factory=set)
+    facts: set[str] = field(default_factory=set)  # "db:db01/portail", "host:intra01", ...
+    news: list[tuple[str, str, str]] = field(default_factory=list)  # not yet sent to the director
+    full: bool = False
+
+    LIMIT = 6000
+
+    def add(self, kind: str, name: str, value: str = "") -> None:
+        table = {"file": self.files, "folder": self.folders, "missing": self.missing}.get(kind, self.facts)  # fmt: skip
+        key = f"{kind}:{name}" if table is self.facts else name
+        if key in table or self.full:
+            return
+        if len(self.files) + len(self.folders) + len(self.missing) + len(self.facts) >= self.LIMIT:
+            self.full = True
+            self.news.append(("full", "", ""))
+            return
+        if kind == "file":
+            self.files[key] = value
+        else:
+            table.add(key)
+        self.news.append((kind, name, value))
+
+
+@dataclass
 class Vfs:
     base: dict[str, Node]
     overlay: dict[str, Node | None] = field(default_factory=dict)  # None = deleted
     used: int = 0
+    # Between the two: what the director prepared for this visitor (director/scene.py).
+    stage: object | None = None
+    prepared: dict[str, Node] = field(default_factory=dict)
+    seen: Seen = field(default_factory=Seen)
 
     # --- paths
     @staticmethod
@@ -63,7 +105,7 @@ class Vfs:
     def _raw(self, path: str) -> Node | None:
         if path in self.overlay:
             return self.overlay[path]
-        return self.base.get(path)
+        return self.prepared.get(path) or self.base.get(path)
 
     def resolve(self, path: str, follow: bool = True) -> str:
         """Follow symlinks in every component (bounded)."""
@@ -86,7 +128,17 @@ class Vfs:
         raise VfsError("Too many levels of symbolic links")
 
     def get(self, path: str, follow: bool = True) -> Node | None:
-        return self._raw(self.resolve(path, follow))
+        real = self.resolve(path, follow)
+        node = self._raw(real)
+        if node is None:
+            self.seen.add("missing", real)
+        elif node.kind == "file" and real not in self.seen.files:
+            self.seen.add("file", real, node.print)
+        return node
+
+    def peek(self, path: str) -> Node | None:
+        """Like get, for our own needs: the visitor is not shown anything."""
+        return self._raw(self.resolve(path))
 
     def exists(self, path: str) -> bool:
         return self.get(path) is not None
@@ -97,9 +149,10 @@ class Vfs:
 
     def listdir(self, path: str) -> list[str]:
         path = self.resolve(path)
+        self.seen.add("folder", path)
         prefix = path.rstrip("/") + "/"
         names = set()
-        for source in (self.base, self.overlay):
+        for source in (self.base, self.prepared, self.overlay):
             for p in list(source):
                 if p.startswith(prefix) and p != prefix and "/" not in p[len(prefix) :]:
                     if self._raw(p) is not None:
@@ -209,7 +262,7 @@ class Vfs:
         self._parent_writable(path, user)
         if node.kind == "dir":
             prefix = path.rstrip("/") + "/"
-            for p in [p for p in {**self.base, **self.overlay} if p.startswith(prefix)]:
+            for p in [p for p in {**self.base, **self.prepared, **self.overlay} if p.startswith(prefix)]:  # fmt: skip
                 self._put(p, None)
         self._put(path, None)
 
@@ -225,6 +278,8 @@ class Vfs:
     def digest(self) -> str:
         """Fingerprint of what the visitor changed (timestamps excluded)."""
         h = hashlib.sha256()
+        if self.stage:
+            h.update(f"stage {self.stage.scene.dump()}\0".encode("utf-8", "replace"))
         for path in sorted(self.overlay):
             node = self.overlay[path]
             h.update(path.encode("utf-8", "replace") + b"\0")

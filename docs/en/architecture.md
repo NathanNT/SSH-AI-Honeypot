@@ -13,6 +13,8 @@ flowchart LR
   E --> D
   P --> D
   D --> W[Dashboard<br/>separate process]
+  D <-.-> G[Director's tools and checks<br/>separate process, optional]
+  G <-.-> X[Agent program<br/>in an isolated box]
 ```
 
 ## Modules
@@ -28,6 +30,11 @@ flowchart LR
 | `ai/budget.py`, `ai/pricing.py` | spending caps and prices |
 | `ai/engine.py` | cache, choice of model, deadlines, fallback |
 | `sandbox/` | policy, limits, isolation checks, Proxmox and libvirt |
+| `director/scene.py`, `director/checks.py` | what the director prepares, and the checks before anyone sees it |
+| `director/toolbox.py`, `director/tools.py` | its tools, offered over MCP |
+| `director/service.py`, `director/trigger.py` | choice of sessions, runs, limits |
+| `director/actor.py`, `director/ledger.py` | the exposed side, and the tables that link the two |
+| `director/relay.py`, `director/box.py`, `director/runner.py`, `director/harness.py` | key relay, isolation checks, agent programs |
 | `store.py` | SQLite, retention, erasure |
 | `sanitize.py`, `analysis.py` | safe display, session report |
 | `dashboard/` | web interface |
@@ -49,6 +56,13 @@ flowchart LR
 The model writes text and nothing else. It never changes the session's files, users or history: when a
 command such as `apt install` has an effect, code applies it.
 
+## The layers of the decor
+
+The visitor's machine is made of three layers: the common base, the version [the director](director.md) published for
+this visitor, and the visitor's own changes on top. The exposed process records every file read, folder listed,
+machine contacted and login refused. Nothing in that list can change any more. Lookups made by the program itself
+count too: the record errs on the side of "already seen".
+
 ## Resisting the visitor
 
 - **Resources.** Steps, loops, nesting, output, memory, line length, connections and session length are
@@ -65,4 +79,5 @@ command such as `apt install` has an effect, code applies it.
 
 One SQLite file in WAL mode, written by the honeypot and read by the dashboard. Tables: `sessions`,
 `auth`, `commands`, `answers`, `frames` (replay), `events` (addresses, tunnels, persistence),
-`decisions` (VM), `spend`, `ai_cache`, `meta`. Deleting a session deletes everything attached to it.
+`decisions` (VM), `spend`, `ai_cache`, `meta`, and `director_*` (runs, actions, versions, what was seen, requests for
+the VM). Deleting a session deletes everything attached to it.

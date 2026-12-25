@@ -19,6 +19,9 @@ quelques mots de passe, répond à leurs commandes et enregistre tout pour que v
   comptes pièges trouvés sur l'un fonctionnent sur un autre : on peut suivre le parcours d'un visiteur. Telnet et
   web s'appuient sur [Cowrie](https://github.com/cowrie/cowrie) et
   [Beelzebub](https://github.com/beelzebub-labs/beelzebub).
+- **Un directeur en coulisses.** Facultatif : un agent lit ce que fait le visiteur et prépare la pièce suivante,
+  comme la base de données que cite un fichier de réglages. Les brouillons sont contrôlés avant d'être vus. Essayé
+  avec un remplaçant factice seulement : aucun vrai agent n'a encore tourné.
 - **Qui et quoi.** Une estimation « script, personne ou agent IA », avec ses preuves. Des campagnes, exportées en
   STIX 2.1 et Sigma.
 
@@ -58,6 +61,7 @@ avant de rendre le leurre accessible depuis Internet.
 | [Étude des modèles](docs/fr/model-study.md) | [Model study](docs/en/model-study.md) |
 | [Isolation de la VM](docs/fr/vm-isolation.md) | [VM isolation](docs/en/vm-isolation.md) |
 | [Plusieurs leurres, une console](docs/fr/platform.md) | [Several decoys, one console](docs/en/platform.md) |
+| [Le directeur](docs/fr/director.md) | [The director](docs/en/director.md) |
 | [Attaquants et comparaisons](docs/fr/attackers.md) | [Attackers and experiments](docs/en/attackers.md) |
 | [Tableau de bord](docs/fr/dashboard.md) | [Dashboard](docs/en/dashboard.md) |
 | [Sécurité et droit](docs/fr/security-legal.md) | [Security and legal notes](docs/en/security-legal.md) |

@@ -16,6 +16,9 @@ passwords, answers their commands, and records everything for you to study.
 - **Several decoys, one story.** SSH, Telnet and web decoys share a fictional company. Decoy accounts found on
   one work on another, so a visitor's path can be followed. Telnet and web rely on
   [Cowrie](https://github.com/cowrie/cowrie) and [Beelzebub](https://github.com/beelzebub-labs/beelzebub).
+- **A director behind the scenes.** Optional: an agent reads what the visitor does and prepares the next room, such
+  as the database that a settings file mentions. Drafts are checked before anyone sees them. Tried with a scripted
+  stand-in only: no real agent has run yet.
 - **Who and what.** An estimate of script, person or AI agent, with its evidence. Campaigns, exported as
   STIX 2.1 and Sigma.
 
@@ -55,6 +58,7 @@ before making the honeypot reachable from the Internet.
 | [Model study](docs/en/model-study.md) | [Étude des modèles](docs/fr/model-study.md) |
 | [VM isolation](docs/en/vm-isolation.md) | [Isolation de la VM](docs/fr/vm-isolation.md) |
 | [Several decoys, one console](docs/en/platform.md) | [Plusieurs leurres, une console](docs/fr/platform.md) |
+| [The director](docs/en/director.md) | [Le directeur](docs/fr/director.md) |
 | [Attackers and experiments](docs/en/attackers.md) | [Attaquants et comparaisons](docs/fr/attackers.md) |
 | [Dashboard](docs/en/dashboard.md) | [Tableau de bord](docs/fr/dashboard.md) |
 | [Security and legal notes](docs/en/security-legal.md) | [Sécurité et droit](docs/fr/security-legal.md) |

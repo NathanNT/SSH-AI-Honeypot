@@ -46,6 +46,7 @@ no `.env` file and no key. The dashboard container does not receive the provider
 | `serve` | run the honeypot |
 | `dashboard` | run the dashboard |
 | `check-config` | validate the settings |
+| `director run` | prepare the decor behind the scenes (`relay`, `box`, `check-box`, `list`, `withdraw`) |
 | `check-isolation` | test the isolation of the VM, then stop |
 | `hash-password` | create the dashboard password |
 | `demo` / `demo --remove` | add or delete invented sessions |

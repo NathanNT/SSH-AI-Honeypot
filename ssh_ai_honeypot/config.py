@@ -130,6 +130,33 @@ class Settings:
     world_host: str = _env("HONEY_WORLD_HOST", "web01")
     world_marker: bool = _env("HONEY_WORLD_AGENT_MARKER", True, bool)
 
+    # --- The director: prepares the decor behind the scenes (off by default)
+    director: str = _env("HONEY_DIRECTOR", "")  # fake | claude | codex
+    director_model: str = _env("HONEY_DIRECTOR_MODEL", "")  # provider:model@effort
+    director_shell: bool = _env("HONEY_DIRECTOR_SHELL", False, bool)
+    director_host: str = _env("HONEY_DIRECTOR_HOST", "127.0.0.1")
+    director_port: int = _env("HONEY_DIRECTOR_PORT", 8790, int)
+    director_allow_remote: bool = _env("HONEY_DIRECTOR_ALLOW_REMOTE", False, bool)
+    director_url: str = _env("HONEY_DIRECTOR_URL", "http://127.0.0.1:8790")
+    relay_host: str = _env("HONEY_RELAY_HOST", "127.0.0.1")
+    relay_port: int = _env("HONEY_RELAY_PORT", 8791, int)
+    relay_url: str = _env("HONEY_RELAY_URL", "http://127.0.0.1:8791")
+    director_secret: str = field(
+        default="", repr=False, metadata={"env": "HONEY_DIRECTOR_SECRET", "kind": str}
+    )
+    director_box_token: str = field(
+        default="", repr=False, metadata={"env": "HONEY_DIRECTOR_BOX_TOKEN", "kind": str}
+    )
+    director_threshold: int = _env("HONEY_DIRECTOR_THRESHOLD", 4, int)
+    director_seconds: int = _env("HONEY_DIRECTOR_MAX_SECONDS", 240, int)
+    director_actions: int = _env("HONEY_DIRECTOR_MAX_ACTIONS", 40, int)
+    director_runs_session: int = _env("HONEY_DIRECTOR_RUNS_PER_SESSION", 2, int)
+    director_runs_ip_day: int = _env("HONEY_DIRECTOR_RUNS_PER_IP_PER_DAY", 4, int)
+    director_runs_day: int = _env("HONEY_DIRECTOR_RUNS_PER_DAY", 20, int)
+    director_usd_run: float = _env("HONEY_DIRECTOR_USD_PER_RUN", 0.5, float)
+    director_usd_session: float = _env("HONEY_DIRECTOR_USD_PER_SESSION", 0.8, float)
+    director_usd_day: float = _env("HONEY_DIRECTOR_USD_PER_DAY", 2.0, float)
+
     # --- Several sensors, one console
     collector_host: str = _env("HONEY_COLLECTOR_HOST", "127.0.0.1")
     collector_port: int = _env("HONEY_COLLECTOR_PORT", 8789, int)
@@ -200,6 +227,10 @@ class Settings:
             "AI timeouts: first token must be positive and not above the total",
         )
         for name in ("budget_global_day", "budget_global_month", "budget_ip_day"):
+            need(getattr(self, name) >= 0, f"{name} must not be negative")
+        need(self.director in {"", "fake", "claude", "codex"}, "HONEY_DIRECTOR must be fake, claude or codex")  # fmt: skip
+        need(not self.director or bool(self.world_seed), "HONEY_DIRECTOR needs HONEY_WORLD_SEED: the decor belongs to the fictional company")  # fmt: skip
+        for name in ("director_usd_run", "director_usd_session", "director_usd_day", "director_runs_day"):  # fmt: skip
             need(getattr(self, name) >= 0, f"{name} must not be negative")
         if self.sandbox_enabled:
             need(

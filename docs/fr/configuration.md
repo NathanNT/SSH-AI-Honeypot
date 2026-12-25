@@ -104,6 +104,32 @@ le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérif
 | `HONEY_WORLD_HOST` | `web01` | Machine jouée par ce serveur SSH : `web01` ou `files01` |
 | `HONEY_WORLD_AGENT_MARKER` | `1` | 1 ajoute une consigne inoffensive que les agents IA ont tendance à suivre |
 
+## Le directeur
+
+| Variable | Défaut | Effet |
+|---|---|---|
+| `HONEY_DIRECTOR` | – | `fake` (factice, sans modèle), `claude` ou `codex`. Vide : désactivé. Exige `HONEY_WORLD_SEED` |
+| `HONEY_DIRECTOR_MODEL` | – | Modèle d'un vrai directeur : `anthropic:modèle@effort` ou `openai:modèle@effort`. Son prix doit être connu |
+| `HONEY_DIRECTOR_SHELL` | `0` | 1 donne à l'agent un terminal dans sa boîte. Rarement utile : les outils suffisent |
+| `HONEY_DIRECTOR_HOST` | `127.0.0.1` | Adresse d'écoute des outils |
+| `HONEY_DIRECTOR_PORT` | `8790` | Son port |
+| `HONEY_DIRECTOR_ALLOW_REMOTE` | `0` | 1 autorise les outils et le relais à écouter ailleurs que sur localhost : seulement pour le réseau fermé des conteneurs |
+| `HONEY_DIRECTOR_URL` | `http://127.0.0.1:8790` | Adresse des outils, vue de la boîte |
+| `HONEY_RELAY_HOST` | `127.0.0.1` | Adresse d'écoute du relais |
+| `HONEY_RELAY_PORT` | `8791` | Son port |
+| `HONEY_RELAY_URL` | `http://127.0.0.1:8791` | Adresse du relais, vue de la boîte |
+| `HONEY_DIRECTOR_SECRET` | – | Signe les laissez-passer de chaque préparation. Partagé par le directeur et le relais, jamais donné à la boîte. 24 caractères ou plus |
+| `HONEY_DIRECTOR_BOX_TOKEN` | – | Permet à la boîte de demander un travail. 24 caractères ou plus, différent du secret |
+| `HONEY_DIRECTOR_THRESHOLD` | `4` | Points nécessaires pour réveiller le directeur |
+| `HONEY_DIRECTOR_MAX_SECONDS` | `240` | Durée maximale d'une préparation, en secondes |
+| `HONEY_DIRECTOR_MAX_ACTIONS` | `40` | Nombre maximal d'appels d'outils par préparation |
+| `HONEY_DIRECTOR_RUNS_PER_SESSION` | `2` | Nombre maximal de préparations par session |
+| `HONEY_DIRECTOR_RUNS_PER_IP_PER_DAY` | `4` | Nombre maximal de préparations par adresse, sur 24 heures |
+| `HONEY_DIRECTOR_RUNS_PER_DAY` | `20` | Nombre maximal de préparations au total, sur 24 heures |
+| `HONEY_DIRECTOR_USD_PER_RUN` | `0.5` | Plafond de dépense d'une préparation, tenu par le relais |
+| `HONEY_DIRECTOR_USD_PER_SESSION` | `0.8` | Plafond de dépense d'une session |
+| `HONEY_DIRECTOR_USD_PER_DAY` | `2` | Plafond de dépense d'une journée, séparé de celui de l'acteur |
+
 ## Plusieurs capteurs
 
 | Variable | Défaut | Effet |

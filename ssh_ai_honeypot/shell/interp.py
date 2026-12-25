@@ -165,6 +165,7 @@ class Shell:
     check_cancel: Callable[[], None] = lambda: None
     defect: Callable[[str, Exception], None] = lambda where, exc: None
     ask: Callable[[str], str | None] = lambda prompt: ""  # password-style prompt
+    readline: Callable[[str], str | None] = lambda prompt: None  # prompt of a program, with echo
     client: str = "192.0.2.10"
     client_port: int = 50000
     started: float = field(default_factory=time.time)
@@ -224,7 +225,7 @@ class Shell:
         return None
 
     def passwd(self) -> str:
-        node = self.vfs.get("/etc/passwd")
+        node = self.vfs.peek("/etc/passwd")
         return node.content if node else ""
 
     @property
@@ -525,6 +526,7 @@ class Shell:
                     self.env[key] = old
 
     def execute(self, argv: list[str], io: IO, line: str = "", simple: bool = False) -> int:
+        from . import database  # noqa: F401 - registers its commands
         from .commands import BUILTINS, COMMANDS
 
         self.tick()

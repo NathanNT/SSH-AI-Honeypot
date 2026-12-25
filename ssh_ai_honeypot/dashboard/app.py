@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 import threading
 import time
@@ -22,6 +23,7 @@ from ..actors import classify
 from ..analysis import TECHNIQUES, analyse, as_json, as_markdown
 from ..campaigns import campaigns
 from ..config import ConfigError, Settings
+from ..director.ledger import Ledger
 from ..experiment import compare
 from ..journeys import journeys
 from ..sanitize import defang, replay_text, visible
@@ -147,6 +149,9 @@ class Dashboard:
             Route("/credentials", self.credentials),
             Route("/answers", self.answers),
             Route("/sandbox", self.sandbox),
+            Route("/director", self.director),
+            Route("/director/{run}", self.director_run),
+            Route("/director/{run}/withdraw", self.withdraw, methods=["POST"]),
             Route("/data", self.data_page, methods=["GET"]),
             Route("/data", self.data_action, methods=["POST"]),
             Route("/language", self.language, methods=["POST"]),
@@ -192,6 +197,7 @@ class Dashboard:
                 login and self.store.one("SELECT 1 AS x FROM sessions WHERE demo=1 LIMIT 1")
             ),  # fmt: skip
             why=lambda v: i18n.reason(v, lang),
+            tell=lambda v: i18n.backstage(v, lang),
             now=time.time(),
             **values,
         )
@@ -301,7 +307,7 @@ class Dashboard:
             t = i18n.translator(self.lang(request))
             return self.page(request, "message.html", 404, message=t("error.404"))
         frames = self.store.one("SELECT COUNT(*) AS n FROM frames WHERE session_id=?", (sid,))["n"]
-        return self.page(request, "session.html", r=report, s=report["session"], frames=frames, who=classify(self.store, sid), decisions=data.decisions(self.store, sid))  # fmt: skip
+        return self.page(request, "session.html", r=report, s=report["session"], frames=frames, who=classify(self.store, sid), decisions=data.decisions(self.store, sid), runs=data.director_runs(self.store, sid))  # fmt: skip
 
     def journeys(self, request: Request) -> Response:
         return self.page(request, "journeys.html", journeys=journeys(self.store)[:40])
@@ -365,6 +371,26 @@ class Dashboard:
 
     def sandbox(self, request: Request) -> Response:
         return self.page(request, "sandbox.html", decisions=data.decisions(self.store))
+
+    def director(self, request: Request) -> Response:
+        return self.page(request, "director.html", **data.director(self.store))
+
+    def director_run(self, request: Request) -> Response:
+        found = data.director_run(self.store, request.path_params["run"])
+        if found is None:
+            t = i18n.translator(self.lang(request))
+            return self.page(request, "message.html", 404, message=t("error.404"))
+        return self.page(request, "director_run.html", **found)
+
+    async def withdraw(self, request: Request) -> Response:
+        form = await self.form(request)
+        if form is None:
+            return self.forbidden(request)
+        run, version = request.path_params["run"], str(form.get("version", ""))
+        row = self.store.one("SELECT id FROM director_versions WHERE run_id=? AND id=?", (run, int(version))) if version.isascii() and version.isdigit() and len(version) < 12 else None  # fmt: skip
+        if row:
+            await run_in_threadpool(Ledger(self.store).withdraw, row["id"])
+        return RedirectResponse(f"/director/{run}" if re.fullmatch(r"[0-9a-f]{1,32}", run) else "/director", 303)  # fmt: skip
 
     def data_page(self, request: Request) -> Response:
         row = self.store.one("SELECT COUNT(*) AS n, MIN(started) AS oldest, COALESCE(SUM(demo),0) AS demo FROM sessions")  # fmt: skip

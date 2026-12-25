@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 TEXT = {
     # navigation
     "app": ("Registre du leurre", "Decoy logbook"),
@@ -13,6 +15,8 @@ TEXT = {
     "nav.credentials": ("Identifiants", "Credentials"),
     "nav.answers": ("Réponses IA", "AI answers"),
     "nav.sandbox": ("Passages en VM", "VM pass-through"),
+    "nav.vm": ("VM", "VM"),
+    "nav.director": ("Coulisses", "Backstage"),
     "nav.data": ("Données", "Data"),
     "logout": ("Se déconnecter", "Sign out"),
     "skip": ("Aller au contenu", "Skip to content"),
@@ -246,6 +250,56 @@ TEXT = {
     "sandbox.none": ("Aucune décision. Le passage en VM est désactivé par défaut.", "No decision. The pass-through is off by default."),
     "allowed": ("Autorisé", "Allowed"),
     "denied": ("Refusé", "Denied"),
+    # director
+    "director.sub": ("Un agent prépare le décor avant que le visiteur ne le découvre. Rien n'est montré sans avoir passé les contrôles.", "An agent prepares the decor before the visitor finds it. Nothing is shown without passing the checks."),
+    "director.none": ("Aucune préparation. Le directeur est désactivé, ou aucune session n'en valait la peine.", "No preparation. The director is off, or no session was worth it."),
+    "director.runs": ("préparations en 24 h", "preparations in 24 h"),
+    "director.published": ("versions publiées", "versions published"),
+    "director.blocked": ("versions arrêtées par les contrôles", "versions stopped by the checks"),
+    "director.spent": ("dépensés en 24 h", "spent in 24 h"),
+    "director.title": ("Préparation", "Preparation"),
+    "director.scripted": ("directeur factice, sans modèle", "scripted director, no model"),
+    "director.versions": ("Versions du décor", "Versions of the decor"),
+    "director.noversion": ("Aucun brouillon.", "No draft."),
+    "director.actions": ("Actions du directeur", "Actions of the director"),
+    "director.actions.sub": ("Les secrets n'y figurent pas : le directeur ne voit que leur nom.", "Secrets do not appear here: the director only sees their names."),
+    "director.why": ("Déclenchée par", "Triggered by"),
+    "director.shown": ("Montrée au visiteur depuis", "Shown to the visitor since"),
+    "director.notshown": ("Pas encore montrée au visiteur", "Not shown to the visitor yet"),
+    "director.withdraw": ("Retirer", "Withdraw"),
+    "director.withdraw.ask": ("Retirer cette version ? Le visiteur retrouvera la précédente.", "Withdraw this version? The visitor goes back to the one before."),
+    "director.remote": ("Contenu gardé sur le leurre : seul le résumé arrive ici.", "Content kept on the decoy: only the summary comes here."),
+    "director.content": ("Voir le contenu", "See the content"),
+    "col.director": ("Directeur", "Director"),
+    "col.actions": ("Actions", "Actions"),
+    "col.result": ("Résultat", "Result"),
+    "col.tool": ("Outil", "Tool"),
+    "col.detail": ("Détail", "Detail"),
+    "run.running": ("En cours", "Running"),
+    "run.done": ("Terminée", "Finished"),
+    "run.failed": ("Échec", "Failed"),
+    "run.limit": ("Limite atteinte", "Limit reached"),
+    "run.refused": ("Déclinée par le modèle", "Declined by the model"),
+    "version.draft": ("Brouillon", "Draft"),
+    "version.published": ("Publiée", "Published"),
+    "version.stopped": ("Arrêtée", "Stopped"),
+    "version.rejected": ("Refusée au moment de la montrer", "Refused when about to be shown"),
+    "version.withdrawn": ("Retirée", "Withdrawn"),
+    "problem.contradiction": ("Contredit ce qui a été montré", "Contradicts what was shown"),
+    "problem.incoherent": ("Incohérent", "Incoherent"),
+    "problem.secret": ("Secret en clair ou trop réel", "Secret in clear, or too real"),
+    "problem.personal": ("Donnée personnelle possible", "Possible personal data"),
+    "problem.harmful": ("Contenu dangereux", "Harmful content"),
+    "problem.reveals": ("Trahit le leurre", "Gives the decoy away"),
+    "problem.size": ("Trop grand", "Too large"),
+    "trigger.database": ("client de base de données", "database client"),
+    "trigger.settings with credentials": ("réglages contenant des accès", "settings with credentials"),
+    "trigger.other machines": ("intérêt pour d'autres machines", "interest in other machines"),
+    "trigger.search for secrets": ("recherche de secrets", "search for secrets"),
+    "trigger.company files": ("fichiers de l'entreprise", "company files"),
+    "trigger.history of others": ("historique d'un collègue", "history of a colleague"),
+    "trigger.stays": ("reste longtemps", "stays"),
+    "trigger.looks like a script": ("ressemble à un script", "looks like a script"),
     "stage.eligibility": ("Éligibilité", "Eligibility"),
     "stage.proposal": ("Demande du modèle", "Model request"),
     "stage.execution": ("Exécution", "Execution"),
@@ -356,3 +410,51 @@ def duration(seconds) -> str:
     if seconds < 3600:
         return f"{seconds // 60}\u00a0min {seconds % 60:02d}"
     return f"{seconds // 3600}\u00a0h {seconds % 3600 // 60:02d}"
+
+
+# Short texts written by the director's code: items of a version, details of a check, end of a run.
+BACKSTAGE = [
+    (r"file (\S.*) \((\d+) characters\)", r"fichier \1 (\2 caractères)"),
+    (r"account (\S+)", r"compte \1"),
+    (r"machine (.*)\(no service\)", r"machine \1(aucun service)"),
+    (r"database (\S+): no table", r"base \1 : aucune table"),
+    (r"database (\S+): (.*)", r"base \1 : \2"),
+    (r"planted secret (\S+)", r"secret piège \1"),
+    (r"refused by the checks", "arrêtée par les contrôles"),
+    (r"nothing to prepare", "rien à préparer"),
+    (r"time is up", "temps écoulé"),
+    (r"no action left", "plus d'action disponible"),
+    (r"interrupted", "interrompue"),
+    (r"the visitor has already listed (.*)", r"le visiteur a déjà listé \1"),
+    (r"the visitor has already read or listed this file", "le visiteur a déjà lu ou listé ce fichier"),
+    (r"the visitor has already been told that it does not exist", "le visiteur sait déjà que ce fichier n'existe pas"),
+    (r"the visitor has already been told that this (?:machine|database) does not exist", "le visiteur a déjà appris que cet élément n'existe pas"),
+    (r"the visitor has already opened this database", "le visiteur a déjà ouvert cette base"),
+    (r"the visitor has already contacted this machine", "le visiteur a déjà contacté cette machine"),
+    (r"the visitor has looked at too much for any change", "le visiteur en a trop vu pour changer quoi que ce soit"),
+    (r"these credentials were refused to the visitor earlier", "ces identifiants ont déjà été refusés au visiteur"),
+    (r"a planted secret written in clear", "secret piège écrit en clair"),
+    (r"value given to (.*): use new_secret", r"valeur donnée à \1 sans passer par new_secret"),
+    (r"long random string: use new_secret", "longue chaîne aléatoire"),
+    (r"column (\S+): use new_secret.*", r"colonne \1 sans secret piège"),
+    (r"e-mail address outside reserved domains (.*)", r"adresse e-mail hors des domaines réservés \1"),
+    (r"telephone number outside the ranges reserved for fiction", "numéro de téléphone hors des plages réservées à la fiction"),
+    (r"public address (\S+): .*", r"adresse publique \1"),
+    (r"link to a real site (.*)", r"lien vers un vrai site \1"),
+    (r"a visitor should not read (.*)", r"un visiteur ne doit pas lire \1"),
+    (r"no machine is called (\S+)", r"aucune machine ne s'appelle \1"),
+    (r"no machine has the address (\S+)", r"aucune machine n'a l'adresse \1"),
+    (r"no account is called (\S+)", r"aucun compte ne s'appelle \1"),
+    (r"no table: .*", "aucune table"),
+    (r"these settings .*", "ces réglages n'ouvrent aucune base existante"),
+    (r"the settings visible on web01 .*", "ne correspond pas aux réglages visibles sur web01"),
+]  # fmt: skip
+
+
+def backstage(text: str, lang: str) -> str:
+    text = str(text or "")
+    if lang == "fr":
+        for pattern, french in BACKSTAGE:
+            if re.fullmatch(pattern, text, re.S):
+                return re.sub(r"\((\d+) rows\)", r"(\1 lignes)", re.sub(pattern, french, text, count=1, flags=re.S))  # fmt: skip
+    return text

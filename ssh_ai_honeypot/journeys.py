@@ -17,7 +17,7 @@ def links(store: Store, since: float) -> list[dict]:
     """One link per use of a planted account in a session: where it was read before, if known."""
     rows = store.rows(
         "SELECT l.*, s.ip, s.sensor FROM lure_uses l JOIN sessions s ON s.id=l.session_id "
-        "WHERE l.lure!=? AND l.ts>=? ORDER BY l.ts, l.id",
+        "WHERE l.lure!=? AND l.lure NOT LIKE 'scene:%' AND l.ts>=? ORDER BY l.ts, l.id",
         (AGENT, since),
     )
     seen: dict[str, list[dict]] = {}
@@ -75,7 +75,7 @@ def journeys(store: Store, days: int = 30) -> list[dict]:
         )
         for step in steps:
             step["used"] = [x for x in found if x["to"] == step["id"]]
-            step["read"] = [r["lure"] for r in store.rows("SELECT DISTINCT lure FROM lure_uses WHERE session_id=? AND action='seen' AND lure!=?", (step["id"], AGENT))]  # fmt: skip
+            step["read"] = [r["lure"] for r in store.rows("SELECT DISTINCT lure FROM lure_uses WHERE session_id=? AND action='seen' AND lure!=? AND lure NOT LIKE 'scene:%'", (step["id"], AGENT))]  # fmt: skip
         out.append(
             {
                 "steps": steps,

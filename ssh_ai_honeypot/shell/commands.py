@@ -2091,7 +2091,37 @@ def resolves(host: str) -> bool:
 
 
 def is_self(sh, host: str) -> bool:
-    return host in ("localhost", "127.0.0.1", "::1", sh.persona.private_ip, sh.persona.hostname)
+    me = sh.persona.hostname
+    return host in ("localhost", "127.0.0.1", "::1", sh.persona.private_ip, me, f"{me}.{sh.persona.domain}")  # fmt: skip
+
+
+def neighbour(sh, host: str) -> tuple[str, str, list[dict]] | None:
+    """(name, address, services) of a machine of the fictional company."""
+    stage = sh.vfs.stage
+    if stage:
+        found = stage.host(host)
+    else:
+        short = host.lower().rstrip(".").removesuffix("." + sh.persona.domain)
+        known = sh.persona.neighbours()
+        found = next(((n, a, []) for n, a in known.items() if short in (n, a)), None)
+    if found and found[0] == sh.persona.hostname:
+        return None
+    if found and found[2]:
+        sh.vfs.seen.add("host", found[0])
+    elif found is None and not is_self(sh, host) and (not resolves(host) or host.endswith("." + sh.persona.domain)):  # fmt: skip
+        sh.vfs.seen.add("nohost", host[:200])
+    return found
+
+
+def web_page(sh, found, url, port) -> tuple[int, str] | None:
+    """(status, body) from a machine prepared by the director; None if nothing listens there."""
+    service = next((s for s in found[2] if s["port"] == port and s["pages"]), None)
+    if service is None:
+        return None
+    body = service["pages"].get(url.path or "/")
+    if body is None:
+        return 404, "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.22.1</center>\r\n</body>\r\n</html>\r\n"  # fmt: skip
+    return 200, body
 
 
 def own_page(sh, url) -> str | None:
@@ -2146,13 +2176,20 @@ def wget(sh, argv, io):
         url, port = parsed
         full = url.geturl() if url.path else url.geturl() + "/"
         sh.emit("url", {"url": full, "tool": "wget"})
-        if not resolves(url.hostname) and not is_self(sh, url.hostname):
+        found = neighbour(sh, url.hostname)
+        page = web_page(sh, found, url, port) if found else None
+        if found and not page:
+            sh.sleep(0.2)
+            if not quiet:
+                io.err.write(f"--{sh.persona.now():%Y-%m-%d %H:%M:%S}--  {full}\nConnecting to {url.hostname} ({url.hostname})|{found[1]}|:{port}... failed: Connection refused.\n")  # fmt: skip
+            return 4
+        if not found and not resolves(url.hostname) and not is_self(sh, url.hostname):
             if not quiet:
                 io.err.write(f"--{sh.persona.now():%Y-%m-%d %H:%M:%S}--  {full}\nResolving {url.hostname} ({url.hostname})... failed: Name or service not known.\n")  # fmt: skip
                 io.err.write(f"wget: unable to resolve host address ‘{url.hostname}’\n")
             return 4
         name = target or url.path.rsplit("/", 1)[-1] or "index.html"
-        now, address = f"{sh.persona.now():%Y-%m-%d %H:%M:%S}", fake_address(url.hostname)
+        now, address = f"{sh.persona.now():%Y-%m-%d %H:%M:%S}", found[1] if found else fake_address(url.hostname)  # fmt: skip
         if not quiet:
             literal = address == url.hostname
             io.err.write(f"--{now}--  {full}\n")
@@ -2163,15 +2200,24 @@ def wget(sh, argv, io):
         if not quiet:
             io.err.write("connected.\nHTTP request sent, awaiting response... ")
         sh.sleep(0.2)
+        if page and page[0] == 404:
+            if not quiet:
+                io.err.write(f"404 Not Found\n{now} ERROR 404: Not Found.\n\n")
+            return 8
         if name == "-":
             if not quiet:
                 io.err.write("200 OK\nLength: unspecified [text/plain]\nSaving to: ‘STDOUT’\n\n")
-            if is_self(sh, url.hostname):
+            if page:
+                io.out.write(page[1])
+            elif is_self(sh, url.hostname):
                 io.out.write(own_page(sh, url) or "")
             continue
         path = sh.vfs.norm(name, sh.path(folder) if folder else sh.cwd)
         try:
-            size = store_download(sh, full, path)
+            if page:
+                size = sh.vfs.write(path, page[1], sh.user, origin="url:" + full[:500]).length
+            else:
+                size = store_download(sh, full, path)
         except VfsError as exc:
             io.err.write(f"200 OK\n{name}: {exc.message}\n\nCannot write to ‘{name}’ ({exc.message}).\n" if not quiet else "")  # fmt: skip
             return 3
@@ -2217,10 +2263,23 @@ def curl(sh, argv, io):
         if not parsed:
             io.err.write("curl: (3) URL using bad/illegal format or missing URL\n")
             return 3
-        url, _port = parsed
+        url, port = parsed
         full = url.geturl()
         sh.emit("url", {"url": full, "tool": "curl"})
         sh.sleep(0.3)
+        found = neighbour(sh, url.hostname)
+        if found:
+            page = web_page(sh, found, url, port)
+            if page is None:
+                io.err.write(f"curl: (7) Failed to connect to {url.hostname} port {port} after 2 ms: Couldn't connect to server\n")  # fmt: skip
+                return 7
+            if head:
+                io.out.write(f"HTTP/1.1 {page[0]} {'OK' if page[0] == 200 else 'Not Found'}\r\nServer: nginx/1.22.1\r\nDate: {sh.persona.now():%a, %d %b %Y %H:%M:%S} GMT\r\nContent-Type: text/html\r\nContent-Length: {len(page[1].encode())}\r\nConnection: keep-alive\r\n\r\n")  # fmt: skip
+            elif output and output != "-" or remote:
+                sh.vfs.write(sh.path(output or url.path.rsplit("/", 1)[-1] or "index.html"), page[1], sh.user, origin="url:" + full[:500])  # fmt: skip
+            else:
+                io.out.write(page[1])
+            continue
         if not resolves(url.hostname) and not is_self(sh, url.hostname):
             io.err.write(f"curl: (6) Could not resolve host: {url.hostname}\n")
             return 6
@@ -2263,6 +2322,9 @@ def network_client(sh, argv, io):
         return DELEGATE
     sh.emit("url", {"url": f"{argv[0]}://{' '.join(words)[:300]}", "tool": argv[0]})
     clean = re.sub(r"^.*@|:.*$", "", host)
+    found = neighbour(sh, clean)
+    if found and found[2]:
+        return prepared_client(sh, argv, io, words, host, found)
     sh.sleep(min(6.0, sh.persona.settings.max_sleep))
     if argv[0] in ("ssh", "scp", "sftp", "rsync"):
         io.err.write(f"ssh: connect to host {clean} port 22: Connection timed out\n")
@@ -2273,6 +2335,51 @@ def network_client(sh, argv, io):
         io.err.write(f"{clean}: inverse host lookup failed: Unknown host\n(UNKNOWN) [{fake_address(clean)}] : Connection timed out\n" if "-v" in "".join(argv) else "")  # fmt: skip
     else:
         io.err.write(f"{argv[0]}: connect: Connection timed out\n")
+    return 1
+
+
+def prepared_client(sh, argv, io, words, host, found) -> int:
+    """A client talking to a machine that the director prepared: banners and refusals, never a shell."""
+    tool, (name, address, services) = argv[0], found
+    ports = [int(w) for w in words if w.isascii() and w.isdigit() and len(w) < 6]
+    port = ports[-1] if ports else {"telnet": 23, "ftp": 21, "ftpget": 21, "tftp": 69, "rsync": 22}.get(tool, 22)  # fmt: skip
+    service = next((s for s in services if s["port"] == port), None)
+    sh.sleep(0.1)
+    if tool in ("ssh", "scp", "sftp", "rsync"):
+        if service is None:
+            io.err.write(f"ssh: connect to host {name} port {port}: Connection refused\n")
+            return 255
+        user = host.split("@")[0] if "@" in host else sh.user
+        for _ in range(3 if io.tty_in else 0):
+            password = sh.ask(f"{user}@{name}'s password: ")
+            if password is None:
+                return 130
+            sh.emit("credential", {"username": user, "password": password, "via": f"{tool} {name}"})
+            sh.sleep(1.2)
+            io.err.write("Permission denied, please try again.\n")
+        io.err.write(f"{user}@{name}: Permission denied (publickey,password).\n")
+        return 255
+    if tool in ("nc", "ncat"):
+        verbose = "-v" in argv or any(re.fullmatch(r"-\w*v\w*", a) for a in argv)
+        label = (
+            f"{name}.{sh.persona.domain} [{address}] {port} ({service['name'] if service else '?'})"
+        )
+        if service is None:
+            io.err.write(f"{label} : Connection refused\n" if verbose else "")
+            return 1
+        io.err.write(f"{label} open\n" if verbose else "")
+        if not any(re.fullmatch(r"-\w*z\w*", a) for a in argv) and service["banner"]:
+            io.out.write(service["banner"].rstrip("\n") + "\n")
+        return 0
+    if service is None:
+        io.err.write(f"{tool}: Unable to connect to remote host: Connection refused\n")
+        return 1
+    if tool == "telnet":
+        io.out.write(f"Trying {address}...\nConnected to {name}.{sh.persona.domain}.\nEscape character is '^]'.\n")  # fmt: skip
+    if service["banner"]:
+        io.out.write(service["banner"].rstrip("\n") + "\n")
+    if tool == "telnet":
+        io.err.write("Connection closed by foreign host.\n")
     return 1
 
 
@@ -2287,10 +2394,13 @@ def ping(sh, argv, io):
     count = 4
     if "-c" in argv and argv.index("-c") + 1 < len(argv) and is_number(argv[argv.index("-c") + 1]):
         count = int(argv[argv.index("-c") + 1])
-    if not resolves(host) and not is_self(sh, host):
+    found = neighbour(sh, host)
+    if not found and not resolves(host) and not is_self(sh, host):
         io.err.write(f"ping: {host}: Name or service not known\n")
         return 2
     address = "127.0.0.1" if host == "localhost" else fake_address(host)
+    if found:
+        return ping_inside(sh, io, found, min(count, 10))
     sh.emit("url", {"url": f"icmp://{host[:200]}", "tool": "ping"})
     io.out.write(f"PING {host} ({address}) 56(84) bytes of data.\n")
     times = []
@@ -2302,3 +2412,18 @@ def ping(sh, argv, io):
     mean = sum(times) / len(times)
     io.out.write(f"\n--- {host} ping statistics ---\n{len(times)} packets transmitted, {len(times)} received, 0% packet loss, time {(len(times) - 1) * 1002}ms\n")  # fmt: skip
     io.out.write(f"rtt min/avg/max/mdev = {min(times):.3f}/{mean:.3f}/{max(times):.3f}/0.{stable_int(host, 100, 900)} ms\n")  # fmt: skip
+
+
+def ping_inside(sh, io, found, count: int) -> int:
+    """A machine of the same network answers in under a millisecond."""
+    name, address, _ = found
+    full, times = f"{name}.{sh.persona.domain}", []
+    io.out.write(f"PING {full} ({address}) 56(84) bytes of data.\n")
+    for i in range(1, count + 1):
+        times.append(stable_int(f"{name}{i}", 180, 620) / 1000)
+        io.out.write(f"64 bytes from {full} ({address}): icmp_seq={i} ttl=64 time={times[-1]:.3f} ms\n")  # fmt: skip
+        sh.sleep(1.0 if i < count else 0.02)
+    mean = sum(times) / len(times)
+    io.out.write(f"\n--- {full} ping statistics ---\n{count} packets transmitted, {count} received, 0% packet loss, time {(count - 1) * 1013}ms\n")  # fmt: skip
+    io.out.write(f"rtt min/avg/max/mdev = {min(times):.3f}/{mean:.3f}/{max(times):.3f}/0.{stable_int(name, 10, 99):03d} ms\n")  # fmt: skip
+    return 0

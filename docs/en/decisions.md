@@ -30,6 +30,11 @@ The choices of phase 2 (several decoys, fictional company, estimates, campaigns)
 | Passwords derived from a seed | The decoys agree without talking to each other, and nothing secret is in the repository. |
 | Hand-set weights rather than a trained model | There is no labelled real data. Rules can be read and argued with. |
 | "Undetermined" as a possible answer | A wrong label is worse than none. |
+| Director and actor linked by the database only | The visitor never waits, and either can fail alone. |
+| The director names secrets, it never sees them | What an agent does not know cannot be talked out of it. |
+| Containers restarted after each job, rather than started by the director | Starting them would need the container engine, which amounts to full rights on the machine. |
+| Three processes: tools, relay, box | None holds the visitors' data, the key and the agent together. |
+| A home-made reader of SQL over lists | A real database engine would be one more program exposed to attackers. |
 
 ## Known limits
 
@@ -53,4 +58,5 @@ limit at the provider as well.
 - No exposure to the Internet: all tests ran on localhost.
 - The analyses of phase 2 on real attackers: only on simulated visitors.
 - The CI workflow has never run on GitHub: nothing has been pushed.
-- The Docker image was built and tried with Python 3.12, whereas the `Dockerfile` asks for 3.14.
+- The director with a real agent, its box and its relay: see [the director](director.md#not-verified).
+- The Docker image was built with Python 3.14 on 25 December 2026, before the director was added, and not since.

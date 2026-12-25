@@ -113,6 +113,9 @@
 {% else %}<p class="empty">{{ t('cred.none') }}</p>{% endif %}
 </section>
 
+{% if runs %}
+<section><h2>{{ t('nav.director') }}</h2>{{ m.run_table(runs, t, num, money, false) }}</section>
+{% endif %}
 {% if decisions %}
 <section><h2>{{ t('session.decisions') }}</h2>{{ m.decision_table(decisions, t, ms, why, false) }}</section>
 {% endif %}

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ t('nav.director') }}{% endblock %}
+{% block main %}
+<h1>{{ t('nav.director') }}</h1>
+<p class="note">{{ t('director.sub') }}</p>
+{% if runs %}
+<dl class="facts">
+  <div><dt>{{ t('director.runs') }}</dt><dd>{{ num(day.n) }}</dd></div>
+  <div><dt>{{ t('director.published') }}</dt><dd>{{ num(versions.yes) }}</dd></div>
+  <div><dt>{{ t('director.blocked') }}</dt><dd>{{ num(versions.no) }}</dd></div>
+  <div><dt>{{ t('director.spent') }}</dt><dd>{{ money(day.cost) }} {{ t('fig.of') }} {{ money(settings.director_usd_day) }}</dd></div>
+</dl>
+<section>{{ m.run_table(runs, t, num, money, true) }}</section>
+{% else %}<p class="empty">{{ t('director.none') }}</p>{% endif %}
+{% endblock %}

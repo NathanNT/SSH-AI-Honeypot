@@ -7,7 +7,7 @@ WORKDIR /app
 # No .env and no key in the image: settings are given at run time.
 COPY pyproject.toml README.md ./
 COPY ssh_ai_honeypot ./ssh_ai_honeypot
-RUN pip install --no-cache-dir ".[geoip,intel]" \
+RUN pip install --no-cache-dir ".[geoip,intel,director]" \
     && useradd --system --uid 10001 --no-create-home honeypot \
     && install -d -o honeypot -g honeypot -m 0700 /data
 

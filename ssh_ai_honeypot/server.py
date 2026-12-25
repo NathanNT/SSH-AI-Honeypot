@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 
 from .ai.engine import Engine, Visitor
 from .config import Settings
+from .director.actor import Wings
 from .geo import GeoLookup
 from .limits import AuthGate, BanList, ConnectionSlots, RateLimiter, Table, ip_unit
 from .persona import Persona
@@ -212,6 +213,7 @@ class HoneypotServer:
         for lure in self.world.lures.values() if self.world else ():
             if self.persona.hostname in lure.works_on:
                 self.gate.grant(lure.username, lure.password)
+        self.wings = Wings(settings, self.store, self.persona) if settings.director and self.world else None  # fmt: skip
         self.rate = RateLimiter(settings.rate_max_commands, settings.rate_window)
         self.bans = BanList()
         self.slots = ConnectionSlots(settings.max_connections, settings.max_connections_per_ip)
@@ -308,6 +310,7 @@ class HoneypotServer:
                 version = transport.remote_version or ""
                 self.store.update_session(sid, client=version, hassh=transport.hassh)
             state = arm = None
+            asked = 0.0
             while transport.is_active() and not self.stopping.is_set():
                 keeper.wake.wait(0.2)
                 keeper.wake.clear()
@@ -343,6 +346,9 @@ class HoneypotServer:
                     thread = threading.Thread(target=self.run_channel, args=args, daemon=True)
                     thread.start()
                     threads.append(thread)
+                if self.wings and lease and lease.ready and time.time() - asked > 1:
+                    asked = time.time()
+                    self.backstage("serve_proposals", sid, Visitor(sid, ip, sandbox=lease), self.sandbox)  # fmt: skip
                 if age > self.settings.session_timeout + 5:
                     reason = "session timeout"
                     break
@@ -404,6 +410,7 @@ class HoneypotServer:
             sleep=term.sleep,
             check_cancel=term.poll,
             ask=lambda prompt: term.read_line(prompt, echo=False),
+            readline=term.read_line,
             client=address[0].removeprefix("::ffff:"),
             client_port=address[1],
             started=started,
@@ -475,6 +482,13 @@ class HoneypotServer:
                 text, shell.status = "", 130
         return shell.status
 
+    def backstage(self, action: str, *args) -> None:
+        """The visitor is served whatever happens to the director."""
+        try:
+            getattr(self.wings, action)(*args)
+        except Exception as exc:
+            self.defect(f"director {action}", exc)
+
     def defect(self, where: str, exc: Exception) -> None:
         """A bug of ours. The visitor sees an ordinary error; the operator needs to know."""
         print(f"[defect] {where}: {type(exc).__name__}: {str(exc)[:200]!r}", flush=True)
@@ -491,6 +505,8 @@ class HoneypotServer:
         if not self.rate.allow(ip_unit(visitor.ip)):
             self.bans.ban(ip_unit(visitor.ip), self.settings.ban_duration)
             raise Disconnected  # as a dropped connection: a message would give the game away
+        if self.wings:
+            self.backstage("refresh", shell.vfs, visitor.ip)
         status = 130
         io = IO(term.read_all, term, term.err, piped=not term.pty, tty_in=term.pty)
         try:
@@ -519,6 +535,10 @@ class HoneypotServer:
                     del shell.transcript[:-20]
                 if self.world:
                     self.world.on_text(self.store, visitor.sid, None, text, output)
+                if shell.vfs.stage:
+                    shell.vfs.stage.track(self.store, visitor.sid, text, output)
+                if self.wings:
+                    self.backstage("report", visitor.sid, shell.vfs, visitor.ip)
                 self.store.add_command(visitor.sid, mode, text, status, visitor.source, took, output)  # fmt: skip
                 term.recorder.flush()
 

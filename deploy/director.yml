@@ -1,0 +1,98 @@
+# The director of the decor, added to the platform:
+#
+#   docker compose -f deploy/docker-compose.yml -f deploy/director.yml --env-file .env up -d
+#
+# Run it on a dedicated machine only: never on a personal computer. See docs/en/director.md.
+#
+#   director-box    the agent program. Nothing of value inside, one job, then a new container.
+#   director-relay  the only holder of the provider's key, and the only one with a way out.
+#   director        tools, checks and publication. Reads the decoy's database, holds no key.
+name: honeypot-platform
+
+services:
+  web01-ssh:
+    environment:
+      HONEY_DIRECTOR: ${HONEY_DIRECTOR:?fake, claude or codex}
+
+  director:
+    image: ssh-ai-honeypot:3
+    command: director run
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 200
+    mem_limit: 512m
+    tmpfs: [/tmp]
+    networks: [box]
+    environment:
+      HONEY_DIRECTOR: ${HONEY_DIRECTOR}
+      HONEY_DIRECTOR_MODEL: ${HONEY_DIRECTOR_MODEL:-}
+      HONEY_DIRECTOR_SHELL: ${HONEY_DIRECTOR_SHELL:-0}
+      HONEY_DIRECTOR_HOST: 0.0.0.0
+      HONEY_DIRECTOR_ALLOW_REMOTE: "1" # the `box` network, closed
+      HONEY_DIRECTOR_URL: http://director:8790
+      HONEY_RELAY_URL: http://director-relay:8791
+      HONEY_DIRECTOR_SECRET: ${HONEY_DIRECTOR_SECRET:?24 characters or more}
+      HONEY_DIRECTOR_BOX_TOKEN: ${HONEY_DIRECTOR_BOX_TOKEN:?24 characters or more}
+      HONEY_DIRECTOR_USD_PER_RUN: ${HONEY_DIRECTOR_USD_PER_RUN:-0.5}
+      HONEY_DIRECTOR_USD_PER_SESSION: ${HONEY_DIRECTOR_USD_PER_SESSION:-0.8}
+      HONEY_DIRECTOR_USD_PER_DAY: ${HONEY_DIRECTOR_USD_PER_DAY:-2}
+      HONEY_WORLD_SEED: ${HONEY_WORLD_SEED:?ssh-ai-honeypot world seed}
+      HONEY_WORLD_HOST: web01
+      HONEY_AI_PRICES: ${HONEY_AI_PRICES:-}
+      HONEY_DB_PATH: /data/honeypot.db
+    volumes: ["native:/data"]
+
+  director-relay:
+    image: ssh-ai-honeypot:3
+    command: director relay
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 100
+    mem_limit: 256m
+    tmpfs: [/tmp]
+    networks: [box, outside]
+    environment:
+      HONEY_DIRECTOR: ${HONEY_DIRECTOR}
+      HONEY_DIRECTOR_MODEL: ${HONEY_DIRECTOR_MODEL:-}
+      HONEY_DIRECTOR_API_KEY: ${HONEY_DIRECTOR_API_KEY:-}
+      HONEY_DIRECTOR_SECRET: ${HONEY_DIRECTOR_SECRET}
+      HONEY_DIRECTOR_ALLOW_REMOTE: "1"
+      HONEY_DIRECTOR_USD_PER_RUN: ${HONEY_DIRECTOR_USD_PER_RUN:-0.5}
+      HONEY_DIRECTOR_USD_PER_DAY: ${HONEY_DIRECTOR_USD_PER_DAY:-2}
+      HONEY_AI_PRICES: ${HONEY_AI_PRICES:-}
+      HONEY_RELAY_HOST: 0.0.0.0
+      HONEY_DB_PATH: /data/relay.db
+    volumes: ["relay:/data"]
+
+  director-box:
+    build:
+      context: ..
+      dockerfile: deploy/director.Dockerfile
+      args: {AGENT: "${HONEY_DIRECTOR}"}
+    image: ssh-ai-honeypot-director:3
+    restart: always # after each job: a new container, an empty disk
+    user: "10002:10002"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 300
+    mem_limit: 2g
+    cpus: 2
+    tmpfs: ["/tmp:size=512m,uid=10002,gid=10002,mode=0700"]
+    networks: [box]
+    # With gVisor installed on the host: runtime: runsc
+    environment:
+      HONEY_DIRECTOR_URL: http://director:8790
+      HONEY_RELAY_URL: http://director-relay:8791
+      HONEY_DIRECTOR_BOX_TOKEN: ${HONEY_DIRECTOR_BOX_TOKEN}
+    depends_on: [director, director-relay]
+
+networks:
+  box: {internal: true}
+  outside: {}
+
+volumes: {relay: {}}

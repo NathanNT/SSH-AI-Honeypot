@@ -47,6 +47,7 @@ les clés des fournisseurs.
 | `serve` | lancer le leurre |
 | `dashboard` | lancer le tableau de bord |
 | `check-config` | vérifier les réglages |
+| `director run` | préparer le décor en coulisses (`relay`, `box`, `check-box`, `list`, `withdraw`) |
 | `check-isolation` | tester l'isolation de la VM, puis s'arrêter |
 | `hash-password` | créer le mot de passe du tableau de bord |
 | `demo` / `demo --remove` | ajouter ou supprimer des sessions inventées |

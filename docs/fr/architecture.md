@@ -13,6 +13,8 @@ flowchart LR
   E --> D
   P --> D
   D --> W[Tableau de bord<br/>processus séparé]
+  D <-.-> G[Outils et contrôles du directeur<br/>processus séparé, facultatif]
+  G <-.-> X[Programme agent<br/>dans une boîte isolée]
 ```
 
 ## Modules
@@ -28,6 +30,11 @@ flowchart LR
 | `ai/budget.py`, `ai/pricing.py` | plafonds de dépense et prix |
 | `ai/engine.py` | cache, choix du modèle, délais, repli |
 | `sandbox/` | politique, limites, contrôles d'isolation, Proxmox et libvirt |
+| `director/scene.py`, `director/checks.py` | ce que prépare le directeur, et les contrôles avant de le montrer |
+| `director/toolbox.py`, `director/tools.py` | ses outils, offerts par MCP |
+| `director/service.py`, `director/trigger.py` | choix des sessions, préparations, limites |
+| `director/actor.py`, `director/ledger.py` | le côté exposé, et les tables qui relient les deux |
+| `director/relay.py`, `director/box.py`, `director/runner.py`, `director/harness.py` | relais de clé, contrôles d'isolement, programmes agents |
 | `store.py` | SQLite, conservation, effacement |
 | `sanitize.py`, `analysis.py` | affichage sûr, rapport de session |
 | `dashboard/` | interface web |
@@ -49,6 +56,13 @@ flowchart LR
 Le modèle écrit du texte et rien d'autre. Il ne modifie jamais les fichiers, les comptes ou l'historique
 de la session : quand une commande comme `apt install` a un effet, c'est le code qui l'applique.
 
+## Les couches du décor
+
+La machine du visiteur a trois couches : la base commune, la version que [le directeur](director.md) a publiée pour ce
+visiteur, et par-dessus ses propres modifications. Le processus exposé note chaque fichier lu, dossier listé, machine
+contactée et connexion refusée. Rien de cette liste ne peut plus changer. Les lectures faites par le programme lui-même
+comptent aussi : dans le doute, c'est « déjà vu ».
+
 ## Résister au visiteur
 
 - **Ressources.** Étapes, boucles, imbrication, sortie, mémoire, longueur de ligne, connexions et durée de
@@ -67,4 +81,5 @@ de la session : quand une commande comme `apt install` a un effet, c'est le code
 
 Un fichier SQLite en mode WAL, écrit par le leurre et lu par le tableau de bord. Tables : `sessions`,
 `auth`, `commands`, `answers`, `frames` (relecture), `events` (adresses, tunnels, persistance),
-`decisions` (VM), `spend`, `ai_cache`, `meta`. Supprimer une session supprime tout ce qui s'y rattache.
+`decisions` (VM), `spend`, `ai_cache`, `meta`, et `director_*` (préparations, actions, versions, ce qui a été vu,
+demandes pour la VM). Supprimer une session supprime tout ce qui s'y rattache.

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ t('director.title') }} {{ run.id }}{% endblock %}
+{% block main %}
+<h1>{{ t('director.title') }}</h1>
+<dl class="facts">
+  <div><dt>{{ t('col.session') }}</dt><dd><a href="/sessions/{{ run.session_id }}"><code>{{ run.ip | visible }}</code></a>{% if run.demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</dd></div>
+  <div><dt>{{ t('col.start') }}</dt><dd>{{ run.started | when }}</dd></div>
+  <div><dt>{{ t('col.director') }}</dt><dd>{{ t('director.scripted') if run.harness == 'fake' else (run.harness ~ ', ' ~ run.model) | visible }}</dd></div>
+  <div><dt>{{ t('col.result') }}</dt><dd>{{ t('run.' + run.state) }}{% if run.error %} <span class="dim">({{ tell(run.error) | visible }})</span>{% endif %}</dd></div>
+  <div><dt>{{ t('col.cost') }}</dt><dd>{{ money(run.cost) }}</dd></div>
+  <div><dt>{{ t('director.why') }}</dt><dd>{% for x in run.reasons %}{{ t('trigger.' + x) | visible }}{{ ', ' if not loop.last }}{% endfor %}</dd></div>
+</dl>
+<section>
+<h2>{{ t('director.versions') }}</h2>
+{% for v in versions %}
+<article class="version">
+<div class="head">
+  <div>
+    <h3>{{ m.verdict(true, t('version.published')) if v.state == 'published' else m.verdict(false, t('version.' + v.state)) }}</h3>
+    <p class="dim">{% if v.shown %}{{ t('director.shown') }} {{ v.shown | when }}{% else %}{{ t('director.notshown') }}{% endif %}</p>
+  </div>
+  {% if v.state == 'published' and v.scene %}
+  <form class="actions" method="post" action="/director/{{ run.id }}/withdraw" data-confirm="{{ t('director.withdraw.ask') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ v.id }}"><button class="danger">{{ t('director.withdraw') }}</button>
+  </form>
+  {% endif %}
+</div>
+{% if v.problems %}
+<ul class="clues">{% for p in v.problems %}<li>{{ t('problem.' + p.kind) }} <code class="evidence">{{ p.where | visible }}</code> <span class="dim">{{ tell(p.detail) | visible }}</span></li>{% endfor %}</ul>
+{% endif %}
+<ul class="clues">{% for i in v['items'] %}<li><code class="evidence">{{ tell(i) | visible }}</code></li>{% endfor %}</ul>
+{% if v.scene %}
+<details><summary>{{ t('director.content') }}</summary>
+{% for path, f in v.scene.files.items() %}<h4><code>{{ path | visible }}</code></h4><pre class="content">{{ f.content | visible }}</pre>{% endfor %}
+{% for name, h in v.scene.hosts.items() %}{% for s in h.services %}{% for p, body in s.pages.items() %}<h4><code>http://{{ name | visible }}:{{ s.port }}{{ p | visible }}</code></h4><pre class="content">{{ body | visible }}</pre>{% endfor %}{% endfor %}{% endfor %}
+{% for key, db in v.scene.databases.items() %}{% for table, x in db.tables.items() %}
+<h4><code>{{ key | visible }}.{{ table | visible }}</code></h4>
+<div class="scroll"><table class="rows"><thead><tr>{% for c in x.columns %}<th>{{ c | visible }}</th>{% endfor %}</tr></thead>
+<tbody>{% for r in x.rows[:8] %}<tr>{% for c in r %}<td>{{ c | visible }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+{% endfor %}{% endfor %}
+</details>
+{% else %}<p class="note">{{ t('director.remote') }}</p>{% endif %}
+</article>
+{% else %}<p class="empty">{{ t('director.noversion') }}</p>{% endfor %}
+</section>
+<section>
+<h2>{{ t('director.actions') }}</h2>
+<p class="note">{{ t('director.actions.sub') }}</p>
+<div class="scroll"><table class="rows stack">
+<thead><tr><th>{{ t('col.time') }}</th><th>{{ t('col.tool') }}</th><th>{{ t('col.result') }}</th><th>{{ t('col.detail') }}</th></tr></thead>
+<tbody>
+{% for a in actions %}
+<tr><td class="main-cell">{{ a.ts | when }}</td><td data-label="{{ t('col.tool') }}"><code>{{ a.tool | visible }}</code></td><td data-label="{{ t('col.result') }}">{{ m.verdict(a.ok, t('allowed') if a.ok else t('denied')) }}</td><td data-label="{{ t('col.detail') }}"><code class="evidence short">{{ ('–' if a.summary == '{}' else a.summary) | visible | truncate(180) if a.ok else tell(a.result) | visible | truncate(180) }}</code></td></tr>
+{% endfor %}
+</tbody></table></div>
+</section>
+{% endblock %}

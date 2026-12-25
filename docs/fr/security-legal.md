@@ -27,6 +27,26 @@
 - **Le code de ce projet.** Il a été relu une fois par un agent indépendant, le 25 décembre 2026, et ses
   constats corrigés (`tests/test_hostile.py`). Ce n'est pas un audit.
 
+## Modèle de menace du directeur
+
+[Le directeur](director.md) est un agent qui lit un texte écrit par un attaquant. La règle : supposer qu'il lui obéit.
+
+| Si l'attaquant lui fait... | Ce qui l'arrête |
+|---|---|
+| dire un secret piège ou une clé | il n'en connaît aucun : des repères pour les secrets, un laissez-passer au lieu de la clé |
+| lire la session d'un autre visiteur | le laissez-passer n'ouvre qu'un visiteur ; aucun outil ne reçoit de session |
+| sortir de sa boîte | réseau fermé, aucun privilège, disque en lecture seule ; sans isolement, pas de démarrage |
+| faire sortir des données par le fournisseur | le relais retire les outils du fournisseur et toute adresse à consulter |
+| dépenser de l'argent | plafonds tenus par le relais : préparation, jour ; nombre de préparations par session, adresse et jour |
+| exécuter quelque chose sur la VM | la même politique fixe que pour le modèle, jugée deux fois |
+| montrer un contenu dangereux, ou avouer le leurre | contrôles avant publication, refaits par le processus exposé |
+| agir sur les systèmes du visiteur | aucun outil ne le fait, et rien de ce qu'il écrit ne peut être un programme ou un lien actif |
+
+Ce qui reste : une faille du moteur de conteneurs ou du noyau permettrait à un agent manipulé, muni d'un terminal,
+d'atteindre la machine qui l'héberge, d'où une machine dédiée. Qui prendrait le contrôle du processus exposé pourrait
+écrire de fausses versions dans la base partagée ; il ne changerait que ce que voient les visiteurs de ce leurre. Les
+listes de mots des contrôles peuvent être contournées par un auteur déterminé. La session envoyée au fournisseur peut contenir des données personnelles.
+
 ## Ce que le programme garantit par construction
 
 Les commandes n'agissent qu'en mémoire. Aucun téléchargement, aucun relais, aucun interpréteur. Ces

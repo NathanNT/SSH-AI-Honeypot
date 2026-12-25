@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 
 from .events import InvalidEvent, validate
@@ -128,3 +129,29 @@ class Ingestor:
 
     def _decision(self, sid, ts, d, event):
         self.store.add_decision(sid, d["stage"], d["command"], d["allowed"], d.get("rule"), d["reason"], d.get("exit"), d.get("duration_ms"), d.get("bytes"), ts)  # fmt: skip
+
+    def _director_run(self, sid, ts, d, event):
+        self.store.write(
+            "INSERT INTO director_runs(id,session_id,unit,started,ended,harness,model,state,reason,cost,error) VALUES(?,?,'',?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET ended=excluded.ended, state=excluded.state, cost=excluded.cost, error=excluded.error WHERE session_id=excluded.session_id",
+            (session_key(event["sensor"], d["run"]), sid, d["started"], ts, d["harness"], d.get("model"), d["state"], d.get("reason"), d.get("cost") or 0.0, d.get("error")),
+        )  # fmt: skip
+
+    def _director_action(self, sid, ts, d, event):
+        self.store.write(
+            "INSERT INTO director_actions(session_id,run_id,ts,tool,summary,ok,result) VALUES(?,?,?,?,?,?,?)",
+            (sid, session_key(event["sensor"], d["run"]), ts, d["tool"], d.get("summary"), int(d["ok"]), d.get("result")),
+        )  # fmt: skip
+
+    def _director_version(self, sid, ts, d, event):
+        """The same version comes back each time its state changes."""
+        run = session_key(event["sensor"], d["run"])
+        known = self.store.one("SELECT id FROM director_versions WHERE session_id=? AND run_id=? AND created=?", (sid, run, d["created"]))  # fmt: skip
+        items, problems = json.dumps(d["items"], ensure_ascii=False), json.dumps(d["problems"], ensure_ascii=False)  # fmt: skip
+        if known:
+            self.store.write("UPDATE director_versions SET changed=?, state=?, note=?, items=?, problems=?, shown=? WHERE id=?", (ts, d["state"], d.get("note"), items, problems, d.get("shown"), known["id"]))  # fmt: skip
+        else:
+            self.store.write(
+                "INSERT INTO director_versions(session_id,unit,run_id,created,changed,state,note,scene,items,problems,shown) VALUES(?,'',?,?,?,?,?,'',?,?,?)",
+                (sid, run, d["created"], ts, d["state"], d.get("note"), items, problems, d.get("shown")),
+            )  # fmt: skip

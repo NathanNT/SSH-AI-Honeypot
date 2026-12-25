@@ -30,6 +30,11 @@ Les choix de la phase 2 (plusieurs leurres, entreprise fictive, estimations, cam
 | Mots de passe dérivés d'une graine | Les leurres s'accordent sans se parler, et rien de secret n'est dans le dépôt. |
 | Des poids fixés à la main plutôt qu'un modèle entraîné | Il n'existe pas de données réelles étiquetées. Des règles se lisent et se discutent. |
 | « Indéterminé » comme réponse possible | Une fausse étiquette est pire que pas d'étiquette. |
+| Directeur et acteur reliés par la seule base de données | Le visiteur n'attend jamais, et chacun peut échouer seul. |
+| Le directeur nomme les secrets, il ne les voit jamais | On ne peut pas soutirer à un agent ce qu'il ignore. |
+| Des conteneurs relancés après chaque travail, plutôt que lancés par le directeur | Les lancer demanderait l'accès au moteur de conteneurs, soit tous les droits sur la machine. |
+| Trois processus : outils, relais, boîte | Aucun ne détient à la fois les données des visiteurs, la clé et l'agent. |
+| Un petit lecteur de SQL maison, sur des listes | Un vrai moteur de base de données serait un programme de plus exposé aux attaquants. |
 
 ## Limites connues
 
@@ -54,4 +59,5 @@ enregistrées, pas le contenu.
 - Aucune exposition à Internet : tous les essais ont eu lieu sur localhost.
 - Les analyses de la phase 2 sur de vrais attaquants : seulement sur des visiteurs simulés.
 - Le workflow de CI n'a jamais tourné sur GitHub : rien n'a été poussé.
-- L'image Docker a été construite et essayée avec Python 3.12, alors que le `Dockerfile` demande la 3.14.
+- Le directeur avec un vrai agent, sa boîte et son relais : voir [le directeur](director.md#non-vérifié).
+- L'image Docker a été construite avec Python 3.14 le 25 décembre 2026, avant l'ajout du directeur, et pas depuis.

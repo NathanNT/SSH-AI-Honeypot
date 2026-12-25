@@ -32,6 +32,11 @@ def parser() -> argparse.ArgumentParser:
     world.add_argument("action", choices=("show", "render", "seed"))
     world.add_argument("folder", nargs="?", default="deploy/generated")
     sub.add_parser("check-isolation", help="run the sandbox isolation checks, then stop")
+    director = sub.add_parser("director", help="prepare the decor behind the scenes")
+    director.add_argument(
+        "action", choices=("run", "relay", "box", "check-box", "list", "withdraw")
+    )
+    director.add_argument("version", nargs="?", type=int, default=0)
     demo = sub.add_parser("demo", help="add invented sessions to the database")
     demo.add_argument("--count", type=int, default=60)
     demo.add_argument("--remove", action="store_true", help="delete them instead")
@@ -116,6 +121,8 @@ def run(args) -> int:
         return 0
     if args.command == "check-isolation":
         return check_isolation(settings)
+    if args.command == "director":
+        return direct(settings, args.action, args.version)
 
     from .store import Store
 
@@ -148,6 +155,47 @@ def run(args) -> int:
                 print(as_markdown(report, lang, translator(lang)))
             else:
                 print(as_terminal(report, translator(lang)))
+        return 0
+    finally:
+        store.close()
+
+
+def direct(settings: Settings, action: str, version: int) -> int:
+    if action == "run":
+        from .director.service import run as run_director
+
+        run_director(settings)
+        return 0
+    if action == "relay":
+        from .director.relay import run as run_relay
+
+        run_relay(settings)
+        return 0
+    if action == "box":
+        from .director.runner import main as run_box
+
+        return run_box(settings)
+    if action == "check-box":
+        from .director.runner import prepare
+
+        _token, report = prepare(settings)
+        for name, passed, detail in report.checks:
+            print(f"{'ok  ' if passed else 'FAIL'}  {name}{f' ({detail})' if detail else ''}")
+        return 0 if report.ok else 1
+
+    from .director.ledger import Ledger
+    from .store import Store
+
+    store = Store(settings)
+    try:
+        if action == "withdraw":
+            if not Ledger(store).withdraw(version):
+                raise ConfigError("no published version has this number")
+            print(f"{version}: withdrawn, the visitor falls back on the version before")
+            return 0
+        for v in store.rows("SELECT id,session_id,state,created,note FROM director_versions ORDER BY id DESC LIMIT 50"):  # fmt: skip
+            when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(v["created"]))
+            print(f"{v['id']:>5}  {when}  {v['state']:<10} session {v['session_id']}  {v['note'] or ''}")  # fmt: skip
         return 0
     finally:
         store.close()

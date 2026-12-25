@@ -102,6 +102,11 @@ def user_prompt(shell: Shell, request: External, can_delegate: bool) -> str:
         "stdout_is_pipe": request.io.piped,
         "command": request.line[:3000],
     }
+    if shell.vfs.stage:
+        items = [
+            x for x in shell.vfs.stage.scene.summary() if x.startswith(("machine", "database"))
+        ]
+        data["reachable_on_network"] = items
     if can_delegate:
         data["can_delegate"] = True
     text = json.dumps(data, ensure_ascii=False).encode("utf-8", "replace").decode()

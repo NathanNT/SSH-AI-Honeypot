@@ -22,7 +22,8 @@
         "port": {"type": "integer", "minimum": 0, "maximum": 65535}
       }
     },
-    "type": {"enum": ["session.start", "session.end", "client", "auth", "command", "request", "output", "file", "tunnel", "persistence", "answer", "decision"]},
+    "type": {"enum": ["session.start", "session.end", "client", "auth", "command", "request", "output", "file", "tunnel", "persistence", "answer", "decision",
+                      "director.run", "director.action", "director.version"]},
     "data": {"type": "object"}
   },
   "allOf": [
@@ -37,7 +38,10 @@
     {"if": {"properties": {"type": {"const": "tunnel"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/tunnel"}}}},
     {"if": {"properties": {"type": {"const": "persistence"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/persistence"}}}},
     {"if": {"properties": {"type": {"const": "answer"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/answer"}}}},
-    {"if": {"properties": {"type": {"const": "decision"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/decision"}}}}
+    {"if": {"properties": {"type": {"const": "decision"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/decision"}}}},
+    {"if": {"properties": {"type": {"const": "director.run"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/director_run"}}}},
+    {"if": {"properties": {"type": {"const": "director.action"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/director_action"}}}},
+    {"if": {"properties": {"type": {"const": "director.version"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/director_version"}}}}
   ],
   "$defs": {
     "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"},
@@ -100,6 +104,40 @@
         "stage": {"enum": ["eligibility", "proposal", "execution", "isolation"]}, "command": {"type": "string", "maxLength": 20000},
         "allowed": {"type": "boolean"}, "rule": {"$ref": "#/$defs/short"}, "reason": {"type": "string", "maxLength": 500},
         "exit": {"type": ["integer", "null"]}, "duration_ms": {"$ref": "#/$defs/ms"}, "bytes": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "run": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+    "director_run": {
+      "type": "object", "additionalProperties": false, "required": ["run", "harness", "state", "started"],
+      "properties": {
+        "run": {"$ref": "#/$defs/run"}, "harness": {"enum": ["fake", "claude", "codex"]}, "model": {"$ref": "#/$defs/short"},
+        "state": {"enum": ["running", "done", "failed", "limit", "refused"]}, "reason": {"$ref": "#/$defs/short"},
+        "started": {"type": "number", "minimum": 0}, "cost": {"type": "number", "minimum": 0, "maximum": 1000}, "error": {"$ref": "#/$defs/short"}
+      }
+    },
+    "director_action": {
+      "type": "object", "additionalProperties": false, "required": ["run", "tool", "ok"],
+      "properties": {
+        "run": {"$ref": "#/$defs/run"}, "tool": {"type": "string", "pattern": "^[a-z_]{1,40}$"}, "summary": {"$ref": "#/$defs/short"},
+        "ok": {"type": "boolean"}, "result": {"type": ["string", "null"], "maxLength": 1000}
+      }
+    },
+    "director_version": {
+      "type": "object", "additionalProperties": false, "required": ["run", "created", "state", "items", "problems"],
+      "properties": {
+        "run": {"$ref": "#/$defs/run"}, "created": {"type": "number", "minimum": 0}, "note": {"$ref": "#/$defs/short"},
+        "state": {"enum": ["draft", "published", "rejected", "withdrawn"]}, "shown": {"type": ["number", "null"], "minimum": 0},
+        "items": {"type": "array", "maxItems": 80, "items": {"type": "string", "maxLength": 600}},
+        "problems": {
+          "type": "array", "maxItems": 60,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["kind", "where", "detail"],
+            "properties": {
+              "kind": {"enum": ["contradiction", "incoherent", "secret", "personal", "harmful", "reveals", "size"]},
+              "where": {"type": "string", "maxLength": 300}, "detail": {"type": "string", "maxLength": 300}
+            }
+          }
+        }
       }
     }
   }

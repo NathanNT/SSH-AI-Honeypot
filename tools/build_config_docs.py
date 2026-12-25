@@ -284,6 +284,105 @@ G = [
         ],
     ),
     (
+        "The director",
+        "Le directeur",
+        [
+            (
+                "HONEY_DIRECTOR",
+                "`fake` (scripted, no model), `claude` or `codex`. Empty: off. Needs `HONEY_WORLD_SEED`",
+                "`fake` (factice, sans modèle), `claude` ou `codex`. Vide : désactivé. Exige `HONEY_WORLD_SEED`",
+            ),
+            (
+                "HONEY_DIRECTOR_MODEL",
+                "Model of a real director: `anthropic:model@effort` or `openai:model@effort`. Its price must be known",
+                "Modèle d'un vrai directeur : `anthropic:modèle@effort` ou `openai:modèle@effort`. Son prix doit être connu",
+            ),
+            (
+                "HONEY_DIRECTOR_SHELL",
+                "1 gives the agent a shell inside its box. Rarely useful: the tools are enough",
+                "1 donne à l'agent un terminal dans sa boîte. Rarement utile : les outils suffisent",
+            ),
+            (
+                "HONEY_DIRECTOR_HOST",
+                "Listening address of the tools",
+                "Adresse d'écoute des outils",
+            ),
+            ("HONEY_DIRECTOR_PORT", "Its port", "Son port"),
+            (
+                "HONEY_DIRECTOR_ALLOW_REMOTE",
+                "1 allows the tools and the relay to listen elsewhere than on localhost: for the closed network of the containers only",
+                "1 autorise les outils et le relais à écouter ailleurs que sur localhost : seulement pour le réseau fermé des conteneurs",
+            ),
+            (
+                "HONEY_DIRECTOR_URL",
+                "Address of the tools, as the box sees it",
+                "Adresse des outils, vue de la boîte",
+            ),
+            ("HONEY_RELAY_HOST", "Listening address of the relay", "Adresse d'écoute du relais"),
+            ("HONEY_RELAY_PORT", "Its port", "Son port"),
+            (
+                "HONEY_RELAY_URL",
+                "Address of the relay, as the box sees it",
+                "Adresse du relais, vue de la boîte",
+            ),
+            (
+                "HONEY_DIRECTOR_SECRET",
+                "Signs the passes of each run. Shared by the director and the relay, never given to the box. 24 characters or more",
+                "Signe les laissez-passer de chaque préparation. Partagé par le directeur et le relais, jamais donné à la boîte. 24 caractères ou plus",
+            ),
+            (
+                "HONEY_DIRECTOR_BOX_TOKEN",
+                "Lets the box ask for a job. 24 characters or more, different from the secret",
+                "Permet à la boîte de demander un travail. 24 caractères ou plus, différent du secret",
+            ),
+            (
+                "HONEY_DIRECTOR_THRESHOLD",
+                "Points a session needs to wake the director",
+                "Points nécessaires pour réveiller le directeur",
+            ),
+            (
+                "HONEY_DIRECTOR_MAX_SECONDS",
+                "Longest run, in seconds",
+                "Durée maximale d'une préparation, en secondes",
+            ),
+            (
+                "HONEY_DIRECTOR_MAX_ACTIONS",
+                "Most tool calls in one run",
+                "Nombre maximal d'appels d'outils par préparation",
+            ),
+            (
+                "HONEY_DIRECTOR_RUNS_PER_SESSION",
+                "Most runs for one session",
+                "Nombre maximal de préparations par session",
+            ),
+            (
+                "HONEY_DIRECTOR_RUNS_PER_IP_PER_DAY",
+                "Most runs for one address, over 24 hours",
+                "Nombre maximal de préparations par adresse, sur 24 heures",
+            ),
+            (
+                "HONEY_DIRECTOR_RUNS_PER_DAY",
+                "Most runs in total, over 24 hours",
+                "Nombre maximal de préparations au total, sur 24 heures",
+            ),
+            (
+                "HONEY_DIRECTOR_USD_PER_RUN",
+                "Spending cap of one run, held by the relay",
+                "Plafond de dépense d'une préparation, tenu par le relais",
+            ),
+            (
+                "HONEY_DIRECTOR_USD_PER_SESSION",
+                "Spending cap of one session",
+                "Plafond de dépense d'une session",
+            ),
+            (
+                "HONEY_DIRECTOR_USD_PER_DAY",
+                "Spending cap of a day, separate from the actor's",
+                "Plafond de dépense d'une journée, séparé de celui de l'acteur",
+            ),
+        ],
+    ),
+    (
         "Several sensors",
         "Plusieurs capteurs",
         [

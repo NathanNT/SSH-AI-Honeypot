@@ -203,6 +203,12 @@ input::placeholder { color: var(--soft); opacity: 1; }
 .lanes .name { fill: var(--link); font-family: var(--mono); }
 .lanes circle { fill: var(--bar); fill-opacity: .75; stroke: var(--page); stroke-width: 1.5; }
 
+.version + .version { margin-top: var(--s6); }
+.version h3 { margin: 0; font-size: 16px; }
+.version h4 { margin: var(--s4) 0 var(--s1); font-weight: 400; }
+.version details summary { padding: 10px 0; cursor: pointer; color: var(--link); }
+.content { max-height: 260px; margin: 0; padding: var(--s3) var(--s4); overflow: auto; background: var(--tint); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .login main { max-width: 340px; padding-top: 18vh; }
 .login form { display: grid; }
 .login input { margin: var(--s1) 0 var(--s4); }

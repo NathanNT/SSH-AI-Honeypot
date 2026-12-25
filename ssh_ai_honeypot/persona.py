@@ -138,6 +138,14 @@ class Persona:
                 self.base.setdefault(folder, Node("dir", "", 0o755, mtime=stamp))
             self.base[path] = Node("file", item.content, item.mode, item.owner, item.owner, stamp)
 
+    def neighbours(self) -> dict[str, str]:
+        """The other machines of the fictional company, by name."""
+        if not self.world:
+            return {}
+        from .world import ADDRESSES
+
+        return ADDRESSES
+
     # --- identity strings
     @property
     def uname(self) -> dict[str, str]:
@@ -185,7 +193,7 @@ class Persona:
 
     def ensure_user(self, vfs: Vfs, username: str) -> None:
         """The account used to log in must exist, with a home, in /etc/passwd."""
-        node = vfs.get("/etc/passwd")
+        node = vfs.peek("/etc/passwd")
         if node is None or node.kind != "file":
             return  # an earlier visit removed it: nothing to add to
         passwd = node.content

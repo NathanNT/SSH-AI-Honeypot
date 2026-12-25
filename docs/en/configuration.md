@@ -104,6 +104,32 @@ message; run `ssh-ai-honeypot check-config` to check.
 | `HONEY_WORLD_HOST` | `web01` | Which host this SSH server plays: `web01` or `files01` |
 | `HONEY_WORLD_AGENT_MARKER` | `1` | 1 adds a harmless instruction that AI agents tend to follow |
 
+## The director
+
+| Variable | Default | Effect |
+|---|---|---|
+| `HONEY_DIRECTOR` | – | `fake` (scripted, no model), `claude` or `codex`. Empty: off. Needs `HONEY_WORLD_SEED` |
+| `HONEY_DIRECTOR_MODEL` | – | Model of a real director: `anthropic:model@effort` or `openai:model@effort`. Its price must be known |
+| `HONEY_DIRECTOR_SHELL` | `0` | 1 gives the agent a shell inside its box. Rarely useful: the tools are enough |
+| `HONEY_DIRECTOR_HOST` | `127.0.0.1` | Listening address of the tools |
+| `HONEY_DIRECTOR_PORT` | `8790` | Its port |
+| `HONEY_DIRECTOR_ALLOW_REMOTE` | `0` | 1 allows the tools and the relay to listen elsewhere than on localhost: for the closed network of the containers only |
+| `HONEY_DIRECTOR_URL` | `http://127.0.0.1:8790` | Address of the tools, as the box sees it |
+| `HONEY_RELAY_HOST` | `127.0.0.1` | Listening address of the relay |
+| `HONEY_RELAY_PORT` | `8791` | Its port |
+| `HONEY_RELAY_URL` | `http://127.0.0.1:8791` | Address of the relay, as the box sees it |
+| `HONEY_DIRECTOR_SECRET` | – | Signs the passes of each run. Shared by the director and the relay, never given to the box. 24 characters or more |
+| `HONEY_DIRECTOR_BOX_TOKEN` | – | Lets the box ask for a job. 24 characters or more, different from the secret |
+| `HONEY_DIRECTOR_THRESHOLD` | `4` | Points a session needs to wake the director |
+| `HONEY_DIRECTOR_MAX_SECONDS` | `240` | Longest run, in seconds |
+| `HONEY_DIRECTOR_MAX_ACTIONS` | `40` | Most tool calls in one run |
+| `HONEY_DIRECTOR_RUNS_PER_SESSION` | `2` | Most runs for one session |
+| `HONEY_DIRECTOR_RUNS_PER_IP_PER_DAY` | `4` | Most runs for one address, over 24 hours |
+| `HONEY_DIRECTOR_RUNS_PER_DAY` | `20` | Most runs in total, over 24 hours |
+| `HONEY_DIRECTOR_USD_PER_RUN` | `0.5` | Spending cap of one run, held by the relay |
+| `HONEY_DIRECTOR_USD_PER_SESSION` | `0.8` | Spending cap of one session |
+| `HONEY_DIRECTOR_USD_PER_DAY` | `2` | Spending cap of a day, separate from the actor's |
+
 ## Several sensors
 
 | Variable | Default | Effect |

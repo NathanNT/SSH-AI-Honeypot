@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 
 from ..actors import classify
@@ -155,3 +156,39 @@ def decisions(store: Store, sid: str | None = None) -> list[dict]:
     if sid:
         return store.rows("SELECT * FROM decisions WHERE session_id=? ORDER BY id", (sid,))
     return store.rows("SELECT * FROM decisions ORDER BY ts DESC, id DESC LIMIT 200")
+
+
+# --- the director
+def director_runs(store: Store, sid: str | None = None) -> list[dict]:
+    where, args = ("WHERE r.session_id=?", (sid,)) if sid else ("", ())
+    rows = store.rows(
+        "SELECT r.*, s.ip, s.sensor, s.demo, "  # noqa: S608 - constant fragments
+        "(SELECT COUNT(*) FROM director_versions v WHERE v.run_id=r.id AND v.state='published') AS published, "
+        "(SELECT COUNT(*) FROM director_versions v WHERE v.run_id=r.id AND v.problems!='[]') AS blocked, "
+        "(SELECT COUNT(*) FROM director_actions a WHERE a.run_id=r.id) AS steps "
+        f"FROM director_runs r JOIN sessions s ON s.id=r.session_id {where} ORDER BY r.started DESC LIMIT 100",
+        args,
+    )
+    for r in rows:
+        r["reasons"] = [x for x in (r["reason"] or "").split(", ") if x]
+    return rows
+
+
+def director(store: Store) -> dict:
+    since = time.time() - DAY
+    row = store.one("SELECT COUNT(*) AS n, COALESCE(SUM(cost),0) AS cost FROM director_runs WHERE started>?", (since,))  # fmt: skip
+    versions = store.one("SELECT COALESCE(SUM(state='published'),0) AS yes, COALESCE(SUM(problems!='[]'),0) AS no FROM director_versions WHERE created>?", (since,))  # fmt: skip
+    return {"runs": director_runs(store), "day": row, "versions": versions}
+
+
+def director_run(store: Store, run: str) -> dict | None:
+    row = store.one("SELECT r.*, s.ip, s.sensor, s.demo FROM director_runs r JOIN sessions s ON s.id=r.session_id WHERE r.id=?", (run,))  # fmt: skip
+    if row is None:
+        return None
+    row["reasons"] = [x for x in (row["reason"] or "").split(", ") if x]
+    versions = store.rows("SELECT * FROM director_versions WHERE run_id=? ORDER BY id DESC", (run,))
+    for v in versions:
+        v["items"], v["problems"] = json.loads(v["items"]), json.loads(v["problems"])
+        v["scene"] = json.loads(v["scene"]) if v["scene"] else None
+    actions = store.rows("SELECT * FROM director_actions WHERE run_id=? ORDER BY id LIMIT 300", (run,))  # fmt: skip
+    return {"run": row, "versions": versions, "actions": actions}

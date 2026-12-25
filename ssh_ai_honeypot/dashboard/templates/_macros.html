@@ -44,3 +44,26 @@
 </table>
 </div>
 {% endmacro %}
+
+{% macro verdict(yes, text) %}<span class="verdict {{ 'yes' if yes else 'no' }}"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="{{ 'M2 6.5L5 9.5 10.5 3' if yes else 'M2.5 2.5l7 7M9.5 2.5l-7 7' }}"/></svg>{{ text }}</span>{% endmacro %}
+
+{% macro run_table(rows, t, num, money, with_session) %}
+<div class="scroll">
+<table class="rows stack">
+<thead><tr><th>{{ t('col.start') }}</th>{% if with_session %}<th>{{ t('col.session') }}</th>{% endif %}<th>{{ t('director.why') }}</th><th>{{ t('col.director') }}</th><th class="n">{{ t('col.actions') }}</th><th>{{ t('col.result') }}</th><th class="n">{{ t('col.cost') }}</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td class="main-cell"><a href="/director/{{ r.id }}">{{ r.started | when }}</a>{% if r.demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</td>
+  {% if with_session %}<td data-label="{{ t('col.session') }}"><a href="/sessions/{{ r.session_id }}"><code>{{ r.ip | visible }}</code></a></td>{% endif %}
+  <td data-label="{{ t('director.why') }}">{% for x in r.reasons %}{{ t('trigger.' + x) | visible }}{{ ', ' if not loop.last }}{% endfor %}</td>
+  <td data-label="{{ t('col.director') }}">{{ t('director.scripted') if r.harness == 'fake' else (r.harness ~ ', ' ~ r.model) | visible }}</td>
+  <td class="n" data-label="{{ t('col.actions') }}">{{ num(r.steps) }}</td>
+  <td data-label="{{ t('col.result') }}">{% if r.published %}{{ verdict(true, t('version.published')) }}{% elif r.blocked %}{{ verdict(false, t('version.stopped')) }}{% else %}{{ t('run.' + r.state) }}{% endif %}</td>
+  <td class="n" data-label="{{ t('col.cost') }}">{{ money(r.cost) }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endmacro %}

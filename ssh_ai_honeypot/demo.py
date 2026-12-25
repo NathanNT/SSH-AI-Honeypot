@@ -85,12 +85,15 @@ def seed(store: Store, settings: Settings, count: int = 60) -> int:
 
 def seed_all(store: Store, settings: Settings, count: int = 60) -> int:
     """Everything the dashboard can show: sessions, journeys, campaigns and a comparison."""
+    from .director.rehearsal import rehearse
     from .experiment import simulate
     from .simulate import Simulator
     from .world import World
 
     total = seed(store, settings, count)
-    world = World(settings.world_seed or "demonstration-seed-0001")
+    seed_text = settings.world_seed or "demonstration-seed-0001"
+    world = World(seed_text)
+    total += rehearse(store, settings, seed_text)
     total += Simulator(store, world, seed=7).population(scripts=34, humans=10, agents=9, journeys=4)
     return total + simulate(settings, store, visitors=120)
 

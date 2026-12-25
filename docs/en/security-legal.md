@@ -25,6 +25,26 @@
 - **This project's own code.** It was reviewed once by an independent agent, on 25 December 2026, and its
   findings fixed (`tests/test_hostile.py`). That is not an audit.
 
+## Threat model of the director
+
+[The director](director.md) is an agent that reads text written by an attacker. The rule: assume that it obeys them.
+
+| If the attacker makes it... | What stops it |
+|---|---|
+| tell a planted secret or a key | it knows none: placeholders for secrets, a pass instead of a key |
+| read another visitor's session | the pass opens one visitor; no tool takes a session |
+| leave its box | closed network, no privilege, read-only disk; no isolation, no start |
+| send data out through the provider | the relay removes the provider's own tools and any address to fetch |
+| spend money | caps held by the relay: run, day; number of runs per session, address and day |
+| run something on the VM | the same fixed policy as for the model, judged twice |
+| show harmful content, or admit to being a decoy | checks before publication, repeated by the exposed process |
+| act on the visitor's systems | no tool does, and nothing it writes may be a program or a live link |
+
+What remains: a flaw in the container engine or the kernel would let a manipulated agent with a shell reach the
+machine that hosts it, hence a dedicated one. Whoever takes over the exposed process could write false versions into
+the shared database; they would only change what visitors of that decoy see. The word lists of the checks can be
+worked around by a determined writer. The session sent to the provider may hold personal data.
+
 ## What the program guarantees by construction
 
 Commands act on memory only. No download, no relay, no interpreter. These properties have automated tests,

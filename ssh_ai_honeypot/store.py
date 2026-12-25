@@ -72,6 +72,33 @@ CREATE TABLE IF NOT EXISTS lure_uses(
   ts REAL NOT NULL, lure TEXT NOT NULL, action TEXT NOT NULL, detail TEXT);
 CREATE INDEX IF NOT EXISTS lure_session ON lure_uses(session_id);
 CREATE INDEX IF NOT EXISTS lure_name ON lure_uses(lure);
+CREATE TABLE IF NOT EXISTS director_runs(
+  id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  unit TEXT NOT NULL, started REAL NOT NULL, ended REAL, harness TEXT NOT NULL, model TEXT,
+  state TEXT NOT NULL, reason TEXT, actions INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0,
+  error TEXT, after INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS director_runs_session ON director_runs(session_id);
+CREATE TABLE IF NOT EXISTS director_actions(
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  run_id TEXT NOT NULL, ts REAL NOT NULL, tool TEXT NOT NULL, summary TEXT, ok INTEGER NOT NULL, result TEXT);
+CREATE INDEX IF NOT EXISTS director_actions_run ON director_actions(run_id);
+CREATE INDEX IF NOT EXISTS director_actions_session ON director_actions(session_id);
+CREATE TABLE IF NOT EXISTS director_versions(
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  unit TEXT NOT NULL, run_id TEXT NOT NULL, created REAL NOT NULL, changed REAL NOT NULL,
+  state TEXT NOT NULL, note TEXT, scene TEXT NOT NULL, items TEXT NOT NULL, problems TEXT NOT NULL,
+  shown REAL);
+CREATE INDEX IF NOT EXISTS director_versions_unit ON director_versions(unit, state);
+CREATE INDEX IF NOT EXISTS director_versions_session ON director_versions(session_id);
+CREATE TABLE IF NOT EXISTS director_seen(
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  unit TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS director_seen_unit ON director_seen(unit);
+CREATE INDEX IF NOT EXISTS director_seen_session ON director_seen(session_id);
+CREATE TABLE IF NOT EXISTS director_proposals(
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  run_id TEXT NOT NULL, ts REAL NOT NULL, argv TEXT NOT NULL, state TEXT NOT NULL, output TEXT, exit INTEGER);
+CREATE INDEX IF NOT EXISTS director_proposals_session ON director_proposals(session_id);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 # Columns added after version 2.0: existing databases are upgraded in place.
