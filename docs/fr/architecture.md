@@ -1,0 +1,64 @@
+# Architecture
+
+```mermaid
+flowchart LR
+  V[Visiteur] -->|SSH| S[server.py]
+  S --> L[Shell local<br/>shell/, vfs.py, persona.py]
+  L -->|programme installé<br/>non émulé| E[Moteur de réponse<br/>ai/engine.py]
+  E --> C[(Cache)]
+  E --> M[Modèles]
+  E -.->|le modèle demande| P[Politique fixe<br/>sandbox/policy.py]
+  P -.->|autorisé| B[VM jetable<br/>sans réseau]
+  S --> D[(SQLite)]
+  E --> D
+  P --> D
+  D --> W[Tableau de bord<br/>processus séparé]
+```
+
+## Modules
+
+| Fichier | Rôle |
+|---|---|
+| `server.py`, `terminal.py` | connexions, authentification, édition de ligne, enregistrement |
+| `limits.py` | essais, débit de commandes, exclusions, connexions simultanées |
+| `persona.py`, `vfs.py` | la machine inventée : ses caractéristiques et ses fichiers |
+| `shell/` | grammaire, interpréteur, commandes locales |
+| `ai/providers.py` | quatre protocoles au fil de l'eau : OpenAI Responses, Anthropic Messages, Google Interactions, chat compatible OpenAI |
+| `ai/prompt.py`, `ai/guard.py` | ce que reçoit le modèle, et le filtre sur ce qu'il renvoie |
+| `ai/budget.py`, `ai/pricing.py` | plafonds de dépense et prix |
+| `ai/engine.py` | cache, choix du modèle, délais, repli |
+| `sandbox/` | politique, limites, contrôles d'isolation, Proxmox et libvirt |
+| `store.py` | SQLite, conservation, effacement |
+| `sanitize.py`, `analysis.py` | affichage sûr, rapport de session |
+| `dashboard/` | interface web |
+| `bench/` | banc d'essai des modèles |
+
+## La vie d'une commande
+
+1. La ligne est analysée. Une erreur de syntaxe ou un programme inconnu s'arrête ici.
+2. Une commande couverte agit sur la machine en mémoire. Chaque visiteur a ses propres modifications
+   au-dessus d'une base commune en lecture seule, dans la limite de 2 Mo et 2 000 fichiers.
+3. Sinon, le moteur consulte le cache. La clé couvre la commande, son entrée, l'utilisateur, le dossier et
+   les fichiers modifiés par le visiteur.
+4. Sinon, il réserve le coût maximal de l'appel, puis interroge le premier modèle. Si le premier mot ne
+   vient pas à temps (2,5 s), le modèle suivant a sa chance, dans la limite de 8 s en tout.
+5. Le filtre retient les 48 derniers caractères pendant que le texte arrive, assez pour reconnaître un
+   refus, une consigne qui fuit ou la marque de fin avant de l'afficher.
+6. Le coût réel remplace la réservation. Si le fournisseur n'envoie pas de décompte, la réservation reste.
+
+Le modèle écrit du texte et rien d'autre. Il ne modifie jamais les fichiers, les comptes ou l'historique
+de la session : quand une commande comme `apt install` a un effet, c'est le code qui l'applique.
+
+## Résister au visiteur
+
+- **Ressources.** Étapes, boucles, imbrication, sortie, mémoire, longueur de ligne, connexions et durée de
+  session sont bornées. Les expressions régulières de forme risquée sont refusées.
+- **Consignes cachées dans une commande.** Le texte du visiteur est envoyé comme donnée JSON, jamais mêlé
+  aux consignes. Le filtre bloque une marque aléatoire et tout extrait de 40 caractères des règles.
+- **Modèle en panne.** Après trois échecs de suite, un modèle est écarté pendant une minute.
+
+## Données
+
+Un fichier SQLite en mode WAL, écrit par le leurre et lu par le tableau de bord. Tables : `sessions`,
+`auth`, `commands`, `answers`, `frames` (relecture), `events` (adresses, tunnels, persistance),
+`decisions` (VM), `spend`, `ai_cache`, `meta`. Supprimer une session supprime tout ce qui s'y rattache.

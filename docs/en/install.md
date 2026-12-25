@@ -1,0 +1,76 @@
+# Installation
+
+## Requirements
+
+- Python 3.11 or later, or Docker with Compose.
+- No key is needed to start. A model key improves the answers.
+
+## With Python
+
+```bash
+python -m venv .venv
+. .venv/bin/activate            # Windows: .venv\Scripts\Activate.ps1
+pip install .                   # add ".[geoip]" to use a location database
+cp .env.example .env
+ssh-ai-honeypot check-config    # validates .env and lists the usable models
+```
+
+The honeypot and the dashboard are two separate processes that share one database:
+
+```bash
+ssh-ai-honeypot serve
+ssh-ai-honeypot dashboard
+```
+
+Without `HONEY_DASH_PASSWORD_HASH`, the dashboard prints a random password at each start. To choose
+yours, run `ssh-ai-honeypot hash-password` and copy the line it prints into `.env`.
+
+## With Docker
+
+```bash
+cp .env.example .env
+docker compose build
+docker run --rm -it ssh-ai-honeypot:2 hash-password   # copy the line it prints into .env
+docker compose up -d
+```
+
+`docker compose` refuses to start while `HONEY_DASH_PASSWORD_HASH` is empty.
+
+The containers run as an unprivileged user, with a read-only system and no capability. The image holds
+no `.env` file and no key. The dashboard container does not receive the provider keys.
+
+## Commands
+
+| Command | Use |
+|---|---|
+| `serve` | run the honeypot |
+| `dashboard` | run the dashboard |
+| `check-config` | validate the settings |
+| `check-isolation` | test the isolation of the VM, then stop |
+| `hash-password` | create the dashboard password |
+| `demo` / `demo --remove` | add or delete invented sessions |
+| `report <session>` | print a report (`--format text`, `json` or `md`) |
+| `forget <ip>` | erase every session of an address |
+| `purge` | apply the retention period now |
+
+## Exposing the honeypot
+
+Everything listens on localhost by default. Before changing that, read
+[security and legal notes](security-legal.md). In short:
+
+1. Use a machine that holds nothing else, on a network that cannot reach yours.
+2. Move your own SSH server to another port and restrict it to your address.
+3. Allow outgoing traffic only to your model provider.
+4. Send port 22 to the honeypot's port 2222 with a firewall rule, so that it never runs as root. For
+   example, with nftables:
+   `nft add rule ip nat prerouting tcp dport 22 redirect to :2222`
+5. Set `HONEY_HOST=0.0.0.0` (Python) or `HONEY_PUBLISH=0.0.0.0` (Docker).
+6. Never expose the dashboard. Reach it through a tunnel:
+   `ssh -p <admin port> -L 8787:127.0.0.1:8787 you@server`
+
+## Upgrading from version 1
+
+The code was rewritten. `HONEY_HOST` now defaults to localhost, the `logs/*.log` files are replaced by
+the database, and `HONEY_HOSTKEY`, `HONEY_LOG_DIR`, `HONEY_LOG_PATH` and `HONEY_LOG_AUTH_PATH` no longer
+exist. `OPENAI_MODEL` still works; `HONEY_AI_MODELS` replaces it. New host keys are created in
+`data/hostkeys`.

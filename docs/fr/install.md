@@ -1,0 +1,77 @@
+# Installation
+
+## Prérequis
+
+- Python 3.11 ou plus récent, ou Docker avec Compose.
+- Aucune clé n'est nécessaire pour commencer. Une clé de modèle améliore les réponses.
+
+## Avec Python
+
+```bash
+python -m venv .venv
+. .venv/bin/activate            # Windows : .venv\Scripts\Activate.ps1
+pip install .                   # ajoutez ".[geoip]" pour une base de localisation
+cp .env.example .env
+ssh-ai-honeypot check-config    # vérifie .env et liste les modèles utilisables
+```
+
+Le leurre et le tableau de bord sont deux processus séparés qui partagent une base :
+
+```bash
+ssh-ai-honeypot serve
+ssh-ai-honeypot dashboard
+```
+
+Sans `HONEY_DASH_PASSWORD_HASH`, le tableau de bord affiche un mot de passe aléatoire à chaque démarrage.
+Pour choisir le vôtre, lancez `ssh-ai-honeypot hash-password` et copiez la ligne affichée dans `.env`.
+
+## Avec Docker
+
+```bash
+cp .env.example .env
+docker compose build
+docker run --rm -it ssh-ai-honeypot:2 hash-password   # copiez la ligne affichée dans .env
+docker compose up -d
+```
+
+`docker compose` refuse de démarrer tant que `HONEY_DASH_PASSWORD_HASH` est vide.
+
+Les conteneurs tournent avec un utilisateur sans privilège, un système en lecture seule et aucune
+capacité. L'image ne contient ni fichier `.env` ni clé. Le conteneur du tableau de bord ne reçoit pas
+les clés des fournisseurs.
+
+## Commandes
+
+| Commande | Usage |
+|---|---|
+| `serve` | lancer le leurre |
+| `dashboard` | lancer le tableau de bord |
+| `check-config` | vérifier les réglages |
+| `check-isolation` | tester l'isolation de la VM, puis s'arrêter |
+| `hash-password` | créer le mot de passe du tableau de bord |
+| `demo` / `demo --remove` | ajouter ou supprimer des sessions inventées |
+| `report <session>` | afficher un rapport (`--format text`, `json` ou `md`) |
+| `forget <ip>` | effacer toutes les sessions d'une adresse |
+| `purge` | appliquer la durée de conservation maintenant |
+
+## Exposer le leurre
+
+Tout écoute sur localhost par défaut. Avant de changer cela, lisez les
+[notes de sécurité et de droit](security-legal.md). En bref :
+
+1. Utilisez une machine qui ne contient rien d'autre, sur un réseau qui ne peut pas joindre le vôtre.
+2. Déplacez votre propre serveur SSH sur un autre port, réservé à votre adresse.
+3. N'autorisez le trafic sortant que vers votre fournisseur de modèle.
+4. Renvoyez le port 22 vers le port 2222 du leurre par une règle de pare-feu, pour qu'il ne tourne jamais
+   en root. Par exemple, avec nftables :
+   `nft add rule ip nat prerouting tcp dport 22 redirect to :2222`
+5. Réglez `HONEY_HOST=0.0.0.0` (Python) ou `HONEY_PUBLISH=0.0.0.0` (Docker).
+6. N'exposez jamais le tableau de bord. Passez par un tunnel :
+   `ssh -p <port d'administration> -L 8787:127.0.0.1:8787 vous@serveur`
+
+## Venir de la version 1
+
+Le code a été réécrit. `HONEY_HOST` vaut désormais localhost par défaut, la base remplace les fichiers
+`logs/*.log`, et `HONEY_HOSTKEY`, `HONEY_LOG_DIR`, `HONEY_LOG_PATH` et `HONEY_LOG_AUTH_PATH` n'existent
+plus. `OPENAI_MODEL` fonctionne encore ; `HONEY_AI_MODELS` le remplace. De nouvelles clés d'hôte sont
+créées dans `data/hostkeys`.

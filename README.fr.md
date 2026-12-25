@@ -1,0 +1,65 @@
+# SSH AI Honeypot
+
+*[English version](README.md)*
+
+Un faux serveur SSH. Il ressemble à un petit serveur web Debian, laisse entrer les attaquants après
+quelques mots de passe, répond à leurs commandes et enregistre tout pour que vous puissiez l'étudier.
+
+- **Rapide et crédible.** Une vraie grammaire de shell et quelque 180 commandes locales répondent à la
+  plupart des lignes en quelques millisecondes. Un modèle de langage ne traite que le reste, au fil de
+  l'eau, avec un délai strict.
+- **Le modèle de votre choix.** OpenAI, Anthropic, Google, hébergeurs rapides (Groq, Cerebras...) ou
+  serveur local. Plafonds de dépense fermes par adresse, par jour et par mois.
+- **Rien ne s'exécute vraiment.** Les commandes agissent sur une machine en mémoire. Les téléchargements
+  sont notés, jamais effectués. Un passage vers une VM jetable existe en option, désactivé par défaut,
+  derrière une politique fixe.
+- **Tableau de bord privé.** Sessions en direct, relecture du terminal, identifiants, carte, coûts, et un
+  rapport par session : intention, techniques MITRE ATT&CK, indicateurs de compromission.
+
+![Vue d'ensemble du tableau de bord avec des données de démonstration](docs/images/dashboard.jpg)
+
+## L'essayer en cinq minutes, sans rien exposer
+
+Python 3.11 ou plus récent.
+
+```bash
+python -m venv .venv
+. .venv/bin/activate            # Windows : .venv\Scripts\Activate.ps1
+pip install .
+cp .env.example .env
+ssh-ai-honeypot demo            # sessions inventées, pour remplir le tableau de bord
+ssh-ai-honeypot dashboard       # http://127.0.0.1:8787, mot de passe affiché au démarrage
+```
+
+Dans un second terminal, lancez le leurre et attaquez-le vous-même :
+
+```bash
+ssh-ai-honeypot serve
+ssh -p 2222 root@127.0.0.1      # n'importe quel mot de passe, accepté au troisième essai
+```
+
+Tout écoute sur localhost par défaut. Lisez les [notes de sécurité et de droit](docs/fr/security-legal.md)
+avant de rendre le leurre accessible depuis Internet.
+
+## Documentation
+
+| Français | English |
+|---|---|
+| [Présentation](docs/fr/overview.md) | [Overview](docs/en/overview.md) |
+| [Installation](docs/fr/install.md) | [Installation](docs/en/install.md) |
+| [Configuration](docs/fr/configuration.md) | [Configuration](docs/en/configuration.md) |
+| [Architecture](docs/fr/architecture.md) | [Architecture](docs/en/architecture.md) |
+| [Étude des modèles](docs/fr/model-study.md) | [Model study](docs/en/model-study.md) |
+| [Isolation de la VM](docs/fr/vm-isolation.md) | [VM isolation](docs/en/vm-isolation.md) |
+| [Tableau de bord](docs/fr/dashboard.md) | [Dashboard](docs/en/dashboard.md) |
+| [Sécurité et droit](docs/fr/security-legal.md) | [Security and legal notes](docs/en/security-legal.md) |
+| [Choix et limites](docs/fr/decisions.md) | [Design choices and limits](docs/en/decisions.md) |
+
+## Développement
+
+```bash
+pip install -e ".[dev]"
+pytest                          # avec un vrai client SSH, sur 127.0.0.1 uniquement
+ruff check . && ruff format --check .
+python -m bench.run --simulate  # fait tourner le banc d'essai sans aucun appel
+```

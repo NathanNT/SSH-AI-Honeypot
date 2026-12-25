@@ -1,0 +1,45 @@
+# Design choices and limits
+
+## Choices
+
+| Choice | Reason |
+|---|---|
+| Rewrite rather than patch | The first version recognised commands from the start of the raw text: pipes, `;` and redirections could not work. |
+| Everything on localhost by default | Exposing a honeypot must be a decision, not an oversight. |
+| Unknown program: `command not found` without a model | That is what a real machine does, it is free, and it stops sentences addressed to the model. |
+| Plain HTTP requests rather than three vendor libraries | One rule for deadlines, no hidden retry, less code on an exposed machine. In exchange, a protocol change must be followed by hand. |
+| Third password accepted, then remembered | Accepting the first one is a well-known tell. Remembering it lets a robot come back. |
+| Models that reason: lowest effort | Latency gives a honeypot away more surely than a small mistake. |
+| Cache shared between visitors | The key includes the machine state: two robots playing the same script get the same answer, as on a real server. |
+| No price, no call | A cap that cannot be computed is not a cap. |
+| The model's request contains no command | Nothing to validate, nothing to divert. |
+| VM without a network card | Easier to prove than a firewall. |
+| Refuse to start if isolation is not proven | A warning in a log goes unread. |
+| Report by fixed rules, without a model | Repeatable, free, and out of the visitor's reach. |
+| SQLite, two processes | Enough for this traffic; the dashboard is not in the exposed process. |
+| No online location service | Visitors' addresses stay with you. |
+| JSON log files removed | Two copies would have made erasure unreliable. `report --format json` and the database replace them. |
+| 30-day retention | Enough to study a campaign. Extend it if you can justify it. |
+
+## Known limits
+
+**What can give the honeypot away.** The SSH library does not offer the same algorithms as OpenSSH 9.2:
+a fingerprinting tool sees it. Processes, load and logs barely move. A file downloaded with `wget` is
+accepted but empty. `vi`, `top` and other full-screen programs are not interactive. The shell does not know
+`case`, functions or `[[ ]]`, handed to the model as a whole.
+
+**What is not recorded.** Files sent with `scp` or `sftp`: both are refused, and only the attempt is noted.
+For a file piped through `cat >`, the fingerprint (SHA-256) and size are recorded, not the content.
+
+**What the caps do not cover.** They rely on published prices, entered by hand on 25 December 2026. Set a
+limit at the provider as well.
+
+**Scale.** One process, one thread per connection, 100 connections at most by default.
+
+## Not verified
+
+- No call to a real model: no key was provided.
+- No real Proxmox or libvirt host: the code was tested against simulations.
+- No exposure to the Internet: all tests ran on localhost.
+- The CI workflow has never run on GitHub: nothing has been pushed.
+- The Docker image was built and tried with Python 3.12, whereas the `Dockerfile` asks for 3.14.

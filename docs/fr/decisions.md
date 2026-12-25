@@ -1,0 +1,46 @@
+# Choix et limites
+
+## Choix
+
+| Choix | Raison |
+|---|---|
+| Réécrire plutôt que corriger | La première version reconnaissait les commandes au début du texte brut : tubes, `;` et redirections ne pouvaient pas fonctionner. |
+| Tout sur localhost par défaut | Exposer un leurre doit être une décision, pas un oubli. |
+| Programme inconnu : `command not found` sans modèle | C'est ce que fait une vraie machine, c'est gratuit, et cela arrête les phrases adressées au modèle. |
+| De simples requêtes HTTP plutôt que trois bibliothèques de fournisseurs | Une seule règle de délai, aucune relance cachée, moins de code sur une machine exposée. En échange, il faut suivre à la main un changement de protocole. |
+| Troisième mot de passe accepté, puis retenu | Accepter le premier est un indice bien connu. Le retenir permet à un robot de revenir. |
+| Modèles qui raisonnent : effort minimal | La lenteur trahit un leurre plus sûrement qu'une petite erreur. |
+| Cache commun aux visiteurs | La clé comprend l'état de la machine : deux robots qui jouent le même script reçoivent la même réponse, comme sur un vrai serveur. |
+| Pas de prix, pas d'appel | Un plafond impossible à calculer n'est pas un plafond. |
+| La demande du modèle ne contient aucune commande | Rien à valider, rien à détourner. |
+| VM sans carte réseau | Plus facile à prouver qu'un pare-feu. |
+| Refuser de démarrer si l'isolation n'est pas prouvée | Personne ne lit un avertissement dans un journal. |
+| Rapport par règles fixes, sans modèle | Reproductible, gratuit, et hors de portée du visiteur. |
+| SQLite, deux processus | Suffisant pour ce trafic ; le tableau de bord n'est pas dans le processus exposé. |
+| Aucun service de localisation en ligne | Les adresses des visiteurs restent chez vous. |
+| Fichiers de journal JSON supprimés | Deux copies auraient rendu l'effacement peu fiable. `report --format json` et la base les remplacent. |
+| Conservation de 30 jours | Assez pour étudier une campagne. Allongez-la si vous pouvez le justifier. |
+
+## Limites connues
+
+**Ce qui peut trahir le leurre.** La bibliothèque SSH ne propose pas les mêmes algorithmes qu'OpenSSH 9.2 :
+un outil d'empreinte le voit. Les processus, la charge et les journaux bougent à peine. Un fichier
+téléchargé avec `wget` est accepté mais vide. `vi`, `top` et les autres programmes en plein écran ne sont
+pas interactifs. Le shell ne connaît ni `case`, ni les fonctions, ni `[[ ]]`, confiés en bloc au modèle.
+
+**Ce qui n'est pas enregistré.** Les fichiers envoyés par `scp` ou `sftp` : les deux sont refusés, et seule
+la tentative est notée. Pour un fichier transmis par `cat >`, l'empreinte (SHA-256) et la taille sont
+enregistrées, pas le contenu.
+
+**Ce que les plafonds ne couvrent pas.** Ils reposent sur des prix publiés, saisis à la main le
+25 décembre 2026. Fixez aussi une limite chez le fournisseur.
+
+**Échelle.** Un processus, un fil par connexion, 100 connexions au plus par défaut.
+
+## Non vérifié
+
+- Aucun appel à un vrai modèle : aucune clé n'a été fournie.
+- Aucun vrai hôte Proxmox ou libvirt : le code a été testé contre des simulations.
+- Aucune exposition à Internet : tous les essais ont eu lieu sur localhost.
+- Le workflow de CI n'a jamais tourné sur GitHub : rien n'a été poussé.
+- L'image Docker a été construite et essayée avec Python 3.12, alors que le `Dockerfile` demande la 3.14.

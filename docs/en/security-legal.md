@@ -1,0 +1,60 @@
+# Security and legal notes
+
+*These notes help you ask the right questions. They are not legal advice.*
+
+## Before exposing the honeypot
+
+- [ ] The machine holds nothing else: no personal file, no key, no access to another system.
+- [ ] It cannot reach your home or company network. Check it from the machine itself.
+- [ ] Outgoing traffic is limited to the model provider, DNS and updates.
+- [ ] Your own SSH access uses another port, keys only, restricted to your address.
+- [ ] The honeypot runs without root rights, or in the supplied container.
+- [ ] The dashboard is reachable only through a tunnel.
+- [ ] The provider key belongs to a separate project, with its own spending limit at the provider.
+- [ ] Your host allows honeypots. Some forbid them, or react to abuse reports.
+- [ ] You know how to stop everything quickly.
+
+## What remains at risk
+
+- **A flaw in a library.** The SSH protocol is handled by paramiko, exposed to hostile input. Update it, and
+  rely on the machine being expendable.
+- **Your address becomes known.** Attackers share lists of honeypots, and may retaliate by flooding.
+- **The VM**, if you turn it on: see [VM isolation](vm-isolation.md).
+- **Secrets on the machine.** Whoever takes control of it gets the model key and the recorded data.
+
+## What the program guarantees by construction
+
+Commands act on memory only. No download, no relay, no interpreter. These properties have automated tests,
+including one that forbids any network access during `wget`, `curl` and the like.
+
+## Personal data (GDPR)
+
+An IP address is personal data, and so may be a password, a user name or a typed command. If you are in the
+European Union, or you observe people who are, the GDPR probably applies. It does not apply to a purely
+personal or household activity, but a server open to the whole Internet hardly fits that exception.
+
+| Subject | What to consider |
+|---|---|
+| Legal basis | Legitimate interest (article 6.1.f). Recital 49 names network security. Write down your reasoning. |
+| Minimisation | `HONEY_STORE_PASSWORDS=hash` or `none`, `HONEY_ANONYMIZE_IP=1` if you do not need the details. |
+| Retention | 30 days by default. In France, the CNIL [recommends six months to one year](https://www.cnil.fr/fr/la-cnil-publie-une-recommandation-relative-aux-mesures-de-journalisation) for security logs in general. |
+| Rights | `ssh-ai-honeypot forget <ip>` erases an address, in the file as well (overwritten data). Your backups remain your responsibility. |
+| Record | Add the honeypot to your record of processing activities (article 30). |
+| Processor | A model provider receives the commands typed, files present and recent output. The visitor's address is replaced before sending, but a command may itself contain personal data. Check the contract, retention and transfers outside the EU. A local model avoids the question. |
+| Security | Database readable by its owner only, private dashboard. Encrypt the disk. |
+
+The program asks OpenAI and Google not to keep requests (`store: false`). Each provider may still keep them
+for a time to detect abuse, according to its terms.
+
+## Criminal law
+
+- Recording attacks on your own machine is generally accepted. Attacking back is not: do not connect to an
+  attacker's machine, and do not test a password found here on another system.
+- Do not advertise the honeypot in order to incite an offence.
+- Do not open the recorded addresses from your own computer. They may serve malware or illegal content.
+- If you find illegal content or signs that a third party has been compromised, report it: in France,
+  [PHAROS](https://www.internet-signalement.gouv.fr) for content and
+  [CERT-FR](https://www.cert.ssi.gouv.fr/contact/) for incidents.
+- Before publishing data, remove addresses and passwords: many come from victims.
+
+If the honeypot serves a company, involve its data protection officer and its network team first.

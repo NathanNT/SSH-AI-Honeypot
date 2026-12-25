@@ -1,0 +1,66 @@
+# Sécurité et droit
+
+*Ces notes aident à se poser les bonnes questions. Elles ne remplacent pas un avis juridique.*
+
+## Avant d'exposer le leurre
+
+- [ ] La machine ne contient rien d'autre : ni fichier personnel, ni clé, ni accès à un autre système.
+- [ ] Elle ne peut pas joindre votre réseau personnel ou professionnel. Vérifiez-le depuis la machine.
+- [ ] Le trafic sortant se limite au fournisseur de modèle, au DNS et aux mises à jour.
+- [ ] Votre propre accès SSH utilise un autre port, par clé uniquement, réservé à votre adresse.
+- [ ] Le leurre tourne sans droits root, ou dans le conteneur fourni.
+- [ ] Le tableau de bord n'est joignable que par un tunnel.
+- [ ] La clé du fournisseur appartient à un projet distinct, avec sa propre limite chez le fournisseur.
+- [ ] Votre hébergeur autorise les leurres. Certains les interdisent ou réagissent aux signalements.
+- [ ] Vous savez tout arrêter rapidement.
+
+## Ce qui reste à risque
+
+- **Une faille dans une bibliothèque.** Le protocole SSH est traité par paramiko, exposé à des données
+  hostiles. Tenez-le à jour, et comptez sur le fait que la machine est sacrifiable.
+- **Votre adresse devient connue.** Les attaquants partagent des listes de leurres, et peuvent se venger par
+  saturation.
+- **La VM**, si vous l'activez : voir [l'isolation de la VM](vm-isolation.md).
+- **Les secrets de la machine.** Qui en prend le contrôle obtient la clé du modèle et les données
+  enregistrées.
+
+## Ce que le programme garantit par construction
+
+Les commandes n'agissent qu'en mémoire. Aucun téléchargement, aucun relais, aucun interpréteur. Ces
+propriétés ont des tests automatiques, dont un qui interdit tout accès au réseau pendant `wget`, `curl` et
+leurs semblables.
+
+## Données personnelles (RGPD)
+
+Une adresse IP est une donnée personnelle ; un mot de passe, un nom de compte ou une commande peuvent
+l'être aussi. Si vous êtes dans l'Union européenne, ou si vous observez des personnes qui y sont, le RGPD
+s'applique probablement. Il ne vise pas une activité strictement personnelle ou domestique, mais un serveur
+ouvert à tout Internet entre difficilement dans cette exception.
+
+| Sujet | À considérer |
+|---|---|
+| Base légale | L'intérêt légitime (article 6.1.f). Le considérant 49 cite la sécurité des réseaux. Écrivez votre raisonnement. |
+| Minimisation | `HONEY_STORE_PASSWORDS=hash` ou `none`, `HONEY_ANONYMIZE_IP=1` si vous n'avez pas besoin du détail. |
+| Conservation | 30 jours par défaut. En France, la CNIL [recommande six mois à un an](https://www.cnil.fr/fr/la-cnil-publie-une-recommandation-relative-aux-mesures-de-journalisation) pour les journaux de sécurité en général. |
+| Droits | `ssh-ai-honeypot forget <ip>` efface une adresse, dans le fichier aussi (données écrasées). Vos sauvegardes restent à votre charge. |
+| Registre | Ajoutez le leurre à votre registre des traitements (article 30). |
+| Sous-traitant | Un fournisseur de modèle reçoit les commandes tapées, les fichiers présents et les sorties récentes. L'adresse du visiteur est remplacée avant l'envoi, mais une commande peut contenir elle-même des données personnelles. Vérifiez le contrat, la conservation et les transferts hors de l'UE. Un modèle local évite la question. |
+| Sécurité | Base lisible par son seul propriétaire, tableau de bord privé. Chiffrez le disque. |
+
+Le programme demande à OpenAI et à Google de ne pas conserver les demandes (`store: false`). Chaque
+fournisseur peut tout de même les garder un temps pour détecter les abus, selon ses conditions.
+
+## Droit pénal
+
+- Enregistrer les attaques contre sa propre machine est généralement admis. Riposter ne l'est pas : ne vous
+  connectez pas à la machine d'un attaquant, et n'essayez pas ailleurs un mot de passe trouvé ici.
+- Ne faites pas de publicité pour le leurre dans le but de pousser quelqu'un à l'infraction.
+- N'ouvrez pas les adresses enregistrées depuis votre propre ordinateur. Elles peuvent servir des programmes
+  malveillants ou des contenus illicites.
+- Si vous trouvez un contenu illicite ou les signes d'une compromission chez un tiers, signalez-le : en
+  France, [PHAROS](https://www.internet-signalement.gouv.fr) pour les contenus et le
+  [CERT-FR](https://www.cert.ssi.gouv.fr/contact/) pour les incidents.
+- Avant de publier des données, retirez adresses et mots de passe : beaucoup viennent de victimes.
+
+Si le leurre sert une entreprise, associez d'abord son délégué à la protection des données et son équipe
+réseau.

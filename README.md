@@ -1,20 +1,63 @@
 # SSH AI Honeypot
 
-Honeypot SSH with local emulation, optional AI-generated output, logging, arrow-history, access-after-attempts, per-IP rate limit, and temporary IP ban.
+*[Version française](README.fr.md)*
 
-## Quick
+A decoy SSH server. It looks like a small Debian web server, lets attackers in after a few
+passwords, answers their commands, and records everything for you to study.
+
+- **Fast and believable.** A real shell grammar and some 180 local commands answer most lines in
+  milliseconds. A language model only handles the rest, streamed, with a strict deadline.
+- **Any model.** OpenAI, Anthropic, Google, fast hosts (Groq, Cerebras...) or a local server.
+  Hard spending caps per address, per day and per month.
+- **Nothing runs for real.** Commands act on an in-memory machine. Downloads are recorded, never made.
+  An optional pass-through to a disposable VM exists, off by default, behind a fixed policy.
+- **Private dashboard.** Live sessions, terminal replay, credentials, map, costs, and a report per
+  session: intent, MITRE ATT&CK techniques, indicators of compromise.
+
+![Dashboard overview with demo data](docs/images/dashboard.jpg)
+
+## Try it in five minutes, without exposing anything
+
+Python 3.11 or later.
+
 ```bash
-python3 -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt
+python -m venv .venv
+. .venv/bin/activate            # Windows: .venv\Scripts\Activate.ps1
+pip install .
 cp .env.example .env
-python -m ssh_ai_honeypot.server
+ssh-ai-honeypot demo            # invented sessions, to fill the dashboard
+ssh-ai-honeypot dashboard       # http://127.0.0.1:8787, password printed at start
 ```
 
-## Docker
+In a second terminal, start the decoy and attack it yourself:
+
 ```bash
-docker build -t ssh-ai-honeypot:latest .
-docker compose up -d
+ssh-ai-honeypot serve
+ssh -p 2222 root@127.0.0.1      # any password, accepted at the third try
 ```
 
-## Env
-See `.env.example` for all variables.
+Everything listens on localhost by default. Read [security and legal notes](docs/en/security-legal.md)
+before making the honeypot reachable from the Internet.
+
+## Documentation
+
+| English | Français |
+|---|---|
+| [Overview](docs/en/overview.md) | [Présentation](docs/fr/overview.md) |
+| [Installation](docs/en/install.md) | [Installation](docs/fr/install.md) |
+| [Configuration](docs/en/configuration.md) | [Configuration](docs/fr/configuration.md) |
+| [Architecture](docs/en/architecture.md) | [Architecture](docs/fr/architecture.md) |
+| [Model study](docs/en/model-study.md) | [Étude des modèles](docs/fr/model-study.md) |
+| [VM isolation](docs/en/vm-isolation.md) | [Isolation de la VM](docs/fr/vm-isolation.md) |
+| [Dashboard](docs/en/dashboard.md) | [Tableau de bord](docs/fr/dashboard.md) |
+| [Security and legal notes](docs/en/security-legal.md) | [Sécurité et droit](docs/fr/security-legal.md) |
+| [Design choices and limits](docs/en/decisions.md) | [Choix et limites](docs/fr/decisions.md) |
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest                          # includes a real SSH client, on 127.0.0.1 only
+ruff check . && ruff format --check .
+python -m bench.run --simulate  # exercises the benchmark without any call
+```

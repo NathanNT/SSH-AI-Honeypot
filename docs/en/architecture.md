@@ -1,0 +1,64 @@
+# Architecture
+
+```mermaid
+flowchart LR
+  V[Visitor] -->|SSH| S[server.py]
+  S --> L[Local shell<br/>shell/, vfs.py, persona.py]
+  L -->|installed program<br/>not emulated| E[Answer engine<br/>ai/engine.py]
+  E --> C[(Cache)]
+  E --> M[Models]
+  E -.->|the model asks| P[Fixed policy<br/>sandbox/policy.py]
+  P -.->|allowed| B[Disposable VM<br/>no network]
+  S --> D[(SQLite)]
+  E --> D
+  P --> D
+  D --> W[Dashboard<br/>separate process]
+```
+
+## Modules
+
+| File | Role |
+|---|---|
+| `server.py`, `terminal.py` | connections, authentication, line editing, recording |
+| `limits.py` | attempts, command rate, bans, simultaneous connections |
+| `persona.py`, `vfs.py` | the invented machine: facts and files |
+| `shell/` | grammar, interpreter, local commands |
+| `ai/providers.py` | four streaming protocols: OpenAI Responses, Anthropic Messages, Google Interactions, OpenAI-compatible chat |
+| `ai/prompt.py`, `ai/guard.py` | what the model receives, and the filter on what it returns |
+| `ai/budget.py`, `ai/pricing.py` | spending caps and prices |
+| `ai/engine.py` | cache, choice of model, deadlines, fallback |
+| `sandbox/` | policy, limits, isolation checks, Proxmox and libvirt |
+| `store.py` | SQLite, retention, erasure |
+| `sanitize.py`, `analysis.py` | safe display, session report |
+| `dashboard/` | web interface |
+| `bench/` | model benchmark |
+
+## The life of a command
+
+1. The line is parsed. A syntax error or an unknown program ends here.
+2. A covered command runs on the in-memory machine. Each visitor has their own changes on top of a shared,
+   read-only base, limited to 2 MB and 2,000 files.
+3. Otherwise the engine looks in the cache. The key covers the command, its input, the user, the directory
+   and the visitor's file changes.
+4. Otherwise it reserves the worst possible cost of the call, then queries the first model. If the first
+   word does not come in time (2.5 s), the next model gets its turn, within 8 s in total.
+5. The filter holds back the last 48 characters while the text streams, enough to recognise a refusal, a
+   leaked instruction or the exit marker before it is shown.
+6. The real cost replaces the reservation. If the provider sends no usage, the reservation is kept.
+
+The model writes text and nothing else. It never changes the session's files, users or history: when a
+command such as `apt install` has an effect, code applies it.
+
+## Resisting the visitor
+
+- **Resources.** Steps, loops, nesting, output, memory, line length, connections and session length are
+  bounded. Regular expressions with a risky shape are refused.
+- **Instructions hidden in a command.** The visitor's text is sent as JSON data, never mixed with the
+  instructions. The filter blocks a random marker and any 40-character extract of the rules.
+- **Failing model.** After three failures in a row, a model is set aside for one minute.
+
+## Data
+
+One SQLite file in WAL mode, written by the honeypot and read by the dashboard. Tables: `sessions`,
+`auth`, `commands`, `answers`, `frames` (replay), `events` (addresses, tunnels, persistence),
+`decisions` (VM), `spend`, `ai_cache`, `meta`. Deleting a session deletes everything attached to it.
