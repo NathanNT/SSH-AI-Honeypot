@@ -319,10 +319,10 @@ def test_patterns_are_fast_on_hostile_input():
         "1." * 9000,
         "systemctl " * 900,
     ):
-        start = time.time()
+        start = time.process_time()
         techniques_of(text)
         indicators({"ip": "x"}, [{"line": text[:4000]}], [])
-        assert time.time() - start < 1.5, text[:10]
+        assert time.process_time() - start < 1.5, text[:10]
 
 
 # --- privacy

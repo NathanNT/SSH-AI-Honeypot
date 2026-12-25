@@ -35,9 +35,9 @@ from ssh_ai_honeypot.store import Store
     ],
 )
 def test_expensive_patterns_are_cheap(sh, line):
-    began = time.time()
+    began = time.process_time()
     sh(line)
-    assert time.time() - began < 3
+    assert time.process_time() - began < 3
 
 
 @pytest.mark.parametrize(
@@ -326,9 +326,9 @@ def test_simultaneous_password_guesses_are_limited(settings, store):
 
 def test_hostile_lines_do_not_slow_the_dashboard():
     for text in ("\n" * 3990 + "id", "service stop " * 300, " \t" * 2000, "sudo " * 800, "/a" * 2000, "cat " * 1000, "systemctl " * 400):  # fmt: skip
-        began = time.time()
+        began = time.process_time()
         techniques_of(text)
-        assert time.time() - began < 0.1, text[:12]
+        assert time.process_time() - began < 0.1, text[:12]
     assert "T1033" in techniques_of("\n" * 3990 + "id")
 
 
