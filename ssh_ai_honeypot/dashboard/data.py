@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from ..analysis import intent_of, techniques_of
+from ..analysis import intent_of, techniques_in
 from ..store import Store
 
 DAY = 86400
@@ -27,7 +27,7 @@ def enrich(store: Store, sessions: list[dict]) -> list[dict]:
         commands = store.rows("SELECT line FROM commands WHERE session_id=? ORDER BY id LIMIT 300", (s["id"],))  # fmt: skip
         events = store.rows("SELECT kind,value FROM events WHERE session_id=? LIMIT 300", (s["id"],))  # fmt: skip
         auth = store.one("SELECT COUNT(*) AS n, COALESCE(MAX(accepted),0) AS ok FROM auth WHERE session_id=?", (s["id"],))  # fmt: skip
-        seen = set().union(*(techniques_of(c["line"]) for c in commands)) if commands else set()
+        seen = set().union(*techniques_in([c["line"] for c in commands]))
         s["intent"], s["severity"] = intent_of(seen, commands, events, bool(auth["ok"]))
         s["commands"], s["tries"] = len(commands), auth["n"]
         s["last"] = commands[-1]["line"] if commands else ""
