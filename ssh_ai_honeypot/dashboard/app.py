@@ -1,0 +1,400 @@
+"""The dashboard application. Run it in its own process, next to the database."""
+
+from __future__ import annotations
+
+import secrets
+import time
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from ..analysis import analyse, as_json, as_markdown
+from ..config import ConfigError, Settings
+from ..sanitize import defang, replay_text, visible
+from ..store import Store
+from . import data, i18n
+from .auth import COOKIE, SESSION_SECONDS, Sessions, check_password, hash_password
+
+HERE = Path(__file__).parent
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    # Not "no-referrer": browsers would then send "Origin: null" with our own forms.
+    "Referrer-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cache-Control": "no-store",
+}
+
+
+def host_name(value: str) -> str:
+    try:
+        return (urlsplit("//" + value).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+class Shield:
+    """Outermost layer: host allowlist, authentication, CSRF, response headers."""
+
+    def __init__(self, app, dashboard: Dashboard):
+        self.app, self.dash = app, dashboard
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            if scope["type"] == "lifespan":
+                await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                names = {k.lower() for k, _ in message["headers"]}
+                message["headers"] += [
+                    (k.lower().encode(), v.encode())
+                    for k, v in HEADERS.items()
+                    if k.lower().encode() not in names
+                ]
+            await send(message)
+
+        request = Request(scope, receive)
+        response = self.refuse(request)
+        await (response or self.app)(scope, receive, send_with_headers)
+
+    def refuse(self, request: Request) -> Response | None:
+        dash, path = self.dash, request.url.path
+        # A page elsewhere could point its own name at 127.0.0.1 (DNS rebinding).
+        if host_name(request.headers.get("host", "")) not in dash.hosts:
+            return PlainTextResponse("unknown host", 421)
+        if request.method not in ("GET", "HEAD", "POST"):
+            return PlainTextResponse("method not allowed", 405)
+        if request.method == "POST":
+            origin = request.headers.get("origin")
+            site = request.headers.get("sec-fetch-site", "same-origin")
+            if site not in ("same-origin", "none"):
+                return PlainTextResponse("cross-origin request refused", 403)
+            if origin is not None and urlsplit(origin).netloc != request.headers.get("host"):
+                return PlainTextResponse("cross-origin request refused", 403)
+            if int(request.headers.get("content-length") or 0) > 20000:
+                return PlainTextResponse("too large", 413)
+        login = dash.sessions.find(request.cookies.get(COOKIE, ""))
+        request.scope["login"] = login
+        if login or path == "/login" or path.startswith("/static/"):
+            return None
+        if path.startswith("/api/"):
+            return JSONResponse({"error": "authentication required"}, 401)
+        return RedirectResponse("/login", 303)
+
+
+class Dashboard:
+    def __init__(self, settings: Settings, store: Store, password: str | None = None):
+        self.settings, self.store, self.sessions = settings, store, Sessions()
+        self.generated = ""
+        self.hash = settings.dash_password_hash
+        if password:
+            self.hash = hash_password(password)
+        elif not self.hash:
+            self.generated = secrets.token_urlsafe(12)
+            self.hash = hash_password(self.generated)
+        extra = {host_name(h.strip()) for h in settings.dash_allowed_hosts.split(",") if h.strip()}
+        self.hosts = LOOPBACK | {settings.dash_host.lower()} | extra
+        self.hosts -= {"0.0.0.0", "::"}  # noqa: S104 - listening there is not a host name
+        self.env = Environment(
+            loader=FileSystemLoader(HERE / "templates"),
+            autoescape=select_autoescape(default=True, default_for_string=True),
+            trim_blocks=True,
+            lstrip_blocks=True,
+        )
+        self.env.filters.update(
+            visible=visible,
+            defang=defang,
+            when=lambda ts: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts)) if ts else "–",
+            duration=i18n.duration,
+        )
+        # Our own file, generated from public map data: the only markup inserted as is.
+        self.land = Markup((HERE / "templates" / "_world.svg").read_text(encoding="utf-8"))  # noqa: S704
+        routes = [
+            Route("/", self.overview),
+            Route("/login", self.login_page, methods=["GET"]),
+            Route("/login", self.login, methods=["POST"]),
+            Route("/logout", self.logout, methods=["POST"]),
+            Route("/sessions", self.session_list),
+            Route("/sessions/{sid}", self.session_page),
+            Route("/sessions/{sid}/report.json", self.report_json),
+            Route("/sessions/{sid}/report.md", self.report_markdown),
+            Route("/sessions/{sid}/delete", self.delete_session, methods=["POST"]),
+            Route("/credentials", self.credentials),
+            Route("/answers", self.answers),
+            Route("/sandbox", self.sandbox),
+            Route("/data", self.data_page, methods=["GET"]),
+            Route("/data", self.data_action, methods=["POST"]),
+            Route("/language", self.language, methods=["POST"]),
+            Route("/api/live", self.api_live),
+            Route("/api/overview", self.api_overview),
+            Route("/api/sessions/{sid}/frames", self.api_frames),
+            Mount("/static", StaticFiles(directory=HERE / "static")),
+        ]
+        handlers = {404: self.not_found}
+        self.app = Shield(Starlette(routes=routes, exception_handlers=handlers), self)
+
+    # --- helpers
+    def lang(self, request: Request) -> str:
+        choice = request.cookies.get("lang", "")
+        return choice if choice in ("fr", "en") else self.settings.dash_lang
+
+    def page(self, request: Request, name: str, status: int = 200, **values) -> Response:
+        lang, login = self.lang(request), request.scope.get("login")
+        t = i18n.translator(lang)
+        html = self.env.get_template(name).render(
+            t=t,
+            lang=lang,
+            path=request.url.path,
+            csrf=login.csrf if login else "",
+            user=login.user if login else "",
+            settings=self.settings,
+            num=lambda v, d=0: i18n.number(v, lang, d),
+            money=lambda v: i18n.money(v, lang),
+            ms=lambda v: i18n.milliseconds(v, lang),
+            now=time.time(),
+            **values,
+        )
+        return Response(html, status, media_type="text/html")
+
+    async def form(self, request: Request) -> dict | None:
+        """Form fields, or None if the CSRF token is missing or wrong."""
+        form = await request.form(max_files=0, max_fields=10)
+        login = request.scope.get("login")
+        given = str(form.get("csrf", ""))
+        if login is None or not secrets.compare_digest(given.encode(), login.csrf.encode()):
+            return None
+        return {k: str(v) for k, v in form.items()}
+
+    def forbidden(self, request: Request) -> Response:
+        t = i18n.translator(self.lang(request))
+        return self.page(request, "message.html", 403, message=t("error.403"))
+
+    async def not_found(self, request: Request, exc=None) -> Response:
+        t = i18n.translator(self.lang(request))
+        return self.page(request, "message.html", 404, message=t("error.404"))
+
+    # --- access
+    async def login_page(self, request: Request) -> Response:
+        if request.scope.get("login"):
+            return RedirectResponse("/", 303)
+        return self.page(request, "login.html", error="")
+
+    async def login(self, request: Request) -> Response:
+        t = i18n.translator(self.lang(request))
+        address = request.client.host if request.client else ""
+        if self.sessions.blocked(address):
+            return self.page(request, "login.html", 429, error=t("login.wait"))
+        form = await request.form(max_files=0, max_fields=5)
+        good_user = secrets.compare_digest(
+            str(form.get("user", "")).encode(), self.settings.dash_user.encode()
+        )
+        password = str(form.get("password", ""))[:512]
+        good = await run_in_threadpool(check_password, password, self.hash)
+        if not (good and good_user):
+            self.sessions.failed(address)
+            return self.page(request, "login.html", 401, error=t("login.error"))
+        response = RedirectResponse("/", 303)
+        response.set_cookie(
+            COOKIE,
+            self.sessions.create(self.settings.dash_user),
+            max_age=SESSION_SECONDS,
+            httponly=True,
+            samesite="strict",
+            secure=self.settings.dash_secure_cookie,
+        )
+        return response
+
+    async def logout(self, request: Request) -> Response:
+        if await self.form(request) is None:
+            return self.forbidden(request)
+        self.sessions.remove(request.cookies.get(COOKIE, ""))
+        response = RedirectResponse("/login", 303)
+        response.delete_cookie(COOKIE)
+        return response
+
+    async def language(self, request: Request) -> Response:
+        form = await self.form(request)
+        if form is None:
+            return self.forbidden(request)
+        back = form.get("back", "/")
+        if not back.startswith("/") or back.startswith("//") or "\\" in back:
+            back = "/"
+        response = RedirectResponse(back, 303)
+        if form.get("lang") in ("fr", "en"):
+            response.set_cookie("lang", form["lang"], max_age=31536000, samesite="strict", httponly=True)  # fmt: skip
+        return response
+
+    # --- pages
+    def overview(self, request: Request) -> Response:
+        recent, _ = data.sessions(self.store, only_shell=True, size=8)
+        return self.page(
+            request,
+            "overview.html",
+            figures=data.figures(self.store),
+            live=data.live(self.store),
+            recent=[s for s in recent if s["ended"]],
+            sources=data.answer_sources(self.store),
+            places=data.places(self.store),
+            commands=data.top_commands(self.store),
+            land=self.land,
+        )
+
+    def session_list(self, request: Request) -> Response:
+        search = request.query_params.get("q", "")[:200].strip()
+        shell = request.query_params.get("only") == "shell"
+        raw = request.query_params.get("page", "0")
+        page = int(raw) if raw.isdigit() and len(raw) < 6 else 0
+        rows, more = data.sessions(self.store, search, shell, page)
+
+        def link(number: int) -> str:
+            query = {"q": search, "only": "shell" if shell else "", "page": number or ""}
+            return "/sessions?" + urlencode({k: v for k, v in query.items() if v})
+
+        return self.page(request, "sessions.html", rows=rows, more=more, page=page, search=search, shell=shell, link=link)  # fmt: skip
+
+    def session_page(self, request: Request) -> Response:
+        sid = request.path_params["sid"]
+        report = analyse(self.store, sid)
+        if report is None:
+            t = i18n.translator(self.lang(request))
+            return self.page(request, "message.html", 404, message=t("error.404"))
+        frames = self.store.one("SELECT COUNT(*) AS n FROM frames WHERE session_id=?", (sid,))["n"]
+        return self.page(request, "session.html", r=report, s=report["session"], frames=frames, decisions=data.decisions(self.store, sid))  # fmt: skip
+
+    def credentials(self, request: Request) -> Response:
+        return self.page(request, "credentials.html", c=data.credentials(self.store))
+
+    def answers(self, request: Request) -> Response:
+        return self.page(request, "answers.html", models=data.models(self.store), failures=data.failures(self.store), figures=data.figures(self.store))  # fmt: skip
+
+    def sandbox(self, request: Request) -> Response:
+        return self.page(request, "sandbox.html", decisions=data.decisions(self.store))
+
+    def data_page(self, request: Request) -> Response:
+        row = self.store.one("SELECT COUNT(*) AS n, MIN(started) AS oldest, COALESCE(SUM(demo),0) AS demo FROM sessions")  # fmt: skip
+        done = request.query_params.get("done", "")
+        return self.page(request, "data.html", row=row, done=int(done) if done.isdigit() and len(done) < 9 else None)  # fmt: skip
+
+    async def data_action(self, request: Request) -> Response:
+        form = await self.form(request)
+        if form is None:
+            return self.forbidden(request)
+        action, count = form.get("action"), 0
+        if action == "purge":
+            count = await run_in_threadpool(self.store.purge)
+        elif action == "demo":
+            count = await run_in_threadpool(self.store.delete_demo)
+        elif action == "ip" and form.get("ip", "").strip():
+            count = await run_in_threadpool(self.store.delete_ip, form["ip"].strip())
+        return RedirectResponse(f"/data?done={count}", 303)
+
+    async def delete_session(self, request: Request) -> Response:
+        if await self.form(request) is None:
+            return self.forbidden(request)
+        await run_in_threadpool(self.store.delete_session, request.path_params["sid"])
+        return RedirectResponse("/sessions", 303)
+
+    # --- exports and JSON
+    def _export(self, request: Request, kind: str) -> Response:
+        report = analyse(self.store, request.path_params["sid"])
+        if report is None:
+            return PlainTextResponse("not found", 404)
+        lang = self.lang(request)
+        if kind == "json":
+            body, media = as_json(report), "application/json"
+        else:
+            body, media = as_markdown(report, lang, i18n.translator(lang)), "text/markdown"
+        name = f"session-{report['session']['id']}.{kind}"
+        return Response(body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})  # fmt: skip
+
+    def report_json(self, request: Request) -> Response:
+        return self._export(request, "json")
+
+    def report_markdown(self, request: Request) -> Response:
+        return self._export(request, "md")
+
+    def api_live(self, request: Request) -> Response:
+        lang = self.lang(request)
+        t, figures = i18n.translator(lang), data.figures(self.store)
+        rows = [
+            {
+                "id": s["id"],
+                "ip": visible(s["ip"]),
+                "place": visible(s["country"] or ""),
+                "user": visible(s["username"]),
+                "commands": s["commands"],
+                "last": visible(s["last"])[:200],
+                "duration": i18n.duration(time.time() - s["started"]),
+                "intent": t("intent." + s["intent"]),
+            }
+            for s in data.live(self.store)
+        ]
+        shown = {
+            k: i18n.number(figures[k], lang) for k in ("live", "sessions", "sources", "logins")
+        }
+        shown["cost"] = i18n.money(figures["cost"], lang)
+        return JSONResponse({"figures": shown, "rows": rows})
+
+    def api_overview(self, request: Request) -> Response:
+        places = [{**p, "city": visible(p["city"] or ""), "country": visible(p["country"] or "")} for p in data.places(self.store)]  # fmt: skip
+        return JSONResponse({"activity": data.activity(self.store), "places": places})
+
+    def api_frames(self, request: Request) -> Response:
+        after = request.query_params.get("after", "0")
+        after = int(after) if after.isdigit() and len(after) < 16 else 0
+        sid = request.path_params["sid"]
+        rows = self.store.rows("SELECT id,t,data FROM frames WHERE session_id=? AND id>? ORDER BY id LIMIT 7000", (sid, after))  # fmt: skip
+        session = self.store.one("SELECT ended FROM sessions WHERE id=?", (sid,))
+        return JSONResponse(
+            {
+                "live": bool(session and session["ended"] is None),
+                "last": rows[-1]["id"] if rows else after,
+                "frames": [[round(r["t"], 3), replay_text(r["data"])] for r in rows],
+            }
+        )
+
+
+def check_exposure(settings: Settings) -> None:
+    """Listening beyond localhost needs an explicit choice and a chosen password."""
+    if settings.dash_host in LOOPBACK:
+        return
+    if not settings.dash_allow_remote:
+        raise ConfigError(
+            "the dashboard only listens on localhost unless HONEY_DASH_ALLOW_REMOTE=1"
+        )
+    if not settings.dash_password_hash:
+        raise ConfigError("HONEY_DASH_PASSWORD_HASH is required when the dashboard is not on localhost")  # fmt: skip
+
+
+def run(settings: Settings) -> None:
+    import uvicorn
+
+    check_exposure(settings)
+    store = Store(settings)
+    dashboard = Dashboard(settings, store)
+    print(f"Dashboard on http://{settings.dash_host}:{settings.dash_port}/ (user: {settings.dash_user})")  # fmt: skip
+    if dashboard.generated:
+        print(f"One-time password for this run: {dashboard.generated}", flush=True)
+        print("Set HONEY_DASH_PASSWORD_HASH to choose one (ssh-ai-honeypot hash-password).")
+    uvicorn.run(
+        dashboard.app,
+        host=settings.dash_host,
+        port=settings.dash_port,
+        log_level="warning",
+        server_header=False,
+        proxy_headers=False,
+    )

@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ t('nav.sandbox') }}{% endblock %}
+{% block main %}
+<h1>{{ t('nav.sandbox') }}</h1>
+<p class="note">{{ t('sandbox.sub') }}</p>
+{% if decisions %}{{ m.decision_table(decisions, t, ms, true) }}{% else %}<p class="empty">{{ t('sandbox.none') }}</p>{% endif %}
+{% endblock %}

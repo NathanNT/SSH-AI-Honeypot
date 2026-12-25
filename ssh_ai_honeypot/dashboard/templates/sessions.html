@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ t('nav.sessions') }}{% endblock %}
+{% block main %}
+<h1>{{ t('nav.sessions') }}</h1>
+<form class="filter" method="get" action="/sessions">
+  <label class="sr" for="q">{{ t('filter.search') }}</label>
+  <input id="q" name="q" type="search" value="{{ search }}" placeholder="{{ t('filter.search') }}">
+  <label class="sr" for="only">{{ t('nav.sessions') }}</label>
+  <select id="only" name="only"><option value="">{{ t('filter.all') }}</option><option value="shell"{% if shell %} selected{% endif %}>{{ t('filter.shell') }}</option></select>
+  <button>{{ t('filter.submit') }}</button>
+</form>
+{% if rows %}
+{{ m.session_table(rows, t, num) }}
+<p class="pages">
+{% if page %}<a href="{{ link(page - 1) }}">{{ t('page.newer') }}</a>{% endif %}
+{% if more %}<a href="{{ link(page + 1) }}">{{ t('page.older') }}</a>{% endif %}
+</p>
+{% else %}
+<p class="empty">{{ t('sessions.none') if search or shell else t('sessions.empty') }}</p>
+{% endif %}
+{% endblock %}

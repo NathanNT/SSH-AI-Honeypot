@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{% block title %}{% endblock %} · {{ t('app') }}</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">{{ t('skip') }}</a>
+<header class="top">
+  <a class="brand" href="/"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5l4.5 4.5L3 14.5M10 15h7"/></svg>{{ t('app') }}</a>
+  <nav aria-label="{{ t('app') }}">
+  {% for href, key in [('/', 'nav.overview'), ('/sessions', 'nav.sessions'), ('/credentials', 'nav.credentials'), ('/answers', 'nav.answers'), ('/sandbox', 'nav.sandbox'), ('/data', 'nav.data')] %}
+    <a href="{{ href }}"{% if path == href or (href != '/' and path.startswith(href)) %} aria-current="page"{% endif %}>{{ t(key) }}</a>
+  {% endfor %}
+  </nav>
+  <div class="account">
+    <form method="post" action="/language">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="back" value="{{ path }}">
+      {% set other = 'en' if lang == 'fr' else 'fr' %}
+      <button class="plain" name="lang" value="{{ other }}" lang="{{ other }}">{{ 'English' if other == 'en' else 'Français' }}</button>
+    </form>
+    <form method="post" action="/logout">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="plain">{{ t('logout') }}</button>
+    </form>
+  </div>
+</header>
+<main id="main">
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>
