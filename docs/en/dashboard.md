@@ -26,6 +26,29 @@ The language button switches between French and English.
 The pages *Journeys*, *Campaigns* and *Comparison*, and the "Who is it?" estimate, are explained in
 [attackers and experiments](attackers.md).
 
+## Screens
+
+Real screenshots of the dashboard in French, filled with demo data: the visitors are invented, and so are
+the model figures.
+
+![Journeys: demo data](../images/journeys-desktop.jpg)
+
+![A campaign: demo data](../images/campaign-desktop.jpg)
+
+| Page | Computer | Phone |
+|---|---|---|
+| Overview | [computer](../images/overview-desktop.jpg) | [phone](../images/overview-mobile.jpg) |
+| Sessions | [computer](../images/sessions-desktop.jpg) | [phone](../images/sessions-mobile.jpg) |
+| A session | [computer](../images/session-desktop.jpg) | [phone](../images/session-mobile.jpg) |
+| Journeys | [computer](../images/journeys-desktop.jpg) | [phone](../images/journeys-mobile.jpg) |
+| Campaigns | [computer](../images/campaigns-desktop.jpg) | [phone](../images/campaigns-mobile.jpg) |
+| A campaign | [computer](../images/campaign-desktop.jpg) | [phone](../images/campaign-mobile.jpg) |
+| Credentials | [computer](../images/credentials-desktop.jpg) | [phone](../images/credentials-mobile.jpg) |
+| AI answers | [computer](../images/answers-desktop.jpg) | [phone](../images/answers-mobile.jpg) |
+| Comparison | [computer](../images/comparison-desktop.jpg) | [phone](../images/comparison-mobile.jpg) |
+| VM pass-through | [computer](../images/vm-desktop.jpg) | [phone](../images/vm-mobile.jpg) |
+| Data | [computer](../images/data-desktop.jpg) | [phone](../images/data-mobile.jpg) |
+
 ## Session report
 
 It is computed by fixed rules, without a model: same session, same report, no cost, and a visitor cannot

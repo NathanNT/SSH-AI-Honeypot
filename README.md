@@ -19,7 +19,7 @@ passwords, answers their commands, and records everything for you to study.
 - **Who and what.** An estimate of script, person or AI agent, with its evidence. Campaigns, exported as
   STIX 2.1 and Sigma.
 
-![Dashboard overview with demo data](docs/images/dashboard.jpg)
+![Dashboard overview with demo data](docs/images/overview-desktop.jpg)
 
 ## Try it in five minutes, without exposing anything
 

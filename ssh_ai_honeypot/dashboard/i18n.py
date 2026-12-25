@@ -140,6 +140,7 @@ TEXT = {
     "journeys.none": ("Aucun compte piège utilisé pour l'instant.", "No decoy account has been used yet."),
     "journeys.steps": ("étapes", "steps"),
     "journeys.addresses": ("adresses", "addresses"),
+    "journeys.address": ("adresse", "address"),
     "journeys.newip": ("adresse différente", "different address"),
     "journeys.origin": ("origine inconnue", "unknown origin"),
     "journeys.refused": ("refusé", "refused"),
@@ -183,7 +184,7 @@ TEXT = {
     "page.older": ("Plus anciennes", "Older"),
     "page.newer": ("Plus récentes", "Newer"),
     "live": ("en cours", "in progress"),
-    "demo.banner": ("données de démonstration", "demo data"),
+    "demo.banner": ("Données de démonstration : visiteurs inventés, chiffres de modèles inventés.", "Demo data: invented visitors, invented model figures."),
     "demo": ("démo", "demo"),
     # one session
     "session.title": ("Session", "Session"),

@@ -18,6 +18,10 @@ async function load(url) {
   return response.json();
 }
 
+// On a phone the menu scrolls sideways: bring the current page into view.
+const here = $("nav a[aria-current]");
+if (here) here.parentElement.scrollLeft = here.offsetLeft - here.parentElement.offsetLeft - 24;
+
 function tooltip(host) {
   const tip = node("div", { class: "tip", hidden: "" });
   host.append(tip);

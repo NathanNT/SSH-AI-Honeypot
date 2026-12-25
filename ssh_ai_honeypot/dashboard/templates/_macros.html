@@ -10,7 +10,7 @@
 {% for s in rows %}
 <tr>
   <td class="main-cell"><a href="/sessions/{{ s.id }}">{{ s.started | when }}</a>{% if not s.ended %} <span class="tag live">{{ t('live') }}</span>{% endif %}{% if s.demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</td>
-  <td data-label="{{ t('col.sensor') }}">{{ s.sensor | visible }} <span class="dim">{{ s.protocol | upper }}</span></td>
+  <td class="nowrap" data-label="{{ t('col.sensor') }}">{{ s.sensor | visible }} <span class="dim">{{ s.protocol | upper }}</span></td>
   <td data-label="{{ t('col.address') }}"><code>{{ s.ip | visible }}</code>{% if s.country %} <span class="dim">{{ s.country | visible }}</span>{% endif %}</td>
   <td data-label="{{ t('col.user') }}"><code class="clip">{{ s.username | visible }}</code></td>
   <td data-label="{{ t('col.commands') }}" class="n">{{ num(s.commands) }}</td>

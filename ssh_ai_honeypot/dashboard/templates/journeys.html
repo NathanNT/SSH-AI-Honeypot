@@ -5,7 +5,7 @@
 <p class="note">{{ t('journeys.sub') }}</p>
 {% for j in journeys %}
 <section class="journey">
-<h2>{{ j.first | when }} <small>{{ num(j.steps | length) }} {{ t('journeys.steps') }}, {{ num(j.addresses) }} {{ t('journeys.addresses') }}{% if j.steps[0].demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</small></h2>
+<h2>{{ j.first | when }} <small>{{ num(j.steps | length) }} {{ t('journeys.steps') }}, {{ num(j.addresses) }} {{ t('journeys.addresses') if j.addresses > 1 else t('journeys.address') }}{% if j.steps[0].demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</small></h2>
 <ol class="path">
 {% for s in j.steps %}
 <li>

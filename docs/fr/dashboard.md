@@ -26,6 +26,29 @@ Le bouton de langue passe du français à l'anglais.
 Les pages *Parcours*, *Campagnes* et *Comparaison*, ainsi que l'estimation « Qui est-ce ? », sont expliquées
 dans [attaquants et comparaisons](attackers.md).
 
+## Écrans
+
+Captures réelles du tableau de bord, rempli de données de démonstration : les visiteurs sont inventés, et
+les chiffres des modèles aussi.
+
+![Parcours : données de démonstration](../images/journeys-desktop.jpg)
+
+![Une campagne : données de démonstration](../images/campaign-desktop.jpg)
+
+| Page | Ordinateur | Téléphone |
+|---|---|---|
+| Vue d'ensemble | [ordinateur](../images/overview-desktop.jpg) | [téléphone](../images/overview-mobile.jpg) |
+| Sessions | [ordinateur](../images/sessions-desktop.jpg) | [téléphone](../images/sessions-mobile.jpg) |
+| Une session | [ordinateur](../images/session-desktop.jpg) | [téléphone](../images/session-mobile.jpg) |
+| Parcours | [ordinateur](../images/journeys-desktop.jpg) | [téléphone](../images/journeys-mobile.jpg) |
+| Campagnes | [ordinateur](../images/campaigns-desktop.jpg) | [téléphone](../images/campaigns-mobile.jpg) |
+| Une campagne | [ordinateur](../images/campaign-desktop.jpg) | [téléphone](../images/campaign-mobile.jpg) |
+| Identifiants | [ordinateur](../images/credentials-desktop.jpg) | [téléphone](../images/credentials-mobile.jpg) |
+| Réponses IA | [ordinateur](../images/answers-desktop.jpg) | [téléphone](../images/answers-mobile.jpg) |
+| Comparaison | [ordinateur](../images/comparison-desktop.jpg) | [téléphone](../images/comparison-mobile.jpg) |
+| Passages en VM | [ordinateur](../images/vm-desktop.jpg) | [téléphone](../images/vm-mobile.jpg) |
+| Données | [ordinateur](../images/data-desktop.jpg) | [téléphone](../images/data-mobile.jpg) |
+
 ## Rapport de session
 
 Il est calculé par des règles fixes, sans modèle : même session, même rapport, aucun coût, et un visiteur
