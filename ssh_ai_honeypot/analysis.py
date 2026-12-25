@@ -144,6 +144,8 @@ def indicators(session: dict, commands: list[dict], events: list[dict]) -> list[
             texts.append((e["value"], e["detail"] or "download"))
         elif e["kind"] == "tunnel":
             add("tunnel", e["value"], "direct-tcpip")
+        elif e["kind"] == "upload":
+            add("hash", e["value"], f"stdin, {e['detail']}")
         elif e["kind"] in ("crontab", "account"):
             add("persistence", e["value"], e["kind"])
     for text, note in texts:

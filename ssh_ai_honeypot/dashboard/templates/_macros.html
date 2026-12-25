@@ -23,7 +23,7 @@
 </div>
 {% endmacro %}
 
-{% macro decision_table(rows, t, ms, with_session) %}
+{% macro decision_table(rows, t, ms, why, with_session) %}
 <div class="scroll">
 <table class="rows stack">
 <thead><tr><th>{{ t('col.time') }}</th><th>{{ t('col.command') }}</th><th>{{ t('col.stage') }}</th><th>{{ t('col.decision') }}</th><th>{{ t('col.reason') }}</th><th class="n">{{ t('col.duration') }}</th>{% if with_session %}<th>{{ t('col.session') }}</th>{% endif %}</tr></thead>
@@ -34,7 +34,7 @@
   <td data-label="{{ t('col.command') }}"><code class="evidence">{{ d.command | visible or '–' }}</code></td>
   <td data-label="{{ t('col.stage') }}">{{ t('stage.' + d.stage) }}</td>
   <td data-label="{{ t('col.decision') }}"><span class="verdict {{ 'yes' if d.allowed else 'no' }}"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="{{ 'M2 6.5L5 9.5 10.5 3' if d.allowed else 'M2.5 2.5l7 7M9.5 2.5l-7 7' }}"/></svg>{{ t('allowed') if d.allowed else t('denied') }}</span></td>
-  <td data-label="{{ t('col.reason') }}">{{ d.reason | visible }}</td>
+  <td data-label="{{ t('col.reason') }}">{{ why(d.reason) | visible }}</td>
   <td data-label="{{ t('col.duration') }}" class="n">{{ ms(d.duration_ms) }}</td>
   {% if with_session %}<td data-label="{{ t('col.session') }}"><a href="/sessions/{{ d.session_id }}">{{ d.session_id }}</a></td>{% endif %}
 </tr>

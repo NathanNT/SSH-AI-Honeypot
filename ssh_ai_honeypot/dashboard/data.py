@@ -146,10 +146,10 @@ def models(store: Store) -> list[dict]:
 
 
 def failures(store: Store) -> list[dict]:
-    return store.rows("SELECT * FROM answers WHERE error IS NOT NULL OR source IN ('fallback','budget') ORDER BY id DESC LIMIT 30")  # fmt: skip
+    return store.rows("SELECT * FROM answers WHERE error IS NOT NULL OR source IN ('fallback','budget') ORDER BY ts DESC, id DESC LIMIT 30")  # fmt: skip
 
 
 def decisions(store: Store, sid: str | None = None) -> list[dict]:
     if sid:
         return store.rows("SELECT * FROM decisions WHERE session_id=? ORDER BY id", (sid,))
-    return store.rows("SELECT * FROM decisions ORDER BY id DESC LIMIT 200")
+    return store.rows("SELECT * FROM decisions ORDER BY ts DESC, id DESC LIMIT 200")

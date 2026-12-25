@@ -27,7 +27,7 @@
 <thead><tr><th>{{ t('col.time') }}</th><th>{{ t('col.command') }}</th><th>{{ t('col.model') }}</th><th>{{ t('col.error') }}</th><th>{{ t('col.session') }}</th></tr></thead>
 <tbody>
 {% for f in failures %}
-<tr><td class="main-cell">{{ f.ts | when }}</td><td data-label="{{ t('col.command') }}"><code class="evidence">{{ f.command | visible }}</code></td><td data-label="{{ t('col.model') }}">{{ f.model | visible or '–' }}</td><td data-label="{{ t('col.error') }}">{{ f.error | visible if f.error else t('source.' + f.source) }}</td><td data-label="{{ t('col.session') }}"><a href="/sessions/{{ f.session_id }}">{{ f.session_id }}</a></td></tr>
+<tr><td class="main-cell">{{ f.ts | when }}</td><td data-label="{{ t('col.command') }}"><code class="evidence">{{ f.command | visible }}</code></td><td data-label="{{ t('col.model') }}">{{ f.model | visible or '–' }}</td><td data-label="{{ t('col.error') }}">{{ why(f.error) | visible if f.error else t('source.' + f.source) }}</td><td data-label="{{ t('col.session') }}"><a href="/sessions/{{ f.session_id }}">{{ f.session_id }}</a></td></tr>
 {% endfor %}
 </tbody></table></div>
 {% else %}<p class="empty">{{ t('answers.nofail') }}</p>{% endif %}

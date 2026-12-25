@@ -69,6 +69,7 @@ class Terminal:
         self.captured: list[str] = []
         self.captured_size = 0
         self.skip_lf = False
+        self.on_upload = lambda data: None  # bytes piped to a command, e.g. `cat > x`
         self.err = _ErrorStream(self)
 
     # --- output
@@ -161,6 +162,8 @@ class Terminal:
                 break
         data = bytes(self.pending)
         self.pending.clear()
+        if data:
+            self.on_upload(data)
         return data.decode("utf-8", "surrogateescape")
 
     def read_raw_line(self) -> str | None:

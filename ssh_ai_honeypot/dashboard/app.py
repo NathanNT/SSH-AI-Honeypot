@@ -165,6 +165,7 @@ class Dashboard:
             num=lambda v, d=0: i18n.number(v, lang, d),
             money=lambda v: i18n.money(v, lang),
             ms=lambda v: i18n.milliseconds(v, lang),
+            why=lambda v: i18n.reason(v, lang),
             now=time.time(),
             **values,
         )

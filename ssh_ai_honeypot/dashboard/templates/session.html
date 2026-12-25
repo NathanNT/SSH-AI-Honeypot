@@ -93,6 +93,6 @@
 </section>
 
 {% if decisions %}
-<section><h2>{{ t('session.decisions') }}</h2>{{ m.decision_table(decisions, t, ms, false) }}</section>
+<section><h2>{{ t('session.decisions') }}</h2>{{ m.decision_table(decisions, t, ms, why, false) }}</section>
 {% endif %}
 {% endblock %}

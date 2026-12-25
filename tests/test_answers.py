@@ -392,3 +392,14 @@ def test_prices():
     for name, row in CATALOG["models"].items():
         ModelSpec.parse(name)
         assert row["source"].startswith("https://") and row["cached"] <= row["in"] <= row["out"]
+
+
+def test_the_visitor_address_is_not_sent_to_the_provider(engine_for, settings, api, make_shell):
+    engine = engine_for(configured(settings, api, "groq"))
+    runner = make_shell()
+    runner.shell.client = "203.0.113.5"
+    seen = runner("w; echo $SSH_CLIENT")
+    runner.shell.transcript.append(("w", seen))
+    assert "203.0.113.5" in seen
+    ask(engine, runner, "systemctl status nginx")
+    assert "203.0.113.5" not in str(api.requests[0]["body"])

@@ -104,4 +104,6 @@ def user_prompt(shell: Shell, request: External, can_delegate: bool) -> str:
     }
     if can_delegate:
         data["can_delegate"] = True
-    return "REQUEST\n" + json.dumps(data, ensure_ascii=False).encode("utf-8", "replace").decode()
+    text = json.dumps(data, ensure_ascii=False).encode("utf-8", "replace").decode()
+    # `who` or `env` print the visitor's address: it must not leave for the provider.
+    return "REQUEST\n" + text.replace(shell.client, "192.0.2.10")

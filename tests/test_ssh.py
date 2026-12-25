@@ -1,5 +1,6 @@
 """A real SSH client against a real server on 127.0.0.1."""
 
+import hashlib
 import shutil
 import socket
 import subprocess
@@ -140,6 +141,8 @@ def test_exec_mode(start):
     assert run(client, "nope") == (127, b"", b"bash: line 1: nope: command not found\n")
     assert run(client, "echo 'open")[0] == 2
     assert run(client, "cat > /tmp/p; wc -c < /tmp/p", b"12345\n") == (0, b"6\n", b"")
+    dropped = server.store.one("SELECT value,detail FROM events WHERE kind='upload'")
+    assert dropped == {"value": hashlib.sha256(b"12345\n").hexdigest(), "detail": "6 bytes"}
     assert run(client, "bash -s", b"cd /etc\npwd\n") == (0, b"/etc\n", b"")
     assert run(client, "systemctl status x")[0] == 1  # no model configured: plausible error
     client.close()

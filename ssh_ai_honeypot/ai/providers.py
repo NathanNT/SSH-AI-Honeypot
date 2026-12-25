@@ -106,6 +106,8 @@ class Provider:
                     text = handle(event, result)
                     if text:
                         yield text
+        except httpx.TimeoutException as exc:
+            raise ProviderError("timeout") from exc
         except httpx.HTTPError as exc:
             raise ProviderError(f"{type(exc).__name__}") from exc
 

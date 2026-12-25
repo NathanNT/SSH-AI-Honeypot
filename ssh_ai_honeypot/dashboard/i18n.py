@@ -186,6 +186,46 @@ TEXT = {
 }  # fmt: skip
 
 
+# Reasons are written by our own code in English; these are the ones an operator meets often.
+REASONS_FR = {
+    "allowed": "autorisé",
+    "executed": "exécutée",
+    "executed, output cut": "exécutée, sortie coupée",
+    "failed: timeout": "échec : délai dépassé",
+    "not a single plain command": "pas une commande simple et isolée",
+    "too many arguments": "trop d'arguments",
+    "argument size": "taille d'un argument",
+    "forbidden character in an argument": "caractère interdit dans un argument",
+    "program not in the allowlist": "programme absent de la liste autorisée",
+    "option not allowed": "option non autorisée",
+    "number of operands": "nombre d'arguments",
+    "action not allowed": "action non autorisée",
+    "operand not allowed": "argument non autorisé",
+    "command changed since the first check": "commande modifiée depuis le premier contrôle",
+    "unsolicited proposal": "demande du modèle sans autorisation préalable",
+    "sandbox not ready": "VM pas encore prête",
+    "limit per session": "limite par session",
+    "limit per IP per hour": "limite par adresse et par heure",
+    "global limit per hour": "limite globale par heure",
+    "timeout": "délai dépassé",
+    "empty answer": "réponse vide",
+    "interrupted": "interrompu par le visiteur",
+    "refusal": "refus du modèle",
+    "blocked: leak": "bloqué : fuite des consignes",
+    "blocked: persona": "bloqué : le modèle parle de lui",
+    "blocked: malformed proposal": "bloqué : demande de VM mal formée",
+    "calls per IP per hour": "appels par adresse et par heure",
+    "global per day": "plafond global du jour",
+    "global per month": "plafond global du mois",
+    "per IP per day": "plafond par adresse et par jour",
+}
+
+
+def reason(text: str | None, lang: str) -> str:
+    text = text or ""
+    return REASONS_FR.get(text, text) if lang == "fr" else text
+
+
 def translator(lang: str):
     index = 0 if lang == "fr" else 1
 

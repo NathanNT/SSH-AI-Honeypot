@@ -44,8 +44,8 @@ function hover(el, tip, text) {
 function drawActivity(host, rows) {
   const width = host.clientWidth || 520, height = 210, left = 34, bottom = 24, top = 10;
   const peak = Math.max(1, ...rows.map((r) => r.n));
-  const unit = 10 ** Math.floor(Math.log10(peak));
-  const step = Math.max(1, [1, 2, 5, 10].map((k) => k * unit / 2).find((s) => peak / s <= 4) || unit * 5);
+  let step = 1;  // whole sessions only: 1, 2, 5, 10, 20...
+  for (let i = 0; peak / step > 4; i++) step *= i % 3 === 1 ? 2.5 : 2;
   const max = Math.ceil(peak / step) * step, plot = height - bottom - top;
   const svg = node("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": host.dataset.label });
   const tip = tooltip(host);

@@ -344,6 +344,9 @@ class HoneypotServer:
         deadline = started + self.settings.session_timeout
         term = Terminal(channel, recorder, pty, self.settings.idle_timeout, deadline)
         visitor.cancelled = term.poll
+        term.on_upload = lambda data: self.store.add_event(
+            visitor.sid, "upload", hashlib.sha256(data).hexdigest(), f"{len(data)} bytes"
+        )
         shell = Shell(
             self.persona,
             state.vfs,
