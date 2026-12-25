@@ -122,8 +122,8 @@ def test_line_editing_cannot_exhaust_memory(start):  # noqa: F811
     t = Terminal(login(server))
     t.channel.sendall("a" * 16 + "\x15" + "\x19\x19\x15" * 40)
     t.channel.sendall("\x15echo ok\r")
-    text = t.until("ok\r\n")
-    assert len(text) < 2_000_000
+    text = t.until("# ")
+    assert "ok\r\n" in text and len(text) < 2_000_000
     t.channel.close()
 
 
