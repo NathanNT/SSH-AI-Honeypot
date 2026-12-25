@@ -63,6 +63,7 @@ message; run `ssh-ai-honeypot check-config` to check.
 | `HONEY_AI_CACHE_TTL_SEC` | `86400` | Lifetime of a cached answer |
 | `HONEY_AI_MAX_CONCURRENCY` | `8` | Simultaneous model calls |
 | `HONEY_AI_PRICES` | – | Prices of models missing from the catalogue |
+| `HONEY_EXPERIMENT` | – | Groups of models to compare on real visitors, see [attackers and experiments](attackers.md) |
 | `HONEY_SYSTEM_PROMPT` | – | Instructions added to the built-in ones |
 
 ## Spending caps, in US dollars
@@ -94,6 +95,30 @@ message; run `ssh-ai-honeypot check-config` to check.
 | `HONEY_PROXMOX_CA_FILE` | – | Certificate authority of the host, if it is private |
 | `HONEY_LIBVIRT_URI` | `qemu:///system` | libvirt connection |
 | `HONEY_LIBVIRT_DOMAIN` | – | VM name |
+
+## Fictional company
+
+| Variable | Default | Effect |
+|---|---|---|
+| `HONEY_WORLD_SEED` | – | Secret from which every decoy password is derived (`world seed`). Empty: plain Debian server |
+| `HONEY_WORLD_HOST` | `web01` | Which host this SSH server plays: `web01` or `files01` |
+| `HONEY_WORLD_AGENT_MARKER` | `1` | 1 adds a harmless instruction that AI agents tend to follow |
+
+## Several sensors
+
+| Variable | Default | Effect |
+|---|---|---|
+| `HONEY_COLLECTOR_HOST` | `127.0.0.1` | Address of the event collector |
+| `HONEY_COLLECTOR_PORT` | `8789` | Its port |
+| `HONEY_COLLECTOR_ALLOW_REMOTE` | `0` | 1 allows an address other than localhost |
+| `HONEY_ENROLL` | – | Sensors declared at start, `name:secret,name:secret` |
+| `HONEY_SENSOR_NAME` | – | On a sensor: its name |
+| `HONEY_SENSOR_SECRET` | – | On a sensor: its secret |
+| `HONEY_SENSOR_ENGINE` | – | `cowrie`, `beelzebub` or `native` |
+| `HONEY_SENSOR_SOURCE` | – | Log file, or database of a native sensor |
+| `HONEY_SENSOR_STATE` | `data/forward.json` | Where the reading position is kept |
+| `HONEY_CONSOLE_URL` | `http://127.0.0.1:8789` | Address of the collector, https unless it is local |
+| `HONEY_CONSOLE_ALLOW_HTTP` | `0` | 1 allows http on a private link |
 
 ## Dashboard
 

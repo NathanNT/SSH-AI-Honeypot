@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ t('col.campaign') }} {{ c.id }}{% endblock %}
+{% block main %}
+<div class="head">
+  <div>
+    <h1>{{ t('intent.' + c.intent) }}</h1>
+    <p>{{ m.severity(c.severity, t) }} <span class="dim">{{ c.id }}</span>{% if c.demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</p>
+  </div>
+  <div class="actions">
+    <a class="button" href="/campaigns/{{ c.id }}/report.md">{{ t('campaigns.report') }}</a>
+    <a class="button" href="/campaigns/{{ c.id }}/stix.json">STIX 2.1</a>
+    {% if sigma %}<a class="button" href="/campaigns/{{ c.id }}/sigma.yml">Sigma</a>{% endif %}
+  </div>
+</div>
+{% if c.demo %}<p class="notice">{{ t('simulated.note') }}</p>{% endif %}
+<dl class="facts">
+  <div><dt>{{ t('col.sessions') }}</dt><dd>{{ num(c.count) }}</dd></div>
+  <div><dt>{{ t('col.addresses') }}</dt><dd>{{ num(c.addresses) }}</dd></div>
+  <div><dt>{{ t('col.sensor') }}</dt><dd>{{ c.sensors | join(', ') | visible }}</dd></div>
+  <div><dt>{{ t('col.period') }}</dt><dd>{{ (c.first | when)[:16] }} – {{ (c.last | when)[:16] }}</dd></div>
+  <div><dt>{{ t('col.actor') }}</dt><dd>{% for k, n in c.actors.items() %}{{ t('actor.' + k) }} {{ num(n) }}{{ ', ' if not loop.last }}{% endfor %}</dd></div>
+</dl>
+<section>
+<h2>{{ t('campaigns.why') }}</h2>
+<ul class="clues">{% for k, n in c.reasons.items() %}<li>{{ t('reason.' + k) }} <span class="dim">({{ num(n) }})</span></li>{% endfor %}</ul>
+</section>
+{% if c.shared %}
+<section>
+<h2>{{ t('campaigns.shared') }}</h2>
+<p class="note">{{ t('session.defang') }}</p>
+<div class="scroll"><table class="rows stack">
+<thead><tr><th>{{ t('col.type') }}</th><th>{{ t('col.value') }}</th><th class="n">{{ t('col.sessions') }}</th></tr></thead>
+<tbody>{% for x in c.shared[:20] %}<tr><td class="main-cell">{{ x.kind }}</td><td data-label="{{ t('col.value') }}"><code class="evidence">{{ x.value | defang }}</code></td><td class="n" data-label="{{ t('col.sessions') }}">{{ num(x.sessions) }}</td></tr>{% endfor %}</tbody>
+</table></div>
+</section>
+{% endif %}
+{% if c.commands %}
+<section>
+<h2>{{ t('campaigns.commands') }}</h2>
+<table class="bars">
+{% for x in c.commands %}<tr><th scope="row"><code class="evidence">{{ x.text | visible }}</code></th><td><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ x.sessions / c.commands[0].sessions * 100 }}" height="10"/></svg></td><td class="n">{{ num(x.sessions) }}</td></tr>{% endfor %}
+</table>
+</section>
+{% endif %}
+<section>
+<h2>{{ t('session.techniques') }}</h2>
+<div class="scroll"><table class="rows stack">
+<thead><tr><th>{{ t('col.tactic') }}</th><th>{{ t('col.technique') }}</th><th class="n">{{ t('col.sessions') }}</th></tr></thead>
+<tbody>{% for k, n in c.techniques.items() %}<tr><td class="main-cell">{{ techniques[k][1] }}</td><td data-label="{{ t('col.technique') }}">{{ k }}<br><span class="dim">{{ techniques[k][0] }}</span></td><td class="n" data-label="{{ t('col.sessions') }}">{{ num(n) }}</td></tr>{% endfor %}</tbody>
+</table></div>
+</section>
+<section>
+<h2>{{ t('nav.sessions') }}</h2>
+<div class="scroll"><table class="rows stack">
+<thead><tr><th>{{ t('col.start') }}</th><th>{{ t('col.sensor') }}</th><th>{{ t('col.address') }}</th></tr></thead>
+<tbody>{% for s in (c.sessions | reverse | list)[:50] %}<tr><td class="main-cell"><a href="/sessions/{{ s.id }}">{{ s.started | when }}</a></td><td data-label="{{ t('col.sensor') }}">{{ s.sensor | visible }}</td><td data-label="{{ t('col.address') }}"><code>{{ s.ip | visible }}</code></td></tr>{% endfor %}</tbody>
+</table></div>
+</section>
+{% endblock %}

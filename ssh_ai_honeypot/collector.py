@@ -53,6 +53,16 @@ def add_sensor(store: Store, name: str) -> str:
     return secret
 
 
+def enroll(store: Store, text: str) -> None:
+    """HONEY_ENROLL="name:secret,...": sensors declared by the deployment, secrets included."""
+    for item in filter(None, (x.strip() for x in text.split(","))):
+        name, _, secret = item.partition(":")
+        if len(secret) < 24:
+            raise ConfigError(f"HONEY_ENROLL: the secret of {name!r} needs 24 characters or more")
+        add_sensor(store, name)
+        store.write("UPDATE sensors SET secret=? WHERE name=?", (secret, name))
+
+
 def inflate(data: bytes) -> bytes:
     """Decompress with a limit: a few kilobytes can hide gigabytes."""
     engine = zlib.decompressobj(16 + zlib.MAX_WBITS)
@@ -132,6 +142,7 @@ def run(settings: Settings, lures=None) -> None:
     if not local and not settings.collector_allow_remote:
         raise ConfigError("the collector only listens on localhost unless HONEY_COLLECTOR_ALLOW_REMOTE=1")  # fmt: skip
     store = Store(settings)
+    enroll(store, settings.enroll)
     count = store.one("SELECT COUNT(*) AS n FROM sensors")["n"]
     print(f"Collector on {settings.collector_host}:{settings.collector_port}, {count} sensors")
     app = Collector(settings, store, lures).app

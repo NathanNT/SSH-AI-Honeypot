@@ -24,7 +24,7 @@ ESCAPES = "\x1b]0;owned\x07\x1b]52;c;aGk=\x07\x1b[2J\x1b[31mred\x1b[0m\x9b31m\u2
 KNOWN_TAGS = set(
     """html head meta title link script body a header svg path nav div form input
 button main h1 h2 small p dl dt dd section ul li ol code span table thead tbody tr th td i rect
-circle label select option details summary pre br""".split()
+circle label select option details summary pre br strong text line""".split()
 )
 PAGES = ["/", "/sessions", "/sessions/evil01", "/credentials", "/answers", "/sandbox", "/data"]
 

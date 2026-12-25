@@ -87,8 +87,13 @@ PROVIDERS = {
     "fireworks": ("chat", "https://api.fireworks.ai/inference/v1", "FIREWORKS_API_KEY", "FIREWORKS_BASE_URL"),
     "together": ("chat", "https://api.together.ai/v1", "TOGETHER_API_KEY", "TOGETHER_BASE_URL"),
     "local": ("chat", "http://127.0.0.1:11434/v1", "", "LOCAL_BASE_URL"),
+    "fake": ("fake", "http://127.0.0.1", "", "FAKE_BASE_URL"),
     "compat": ("chat", "", "COMPAT_API_KEY", "COMPAT_BASE_URL"),
 }  # fmt: skip
+
+
+# name: (seconds before the first word, lines, one answer in N looks wrong)
+FAKE = {"fast": (0.01, 4, 0), "slow": (0.12, 4, 0), "odd": (0.02, 4, 3)}
 
 
 @dataclass
@@ -99,8 +104,25 @@ class Provider:
     client: httpx.Client = field(repr=False)
     protocol: str = "chat"
 
+    def _fake(self, request: Request, result: Result, cancelled) -> Iterator[str]:
+        """No network, no intelligence: scripted answers to test the machinery. See FAKE."""
+        first, pieces, odd = FAKE.get(self.spec.model, FAKE["fast"])
+        if cancelled.wait(first):
+            return
+        seed = sum(map(ord, request.user[-400:]))
+        if odd and seed % odd == 0:
+            yield "Error: unexpected end of simulated stream\n"
+        for i in range(pieces):
+            yield f"{self.spec.model} line {i}\n"
+        yield "[[exit:0]]"
+        result.usage = Usage(len(request.system + request.user) // 4, 0, 0, pieces * 5)
+        result.final = True
+
     def stream(self, request: Request, result: Result, cancelled: threading.Event) -> Iterator[str]:
         """Yield text pieces and fill `result`. Raises ProviderError on any failure."""
+        if self.protocol == "fake":
+            yield from self._fake(request, result, cancelled)
+            return
         url, headers, body = getattr(self, f"_{self.protocol}_request")(request)
         handle: Callable = getattr(self, f"_{self.protocol}_event")
         try:

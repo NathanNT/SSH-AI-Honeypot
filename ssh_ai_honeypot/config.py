@@ -86,6 +86,7 @@ class Settings:
     ai_cache_ttl: int = _env("HONEY_AI_CACHE_TTL_SEC", 86400, int)
     ai_max_concurrency: int = _env("HONEY_AI_MAX_CONCURRENCY", 8, int)
     ai_prices: str = _env("HONEY_AI_PRICES", "")
+    experiment: str = _env("HONEY_EXPERIMENT", "")  # name=models;name=models
     extra_system_prompt: str = _env("HONEY_SYSTEM_PROMPT", "")
     budget_global_day: float = _env("HONEY_BUDGET_GLOBAL_USD_PER_DAY", 1.0, float)
     budget_global_month: float = _env("HONEY_BUDGET_GLOBAL_USD_PER_MONTH", 10.0, float)
@@ -133,6 +134,7 @@ class Settings:
     collector_host: str = _env("HONEY_COLLECTOR_HOST", "127.0.0.1")
     collector_port: int = _env("HONEY_COLLECTOR_PORT", 8789, int)
     collector_allow_remote: bool = _env("HONEY_COLLECTOR_ALLOW_REMOTE", False, bool)
+    enroll: str = field(default="", repr=False, metadata={"env": "HONEY_ENROLL", "kind": str})
     sensor_name: str = _env("HONEY_SENSOR_NAME", "")
     sensor_secret: str = field(
         default="", repr=False, metadata={"env": "HONEY_SENSOR_SECRET", "kind": str}

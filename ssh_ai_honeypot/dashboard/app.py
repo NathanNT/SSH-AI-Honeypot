@@ -16,8 +16,13 @@ from starlette.responses import JSONResponse, PlainTextResponse, RedirectRespons
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from ..analysis import analyse, as_json, as_markdown
+from .. import exports
+from ..actors import classify
+from ..analysis import TECHNIQUES, analyse, as_json, as_markdown
+from ..campaigns import campaigns
 from ..config import ConfigError, Settings
+from ..experiment import compare
+from ..journeys import journeys
 from ..sanitize import defang, replay_text, visible
 from ..store import Store
 from . import data, i18n
@@ -133,6 +138,11 @@ class Dashboard:
             Route("/sessions/{sid}/report.json", self.report_json),
             Route("/sessions/{sid}/report.md", self.report_markdown),
             Route("/sessions/{sid}/delete", self.delete_session, methods=["POST"]),
+            Route("/journeys", self.journeys),
+            Route("/campaigns", self.campaigns),
+            Route("/campaigns/{cid}", self.campaign),
+            Route("/campaigns/{cid}/{kind}", self.campaign_export),
+            Route("/experiment", self.experiment),
             Route("/credentials", self.credentials),
             Route("/answers", self.answers),
             Route("/sandbox", self.sandbox),
@@ -147,7 +157,17 @@ class Dashboard:
         handlers = {404: self.not_found}
         self.app = Shield(Starlette(routes=routes, exception_handlers=handlers), self)
 
+        self.known: tuple[float, list[dict]] = (0.0, [])
+
     # --- helpers
+    def all_campaigns(self) -> list[dict]:
+        """Grouping reads every session: the result is kept for half a minute."""
+        made, found = self.known
+        if time.monotonic() - made > 30 or not made:
+            found = campaigns(self.store)
+            self.known = (time.monotonic(), found)
+        return found
+
     def lang(self, request: Request) -> str:
         choice = request.cookies.get("lang", "")
         return choice if choice in ("fr", "en") else self.settings.dash_lang
@@ -275,7 +295,61 @@ class Dashboard:
             t = i18n.translator(self.lang(request))
             return self.page(request, "message.html", 404, message=t("error.404"))
         frames = self.store.one("SELECT COUNT(*) AS n FROM frames WHERE session_id=?", (sid,))["n"]
-        return self.page(request, "session.html", r=report, s=report["session"], frames=frames, decisions=data.decisions(self.store, sid))  # fmt: skip
+        return self.page(request, "session.html", r=report, s=report["session"], frames=frames, who=classify(self.store, sid), decisions=data.decisions(self.store, sid))  # fmt: skip
+
+    def journeys(self, request: Request) -> Response:
+        return self.page(request, "journeys.html", journeys=journeys(self.store)[:40])
+
+    def campaigns(self, request: Request) -> Response:
+        found = self.all_campaigns()
+        now = time.time()
+        start = min((c["first"] for c in found), default=now - 86400) - 3600
+        span = max(now - start, 3600)
+        days = [
+            {"x": 180 + (d * 86400 - start) / span * 800, "label": time.strftime("%d/%m", time.gmtime(d * 86400))}
+            for d in range(int(start // 86400) + 1, int(now // 86400) + 1)
+        ]  # fmt: skip
+        step = max(1, len(days) // 10)
+        lanes = [
+            {
+                "id": c["id"],
+                "severity": c["severity"],
+                "points": sorted({round(180 + (s["started"] - start) / span * 800, 1) for s in c["sessions"]}),
+            }
+            for c in found[:15]
+        ]  # fmt: skip
+        return self.page(request, "campaigns.html", campaigns=found, lanes=lanes, days=days[::step])
+
+    def campaign(self, request: Request) -> Response:
+        wanted = request.path_params["cid"]
+        found = next((c for c in self.all_campaigns() if c["id"] == wanted), None)
+        if found is None:
+            t = i18n.translator(self.lang(request))
+            return self.page(request, "message.html", 404, message=t("error.404"))
+        rules = exports.sigma(found)
+        return self.page(request, "campaign.html", c=found, techniques=TECHNIQUES, sigma=rules)
+
+    def campaign_export(self, request: Request) -> Response:
+        wanted, kind = request.path_params["cid"], request.path_params["kind"]
+        found = next((c for c in self.all_campaigns() if c["id"] == wanted), None)
+        lang = self.lang(request)
+        if found is None:
+            return PlainTextResponse("not found", 404)
+        try:
+            if kind == "stix.json":
+                body, media = exports.stix(found), "application/stix+json;version=2.1"
+            elif kind == "sigma.yml":
+                body, media = exports.sigma(found), "application/yaml"
+            elif kind == "report.md":
+                body, media = exports.report(found, lang, i18n.translator(lang)), "text/markdown"
+            else:
+                return PlainTextResponse("not found", 404)
+        except ConfigError as exc:
+            return PlainTextResponse(str(exc), 501)
+        return Response(body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{found["id"]}-{kind}"'})  # fmt: skip
+
+    def experiment(self, request: Request) -> Response:
+        return self.page(request, "experiment.html", x=compare(self.store))
 
     def credentials(self, request: Request) -> Response:
         return self.page(request, "credentials.html", c=data.credentials(self.store))
@@ -289,7 +363,8 @@ class Dashboard:
     def data_page(self, request: Request) -> Response:
         row = self.store.one("SELECT COUNT(*) AS n, MIN(started) AS oldest, COALESCE(SUM(demo),0) AS demo FROM sessions")  # fmt: skip
         done = request.query_params.get("done", "")
-        return self.page(request, "data.html", row=row, done=int(done) if done.isascii() and done.isdigit() and len(done) < 9 else None)  # fmt: skip
+        sensors = self.store.rows("SELECT name,last_seen,received,rejected,enabled FROM sensors ORDER BY name")  # fmt: skip
+        return self.page(request, "data.html", sensors=sensors, row=row, done=int(done) if done.isascii() and done.isdigit() and len(done) < 9 else None)  # fmt: skip
 
     async def data_action(self, request: Request) -> Response:
         form = await self.form(request)

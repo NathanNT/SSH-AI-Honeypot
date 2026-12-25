@@ -83,6 +83,18 @@ def seed(store: Store, settings: Settings, count: int = 60) -> int:
     return count
 
 
+def seed_all(store: Store, settings: Settings, count: int = 60) -> int:
+    """Everything the dashboard can show: sessions, journeys, campaigns and a comparison."""
+    from .experiment import simulate
+    from .simulate import Simulator
+    from .world import World
+
+    total = seed(store, settings, count)
+    world = World(settings.world_seed or "demonstration-seed-0001")
+    total += Simulator(store, world, seed=7).population(scripts=34, humans=10, agents=9, journeys=4)
+    return total + simulate(settings, store, visitors=120)
+
+
 def play(store, persona, rng, sid, user, ip, script, clock, start, live, day) -> float:
     mode, lines = script
     source = ["local"]

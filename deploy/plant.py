@@ -69,6 +69,13 @@ passwd += [
     for u in plan["users"]
 ]
 write("/etc/passwd", "\n".join(passwd) + "\n")
+groups = [
+    x
+    for x in read("/etc/group").splitlines()
+    if x and x.split(":")[0] not in known and ":1000:" not in x
+]
+groups += [f"{u['name']}:x:{u['uid']}:" for u in plan["users"]]
+write("/etc/group", "\n".join(groups) + "\n")
 write("/etc/hostname", plan["hostname"] + "\n")
 home = child(root, "home")
 home[CONTENTS] = [n for n in home[CONTENTS] if n[NAME] in known]

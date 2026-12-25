@@ -63,6 +63,7 @@ le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérif
 | `HONEY_AI_CACHE_TTL_SEC` | `86400` | Durée de vie d'une réponse en cache |
 | `HONEY_AI_MAX_CONCURRENCY` | `8` | Appels simultanés au modèle |
 | `HONEY_AI_PRICES` | – | Prix des modèles absents du catalogue |
+| `HONEY_EXPERIMENT` | – | Groupes de modèles à comparer sur de vrais visiteurs, voir [attaquants et comparaisons](attackers.md) |
 | `HONEY_SYSTEM_PROMPT` | – | Consignes ajoutées à celles du programme |
 
 ## Plafonds de dépense, en dollars US
@@ -94,6 +95,30 @@ le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérif
 | `HONEY_PROXMOX_CA_FILE` | – | Autorité de certification de l'hôte, si elle est privée |
 | `HONEY_LIBVIRT_URI` | `qemu:///system` | Connexion libvirt |
 | `HONEY_LIBVIRT_DOMAIN` | – | Nom de la VM |
+
+## Entreprise fictive
+
+| Variable | Défaut | Effet |
+|---|---|---|
+| `HONEY_WORLD_SEED` | – | Secret dont dérivent tous les mots de passe pièges (`world seed`). Vide : simple serveur Debian |
+| `HONEY_WORLD_HOST` | `web01` | Machine jouée par ce serveur SSH : `web01` ou `files01` |
+| `HONEY_WORLD_AGENT_MARKER` | `1` | 1 ajoute une consigne inoffensive que les agents IA ont tendance à suivre |
+
+## Plusieurs capteurs
+
+| Variable | Défaut | Effet |
+|---|---|---|
+| `HONEY_COLLECTOR_HOST` | `127.0.0.1` | Adresse du collecteur d'événements |
+| `HONEY_COLLECTOR_PORT` | `8789` | Son port |
+| `HONEY_COLLECTOR_ALLOW_REMOTE` | `0` | 1 permet une adresse autre que localhost |
+| `HONEY_ENROLL` | – | Capteurs déclarés au démarrage, `nom:secret,nom:secret` |
+| `HONEY_SENSOR_NAME` | – | Sur un capteur : son nom |
+| `HONEY_SENSOR_SECRET` | – | Sur un capteur : son secret |
+| `HONEY_SENSOR_ENGINE` | – | `cowrie`, `beelzebub` ou `native` |
+| `HONEY_SENSOR_SOURCE` | – | Fichier de journal, ou base d'un capteur natif |
+| `HONEY_SENSOR_STATE` | `data/forward.json` | Où est gardée la position de lecture |
+| `HONEY_CONSOLE_URL` | `http://127.0.0.1:8789` | Adresse du collecteur, en https sauf en local |
+| `HONEY_CONSOLE_ALLOW_HTTP` | `0` | 1 permet http sur un lien privé |
 
 ## Tableau de bord
 

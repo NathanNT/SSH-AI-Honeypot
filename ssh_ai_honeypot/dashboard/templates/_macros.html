@@ -5,15 +5,16 @@
 {% macro session_table(rows, t, num) %}
 <div class="scroll">
 <table class="rows stack">
-<thead><tr><th>{{ t('col.start') }}</th><th>{{ t('col.address') }}</th><th>{{ t('col.origin') }}</th><th>{{ t('col.user') }}</th><th class="n">{{ t('col.commands') }}</th><th>{{ t('col.intent') }}</th><th>{{ t('col.severity') }}</th></tr></thead>
+<thead><tr><th>{{ t('col.start') }}</th><th>{{ t('col.sensor') }}</th><th>{{ t('col.address') }}</th><th>{{ t('col.user') }}</th><th class="n">{{ t('col.commands') }}</th><th>{{ t('col.actor') }}</th><th>{{ t('col.intent') }}</th><th>{{ t('col.severity') }}</th></tr></thead>
 <tbody>
 {% for s in rows %}
 <tr>
   <td class="main-cell"><a href="/sessions/{{ s.id }}">{{ s.started | when }}</a>{% if not s.ended %} <span class="tag live">{{ t('live') }}</span>{% endif %}{% if s.demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</td>
-  <td data-label="{{ t('col.address') }}"><code>{{ s.ip | visible }}</code></td>
-  <td data-label="{{ t('col.origin') }}">{{ place(s, t) }}</td>
+  <td data-label="{{ t('col.sensor') }}">{{ s.sensor | visible }} <span class="dim">{{ s.protocol | upper }}</span></td>
+  <td data-label="{{ t('col.address') }}"><code>{{ s.ip | visible }}</code>{% if s.country %} <span class="dim">{{ s.country | visible }}</span>{% endif %}</td>
   <td data-label="{{ t('col.user') }}"><code class="clip">{{ s.username | visible }}</code></td>
   <td data-label="{{ t('col.commands') }}" class="n">{{ num(s.commands) }}</td>
+  <td data-label="{{ t('col.actor') }}">{{ t('actor.' + s.actor) }}</td>
   <td data-label="{{ t('col.intent') }}">{{ t('intent.' + s.intent) }}</td>
   <td data-label="{{ t('col.severity') }}">{{ severity(s.severity, t) }}</td>
 </tr>

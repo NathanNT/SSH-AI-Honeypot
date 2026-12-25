@@ -1,0 +1,180 @@
+# The whole platform: three decoys that share one fictional company, and one private console.
+#
+#   ssh-ai-honeypot world seed            >> .env     (once)
+#   ssh-ai-honeypot world render deploy/generated
+#   docker compose -f deploy/docker-compose.yml --env-file .env up -d
+#
+# Everything is published on localhost until HONEY_PUBLISH says otherwise.
+#
+# Networks: `public` is where visitors arrive. `decoys` has no way out: Cowrie and Beelzebub cannot
+# reach the Internet, your network or the console. `console` carries the signed events, also closed.
+name: honeypot-platform
+
+x-ours: &ours
+  build: ..
+  image: ssh-ai-honeypot:3
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 400
+  mem_limit: 512m
+  tmpfs: [/tmp]
+
+x-forwarder: &forwarder
+  <<: *ours
+  command: forward
+  networks: [console]
+  depends_on: [collector]
+
+services:
+  front:
+    image: haproxy:3.2-alpine
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    networks: [public, decoys]
+    ports:
+      - "${HONEY_PUBLISH:-127.0.0.1}:${HONEY_HTTP_PORT:-8080}:8080"
+      - "${HONEY_PUBLISH:-127.0.0.1}:${HONEY_TELNET_PORT:-2323}:2323"
+      - "${HONEY_PUBLISH:-127.0.0.1}:${HONEY_FILES_SSH_PORT:-2221}:2221"
+    volumes: ["./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    depends_on: [cowrie, beelzebub]
+
+  # files01: SSH and Telnet, by Cowrie (BSD-3-Clause), official image, unmodified
+  cowrie:
+    image: cowrie/cowrie:3.1.13
+    restart: unless-stopped
+    entrypoint: ["/cowrie/cowrie-env/bin/python3", "/plan/plant.py"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 300
+    mem_limit: 512m
+    networks: [decoys]
+    tmpfs: ["/plant:uid=999,gid=999,mode=0700"]
+    volumes:
+      - ./plant.py:/plan/plant.py:ro
+      - ./generated/cowrie/plan.json:/plan/plan.json:ro
+      - ./generated/cowrie/cowrie.cfg:/cowrie/cowrie-git/etc/cowrie.cfg:ro
+      - ./generated/cowrie/userdb.txt:/cowrie/cowrie-git/etc/userdb.txt:ro
+      - cowrie:/cowrie/cowrie-git/var
+
+  # web01: HTTP, by Beelzebub (GPL-3.0), official image, unmodified
+  beelzebub:
+    image: m4r10/beelzebub:v3.10.3
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 200
+    mem_limit: 256m
+    networks: [decoys]
+    volumes:
+      - ./generated/beelzebub/beelzebub.yaml:/configurations/beelzebub.yaml:ro
+      - ./generated/beelzebub/services:/configurations/services:ro
+      - beelzebub:/logs
+
+  # web01: SSH, by this project's engine. The only decoy with a way out, for the model provider.
+  web01-ssh:
+    <<: *ours
+    command: serve
+    # Listed one by one: the exposed process must not know the console's secrets.
+    environment:
+      HONEY_AI_MODELS: ${HONEY_AI_MODELS:-}
+      HONEY_AI_PRICES: ${HONEY_AI_PRICES:-}
+      HONEY_EXPERIMENT: ${HONEY_EXPERIMENT:-}
+      HONEY_BUDGET_GLOBAL_USD_PER_DAY: ${HONEY_BUDGET_GLOBAL_USD_PER_DAY:-1}
+      HONEY_BUDGET_GLOBAL_USD_PER_MONTH: ${HONEY_BUDGET_GLOBAL_USD_PER_MONTH:-10}
+      HONEY_BUDGET_IP_USD_PER_DAY: ${HONEY_BUDGET_IP_USD_PER_DAY:-0.05}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
+      HONEY_WORLD_SEED: ${HONEY_WORLD_SEED:?ssh-ai-honeypot world seed}
+      HONEY_RETENTION_DAYS: ${HONEY_RETENTION_DAYS:-30}
+      HONEY_HOST: 0.0.0.0
+      HONEY_PORT: "2222"
+      HONEY_DB_PATH: /data/honeypot.db
+      HONEY_HOSTKEY_DIR: /data/hostkeys
+      HONEY_WORLD_HOST: web01
+    networks: [public]
+    ports: ["${HONEY_PUBLISH:-127.0.0.1}:${HONEY_PORT:-2222}:2222"]
+    volumes: ["native:/data"]
+
+  collector:
+    <<: *ours
+    command: collect
+    networks: [console]
+    environment: &console
+      HONEY_DB_PATH: /data/console.db
+      HONEY_COLLECTOR_HOST: 0.0.0.0
+      HONEY_COLLECTOR_ALLOW_REMOTE: "1"
+      HONEY_WORLD_SEED: ${HONEY_WORLD_SEED:?ssh-ai-honeypot world seed}
+      HONEY_RETENTION_DAYS: ${HONEY_RETENTION_DAYS:-30}
+      HONEY_STORE_PASSWORDS: ${HONEY_STORE_PASSWORDS:-clear}
+      HONEY_ANONYMIZE_IP: ${HONEY_ANONYMIZE_IP:-0}
+      HONEY_ENROLL: files01:${HONEY_FILES_SECRET:?see docs},web01-http:${HONEY_WEB_SECRET:?see docs},web01-ssh:${HONEY_SSH_SECRET:?see docs}
+    volumes: ["console:/data"]
+
+  dashboard:
+    <<: *ours
+    command: dashboard
+    networks: [desk]
+    environment:
+      <<: *console
+      HONEY_ENROLL: ""
+      HONEY_DASH_HOST: 0.0.0.0
+      HONEY_DASH_ALLOW_REMOTE: "1"
+      HONEY_DASH_USER: ${HONEY_DASH_USER:-admin}
+      HONEY_DASH_PASSWORD_HASH: ${HONEY_DASH_PASSWORD_HASH:?ssh-ai-honeypot hash-password}
+      HONEY_DASH_LANG: ${HONEY_DASH_LANG:-fr}
+    ports: ["127.0.0.1:${HONEY_DASH_PORT:-8787}:8787"]
+    volumes: ["console:/data"]
+
+  forward-files01:
+    <<: *forwarder
+    environment:
+      HONEY_SENSOR_NAME: files01
+      HONEY_SENSOR_SECRET: ${HONEY_FILES_SECRET}
+      HONEY_SENSOR_ENGINE: cowrie
+      HONEY_SENSOR_SOURCE: /source/log/cowrie/cowrie.json
+      HONEY_SENSOR_STATE: /data/files01.json
+      HONEY_CONSOLE_URL: http://collector:8789
+      HONEY_CONSOLE_ALLOW_HTTP: "1" # closed network, and the events are signed
+    volumes: ["cowrie:/source:ro", "cursors:/data"]
+
+  forward-web01-http:
+    <<: *forwarder
+    environment:
+      HONEY_SENSOR_NAME: web01-http
+      HONEY_SENSOR_SECRET: ${HONEY_WEB_SECRET}
+      HONEY_SENSOR_ENGINE: beelzebub
+      HONEY_SENSOR_SOURCE: /source/beelzebub.log
+      HONEY_SENSOR_STATE: /data/web01-http.json
+      HONEY_CONSOLE_URL: http://collector:8789
+      HONEY_CONSOLE_ALLOW_HTTP: "1"
+    volumes: ["beelzebub:/source:ro", "cursors:/data"]
+
+  forward-web01-ssh:
+    <<: *forwarder
+    environment:
+      HONEY_SENSOR_NAME: web01-ssh
+      HONEY_SENSOR_SECRET: ${HONEY_SSH_SECRET}
+      HONEY_SENSOR_ENGINE: native
+      HONEY_SENSOR_SOURCE: /source/honeypot.db
+      HONEY_SENSOR_STATE: /data/web01-ssh.json
+      HONEY_CONSOLE_URL: http://collector:8789
+      HONEY_CONSOLE_ALLOW_HTTP: "1"
+    volumes: ["native:/source", "cursors:/data"]
+
+networks:
+  public: {}
+  desk: {}
+  console: {internal: true}
+  decoys:
+    internal: true
+    ipam: {config: [{subnet: 172.31.250.0/24}]}
+
+volumes: {cowrie: {}, beelzebub: {}, native: {}, console: {}, cursors: {}}

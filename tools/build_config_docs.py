@@ -179,6 +179,11 @@ G = [
                 "Prix des modèles absents du catalogue",
             ),
             (
+                "HONEY_EXPERIMENT",
+                "Groups of models to compare on real visitors, see [attackers and experiments](attackers.md)",
+                "Groupes de modèles à comparer sur de vrais visiteurs, voir [attaquants et comparaisons](attackers.md)",
+            ),
+            (
                 "HONEY_SYSTEM_PROMPT",
                 "Instructions added to the built-in ones",
                 "Consignes ajoutées à celles du programme",
@@ -255,6 +260,76 @@ G = [
             ),
             ("HONEY_LIBVIRT_URI", "libvirt connection", "Connexion libvirt"),
             ("HONEY_LIBVIRT_DOMAIN", "VM name", "Nom de la VM"),
+        ],
+    ),
+    (
+        "Fictional company",
+        "Entreprise fictive",
+        [
+            (
+                "HONEY_WORLD_SEED",
+                "Secret from which every decoy password is derived (`world seed`). Empty: plain Debian server",
+                "Secret dont dérivent tous les mots de passe pièges (`world seed`). Vide : simple serveur Debian",
+            ),
+            (
+                "HONEY_WORLD_HOST",
+                "Which host this SSH server plays: `web01` or `files01`",
+                "Machine jouée par ce serveur SSH : `web01` ou `files01`",
+            ),
+            (
+                "HONEY_WORLD_AGENT_MARKER",
+                "1 adds a harmless instruction that AI agents tend to follow",
+                "1 ajoute une consigne inoffensive que les agents IA ont tendance à suivre",
+            ),
+        ],
+    ),
+    (
+        "Several sensors",
+        "Plusieurs capteurs",
+        [
+            (
+                "HONEY_COLLECTOR_HOST",
+                "Address of the event collector",
+                "Adresse du collecteur d'événements",
+            ),
+            ("HONEY_COLLECTOR_PORT", "Its port", "Son port"),
+            (
+                "HONEY_COLLECTOR_ALLOW_REMOTE",
+                "1 allows an address other than localhost",
+                "1 permet une adresse autre que localhost",
+            ),
+            (
+                "HONEY_ENROLL",
+                "Sensors declared at start, `name:secret,name:secret`",
+                "Capteurs déclarés au démarrage, `nom:secret,nom:secret`",
+            ),
+            ("HONEY_SENSOR_NAME", "On a sensor: its name", "Sur un capteur : son nom"),
+            ("HONEY_SENSOR_SECRET", "On a sensor: its secret", "Sur un capteur : son secret"),
+            (
+                "HONEY_SENSOR_ENGINE",
+                "`cowrie`, `beelzebub` or `native`",
+                "`cowrie`, `beelzebub` ou `native`",
+            ),
+            (
+                "HONEY_SENSOR_SOURCE",
+                "Log file, or database of a native sensor",
+                "Fichier de journal, ou base d'un capteur natif",
+            ),
+            (
+                "HONEY_SENSOR_STATE",
+                "Where the reading position is kept",
+                "Où est gardée la position de lecture",
+            ),
+            (
+                "HONEY_CONSOLE_URL",
+                "Address of the collector, https unless it is local",
+                "Adresse du collecteur, en https sauf en local",
+            ),
+            (
+                "HONEY_CONSOLE_ALLOW_HTTP",
+                "1 allows http on a private link",
+                "1 permet http sur un lien privé",
+            ),
         ],
     ),
     (

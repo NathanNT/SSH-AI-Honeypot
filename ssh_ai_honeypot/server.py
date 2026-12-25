@@ -307,7 +307,7 @@ class HoneypotServer:
             finally:
                 version = transport.remote_version or ""
                 self.store.update_session(sid, client=version, hassh=transport.hassh)
-            state = None
+            state = arm = None
             while transport.is_active() and not self.stopping.is_set():
                 keeper.wake.wait(0.2)
                 keeper.wake.clear()
@@ -322,13 +322,14 @@ class HoneypotServer:
                     continue
                 if state is None:
                     state = self.state_for(ip, keeper.username)
-                    self.store.update_session(sid, username=keeper.username)
+                    arm = self.engine.assign(ip)
+                    self.store.update_session(sid, username=keeper.username, arm=arm)
                     lease = self.sandbox.acquire(sid) if self.sandbox else None
                 while keeper.jobs:
                     channel, command = keeper.jobs.pop(0)
                     pty = channel.get_id() in keeper.ptys
                     self.store.update_session(sid, mode="shell" if command is None else "exec")
-                    visitor = Visitor(sid, ip, sandbox=lease)
+                    visitor = Visitor(sid, ip, sandbox=lease, arm=arm)
                     args = (
                         channel,
                         command,

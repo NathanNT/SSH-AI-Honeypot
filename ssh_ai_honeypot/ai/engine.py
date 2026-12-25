@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from ..config import Settings
+from ..config import ConfigError, Settings
 from ..limits import ip_unit
 from ..persona import Persona, stable_int
 from ..shell import External, Interrupted, Shell
@@ -69,15 +69,20 @@ class Visitor:
 
     sid: str
     ip: str
+    arm: str | None = None  # experiment group
     source: str = "local"  # where the last answer came from, read by the command log
     sandbox: object | None = None
     cancelled: Callable[[], None] = field(default=lambda: None)
 
 
-def load_models(settings: Settings, client: httpx.Client) -> tuple[list[Model], list[str]]:
+def load_models(
+    settings: Settings, client: httpx.Client, chain: str | None = None
+) -> tuple[list[Model], list[str]]:
     """Usable models in order, and why the others were left out."""
     models, notes = [], []
-    for text in filter(None, (m.strip() for m in settings.ai_models.split(","))):
+    for text in filter(
+        None, (m.strip() for m in (settings.ai_models if chain is None else chain).split(","))
+    ):
         spec = ModelSpec.parse(text)
         if not spec.effort:
             spec = ModelSpec(spec.provider, spec.model, default_effort(spec))
@@ -119,6 +124,19 @@ def fallback(argv: list[str], persona: Persona, prefix: str = "-bash") -> tuple[
     return f"{prefix}: fork: retry: Resource temporarily unavailable\n{prefix}: {name}: Cannot allocate memory\n", 254  # fmt: skip
 
 
+def parse_arms(text: str) -> dict[str, str]:
+    """HONEY_EXPERIMENT="fast=groq:x;careful=openai:y,local:z". `none` means no model at all."""
+    arms = {}
+    for item in filter(None, (x.strip() for x in text.split(";"))):
+        name, eq, chain = item.partition("=")
+        if not eq or not re.fullmatch(r"[a-z0-9-]{1,30}", name):
+            raise ConfigError(f"HONEY_EXPERIMENT: {item!r} is not name=models")
+        arms[name] = "" if chain.strip() == "none" else chain
+    if len(arms) == 1:
+        raise ConfigError("HONEY_EXPERIMENT: at least two groups are needed to compare")
+    return arms
+
+
 class Engine:
     def __init__(
         self,
@@ -136,6 +154,10 @@ class Engine:
         if models is None:
             models, self.notes = load_models(settings, self.client)
         self.models = models
+        self.arms: dict[str, list[Model]] = {}
+        for name, chain in parse_arms(settings.experiment).items():
+            self.arms[name], notes = load_models(settings, self.client, chain)
+            self.notes += [f"[{name}] {n}" for n in notes]
         self.sandbox = sandbox
         self.canary = "ref-" + secrets.token_hex(6)
         self.slots = threading.BoundedSemaphore(max(1, settings.ai_max_concurrency))
@@ -152,12 +174,27 @@ class Engine:
     def close(self) -> None:
         self.client.close()
 
+    def assign(self, ip: str) -> str | None:
+        """Draw a group for a visitor. The draw is random between visitors and stable for one,
+
+        or somebody who comes back would meet two different machines.
+        """
+        if not self.arms:
+            return None
+        key = f"{self.store.salt}|{self.settings.experiment}|{ip_unit(ip)}"
+        draw = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big")
+        return sorted(self.arms)[draw % len(self.arms)]
+
+    def models_for(self, visitor: Visitor) -> list[Model]:
+        return self.arms.get(visitor.arm, self.models) if visitor.arm else self.models
+
     # --- entry point used by the shell
     def answer(self, shell: Shell, request: External, visitor: Visitor) -> int:
         eligible = None
         if self.sandbox and visitor.sandbox:
             eligible = self.sandbox.precheck(request, visitor)
-        key = self.cache_key(shell, request)
+        models = self.models_for(visitor)
+        key = self.cache_key(shell, request, models)
         hit = self.store.cache_get(key)
         if hit:
             visitor.source = "cache"
@@ -167,7 +204,7 @@ class Engine:
 
         deadline = time.monotonic() + self.settings.ai_total_timeout
         unit = ip_unit(visitor.ip)
-        if self.models and self.enter(unit):
+        if models and self.enter(unit):
             try:
                 outcome = self.try_models(shell, request, visitor, deadline, eligible is not None)
             finally:
@@ -222,13 +259,13 @@ class Engine:
             visitor.sid, "proposal", request.line, False, None, "unsolicited proposal"
         )
 
-    def cache_key(self, shell: Shell, request: External) -> str:
+    def cache_key(self, shell: Shell, request: External, models: list[Model]) -> str:
         """Same command in the same situation gives the same answer, whoever asks."""
         parts = (
             "v2",
             self.persona.summary(),
             self.settings.extra_system_prompt,
-            ",".join(m.name for m in self.models),
+            ",".join(m.name for m in models),
             request.line,
             request.stdin or "",
             request.user,
@@ -264,7 +301,7 @@ class Engine:
         """Returns (text, status, model, complete), "run", or None if nothing usable came."""
         prompt = user_prompt(shell, request, can_delegate)
         system = self.system[can_delegate]
-        for model in self.models:
+        for model in self.models_for(visitor):
             now = time.monotonic()
             if model.open_until > now:
                 continue

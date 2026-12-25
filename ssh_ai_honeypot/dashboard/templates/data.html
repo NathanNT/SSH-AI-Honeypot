@@ -10,6 +10,16 @@
   <div><dt>{{ t('data.passwords') }}</dt><dd>{{ t('data.mode.' + settings.store_passwords) }}</dd></div>
   <div><dt>{{ t('data.ips') }}</dt><dd>{{ t('data.ips.cut') if settings.anonymize_ip else t('data.ips.full') }}</dd></div>
 </dl>
+{% if sensors %}
+<section>
+<h2>{{ t('sensors.title') }}</h2>
+<p class="note">{{ t('sensors.sub') }}</p>
+<div class="scroll"><table class="rows stack">
+<thead><tr><th>{{ t('col.sensor') }}</th><th>{{ t('col.seen') }}</th><th class="n">{{ t('col.received') }}</th><th class="n">{{ t('col.rejected') }}</th></tr></thead>
+<tbody>{% for x in sensors %}<tr><td class="main-cell">{{ x.name }}</td><td data-label="{{ t('col.seen') }}">{{ x.last_seen | when }}</td><td class="n" data-label="{{ t('col.received') }}">{{ num(x.received) }}</td><td class="n" data-label="{{ t('col.rejected') }}">{{ num(x.rejected) }}</td></tr>{% endfor %}</tbody>
+</table></div>
+</section>
+{% endif %}
 <section>
 <h2>{{ t('data.erase') }}</h2>
 <p class="note">{{ t('data.erase.sub') }}</p>

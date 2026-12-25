@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav.experiment') }}{% endblock %}
+{% macro pc(v) %}{{ num(v * 100) }} %{% endmacro %}
+{% block main %}
+<h1>{{ t('nav.experiment') }}</h1>
+<p class="note">{{ t('experiment.sub') }}</p>
+{% if x.arms %}
+{% if x.simulated %}<p class="notice">{{ t('simulated.note') }}</p>{% endif %}
+<p class="answer">{% if not x.enough %}{{ t('experiment.few') }}{% elif x.best %}{{ t('experiment.best') }} {{ x.best | visible }}{% else %}{{ t('experiment.tie') }}{% endif %}</p>
+<section>
+<div class="scroll"><table class="rows stack">
+<thead><tr><th>{{ t('col.arm') }}</th><th class="n">{{ t('col.sessions') }}</th><th class="n">{{ t('col.stay') }}</th><th class="n">{{ t('col.percmd') }}</th><th class="n">{{ t('col.noticed') }}</th><th class="n">{{ t('col.left') }}</th><th class="n">{{ t('col.ttft50') }}</th><th class="n">{{ t('col.ttft95') }}</th><th class="n">{{ t('col.errors') }}</th><th class="n">{{ t('col.costper') }}</th></tr></thead>
+<tbody>
+{% for a in x.arms %}
+<tr>
+  <td class="main-cell">{{ a.arm | visible }}{% if x.simulated %} <span class="tag">{{ t('simulated') }}</span>{% endif %}</td>
+  <td class="n" data-label="{{ t('col.sessions') }}">{{ num(a.sessions) }}</td>
+  <td class="n" data-label="{{ t('col.stay') }}">{{ num(a.seconds) }} s<br>{% if a.seconds_range %}<span class="dim">({{ num(a.seconds_range[0]) }} – {{ num(a.seconds_range[1]) }})</span>{% endif %}</td>
+  <td class="n" data-label="{{ t('col.percmd') }}">{{ num(a.commands, 1) }}<br>{% if a.commands_range %}<span class="dim">({{ num(a.commands_range[0], 1) }} – {{ num(a.commands_range[1], 1) }})</span>{% endif %}</td>
+  <td class="n" data-label="{{ t('col.noticed') }}">{{ pc(a.noticed) }}<br>{% if a.noticed_range %}<span class="dim">({{ pc(a.noticed_range[0]) }} – {{ pc(a.noticed_range[1]) }})</span>{% endif %}</td>
+  <td class="n" data-label="{{ t('col.left') }}">{{ pc(a.left) }}</td>
+  <td class="n" data-label="{{ t('col.ttft50') }}">{{ ms(a.ttft50) }}</td>
+  <td class="n" data-label="{{ t('col.ttft95') }}">{{ ms(a.ttft95) }}</td>
+  <td class="n" data-label="{{ t('col.errors') }}">{{ num(a.failed) }}</td>
+  <td class="n" data-label="{{ t('col.costper') }}">{{ money(a.cost) }}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+<p class="note">{{ t('experiment.range') }}</p>
+</section>
+{% else %}<p class="empty">{{ t('experiment.none') }}</p>{% endif %}
+{% endblock %}

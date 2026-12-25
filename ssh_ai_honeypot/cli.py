@@ -35,6 +35,16 @@ def parser() -> argparse.ArgumentParser:
     demo = sub.add_parser("demo", help="add invented sessions to the database")
     demo.add_argument("--count", type=int, default=60)
     demo.add_argument("--remove", action="store_true", help="delete them instead")
+    lab = sub.add_parser("simulate", help="measure the analyses on invented visitors, in memory")
+    lab.add_argument("what", choices=("actors", "models"))
+    lab.add_argument("--seed", type=int, default=101)
+    export = sub.add_parser("campaign", help="list the campaigns, or export one")
+    export.add_argument("id", nargs="?", default="")
+    export.add_argument("--format", choices=("md", "stix", "sigma"), default="md")
+    export.add_argument("--lang", choices=("fr", "en"), default="")
+    export.add_argument(
+        "--with-sources", action="store_true", help="STIX: include source addresses"
+    )
     sub.add_parser("purge", help="apply the retention period now")
     forget = sub.add_parser("forget", help="erase every session of an address")
     forget.add_argument("ip")
@@ -89,6 +99,8 @@ def run(args) -> int:
             print(f"skipped  {note}")
         print(f"sandbox  {settings.sandbox_backend if settings.sandbox_enabled else 'off'}")
         return 0
+    if args.command == "simulate":
+        return simulate(settings, args.what, args.seed)
     if args.command == "world":
         return manage_world(settings, args.action, args.folder)
     if args.command == "collect":
@@ -110,9 +122,9 @@ def run(args) -> int:
     store = Store(settings)
     try:
         if args.command == "demo":
-            from .demo import seed
+            from .demo import seed_all
 
-            done = store.delete_demo() if args.remove else seed(store, settings, args.count)
+            done = store.delete_demo() if args.remove else seed_all(store, settings, args.count)
             print(f"{done} demo sessions {'deleted' if args.remove else 'added'} ({store.path})")
         elif args.command == "sensor":
             manage_sensor(store, args.action, args.name)
@@ -120,6 +132,8 @@ def run(args) -> int:
             print(f"{store.purge()} sessions deleted (older than {settings.retention_days} days)")
         elif args.command == "forget":
             print(f"{store.delete_ip(args.ip)} sessions deleted")
+        elif args.command == "campaign":
+            print_campaigns(store, settings, args)
         elif args.command == "report":
             from .analysis import analyse, as_json, as_markdown, as_terminal
             from .dashboard.i18n import translator
@@ -137,6 +151,65 @@ def run(args) -> int:
         return 0
     finally:
         store.close()
+
+
+def simulate(settings: Settings, what: str, seed: int) -> int:
+    from .store import Store
+
+    store = Store(settings, ":memory:")
+    print(
+        "SIMULATED DATA: invented visitors, to check the calculation. Not a measurement of reality."
+    )
+    if what == "models":
+        from .experiment import compare
+        from .experiment import simulate as run_models
+
+        run_models(settings, store, 150, seed)
+        result = compare(store)
+        for a in result["arms"]:
+            low, high = a["commands_range"]
+            print(f"{a['arm']:<10} {a['sessions']:>4} sessions, {a['commands']:.1f} commands ({low:.1f} to {high:.1f}), doubt {a['noticed'] * 100:.0f} %, first word p50 {a['ttft50']:.0f} ms")  # fmt: skip
+        print("best:", result["best"] or "no clear difference")
+        return 0
+    from .actors import KINDS, measure
+    from .simulate import Simulator
+    from .world import World
+
+    Simulator(store, World("simulation-seed-0001"), seed).population(100, 100, 100, 8)
+    m = measure(store)
+    print(
+        f"{m['sessions']} sessions, {m['answered']} answered, {m['accuracy'] * 100:.1f} % of them right"
+    )
+    print(f"{'true / found':<14}" + "".join(f"{k:>9}" for k in (*KINDS, "unknown")))
+    for kind, row in m["table"].items():
+        print(f"{kind:<14}" + "".join(f"{row[k]:>9}" for k in (*KINDS, "unknown")))
+    for b in m["bands"]:
+        right = "-" if b["right"] is None else f"{b['right'] * 100:.0f} % right"
+        print(f"confidence {b['from']:.2f} to {b['to']:.2f}: {b['n']} sessions, {right}")
+    return 0
+
+
+def print_campaigns(store, settings: Settings, args) -> None:
+    from . import exports
+    from .campaigns import campaigns, find
+    from .dashboard.i18n import translator
+
+    lang = args.lang or settings.dash_lang
+    if not args.id:
+        for c in campaigns(store):
+            print(
+                f"{c['id']}  {c['count']:>4} sessions  {translator(lang)('intent.' + c['intent'])}"
+            )
+        return
+    found = find(store, args.id)
+    if found is None:
+        raise ConfigError("unknown campaign")
+    if args.format == "stix":
+        print(exports.stix(found, args.with_sources))
+    elif args.format == "sigma":
+        print(exports.sigma(found) or "# nothing specific enough for a rule")
+    else:
+        print(exports.report(found, lang, translator(lang)))
 
 
 def manage_world(settings: Settings, action: str, folder: str) -> int:

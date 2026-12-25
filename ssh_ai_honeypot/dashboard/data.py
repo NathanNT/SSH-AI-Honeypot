@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+from ..actors import classify
 from ..analysis import intent_of, techniques_of
 from ..store import Store
 
@@ -29,6 +30,7 @@ def enrich(store: Store, sessions: list[dict]) -> list[dict]:
         auth = store.one("SELECT COUNT(*) AS n, COALESCE(MAX(accepted),0) AS ok FROM auth WHERE session_id=?", (s["id"],))  # fmt: skip
         seen = set().union(*(techniques_of(c["line"]) for c in commands)) if commands else set()
         s["intent"], s["severity"] = intent_of(seen, commands, events, bool(auth["ok"]))
+        s["actor"] = classify(store, s["id"])["kind"]
         s["commands"], s["tries"] = len(commands), auth["n"]
         s["last"] = commands[-1]["line"] if commands else ""
         if not s["username"]:
