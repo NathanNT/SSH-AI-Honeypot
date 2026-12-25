@@ -19,7 +19,7 @@ from ssh_ai_honeypot.sanitize import code_span, defang, replay_text, visible
 from ssh_ai_honeypot.store import Store
 
 PASSWORD = "test only password"
-XSS = "\"'><script>alert(1)</script><img src=x onerror=alert(2)>{{7*7}}</pre></title>javascript:alert(3)"
+XSS = "\"'><script>alert(1)</script><img src=x onerror=alert(2)>{{7*7331}}</pre></title>javascript:alert(3)"
 ESCAPES = "\x1b]0;owned\x07\x1b]52;c;aGk=\x07\x1b[2J\x1b[31mred\x1b[0m\x9b31m\u202egnp.exe\x00"
 KNOWN_TAGS = set(
     """html head meta title link script body a header svg path nav div form input
@@ -177,7 +177,7 @@ def assert_inert(html: str):
             assert not attrs.get(name, "/").startswith("//")
         if tag == "script":
             assert attrs == {"src": "/static/app.js", "defer": None}
-    assert "49</" not in html  # no template injection
+    assert "51317" not in html  # no template injection
     assert not re.search("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202e]", html)
 
 
