@@ -1,0 +1,17 @@
+{
+  "read_on": "2026-12-25",
+  "unit": "USD per million tokens",
+  "models": {
+    "anthropic:claude-haiku-5-5": {"in": 0.10, "cached": 0.01, "write": 0.125, "out": 0.50, "effort": "none", "source": "https://platform.claude.com/docs/en/about-claude/pricing"},
+    "anthropic:claude-sonnet-5-6": {"in": 2.00, "cached": 0.10, "write": 2.50, "out": 10.00, "effort": "low", "source": "https://platform.claude.com/docs/en/about-claude/pricing"},
+    "openai:gpt-6-luna": {"in": 0.10, "cached": 0.01, "write": 0.125, "out": 0.50, "effort": "none", "source": "https://developers.openai.com/api/docs/pricing.md"},
+    "openai:gpt-6.1-terra": {"in": 1.00, "cached": 0.05, "write": 1.25, "out": 5.00, "effort": "none", "source": "https://developers.openai.com/api/docs/pricing.md"},
+    "openai:gpt-6.2-sol": {"in": 2.00, "cached": 0.10, "write": 2.50, "out": 10.00, "effort": "low", "source": "https://developers.openai.com/api/docs/pricing.md"},
+    "google:gemini-3.5-flash-lite": {"in": 0.30, "cached": 0.03, "out": 2.50, "effort": "minimal", "source": "https://aistudio.google.com/docs/pricing.md"},
+    "google:gemini-helium": {"in": 1.50, "cached": 0.075, "out": 7.50, "effort": "minimal", "source": "https://aistudio.google.com/docs/pricing.md"},
+    "groq:openai/gpt-oss-120b": {"in": 0.33, "cached": 0.17, "out": 0.71, "effort": "low", "source": "https://console.groq.com/docs/models.md"},
+    "groq:qwen/qwen3.8-27b": {"in": 0.80, "cached": 0.80, "out": 4.00, "effort": "none", "source": "https://console.groq.com/docs/models.md"},
+    "cerebras:gpt-oss-120b": {"in": 0.35, "cached": 0.35, "out": 0.75, "effort": "low", "source": "https://inference-docs.cerebras.ai/models/openai-oss.md"},
+    "cerebras:qwen-3.8-27b": {"in": 0.99, "cached": 0.99, "out": 1.49, "effort": "none", "source": "https://inference-docs.cerebras.ai/models/qwen-3.8-27b.md"}
+  }
+}

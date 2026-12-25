@@ -1,0 +1,352 @@
+"""Answers commands that the local emulation cannot: cache, then model, then a plausible error."""
+
+from __future__ import annotations
+
+import hashlib
+import queue
+import re
+import secrets
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import httpx
+
+from ..config import Settings
+from ..persona import Persona, stable_int
+from ..shell import External, Interrupted, Shell
+from ..store import Store
+from .budget import Budget, BudgetExceeded
+from .guard import Blocked, Guard
+from .pricing import Price, default_effort, price_of
+from .prompt import system_prompt, user_prompt
+from .providers import (
+    ModelSpec,
+    Provider,
+    ProviderError,
+    Request,
+    Result,
+    build_provider,
+    http_client,
+    is_local,
+)
+
+BREAKER_FAILURES = 3
+BREAKER_SECONDS = 60
+REASONING_HEADROOM = 600
+
+
+@dataclass
+class Model:
+    provider: Provider
+    price: Price
+    failures: int = 0
+    open_until: float = 0.0
+
+    @property
+    def name(self) -> str:
+        return self.provider.spec.name
+
+
+@dataclass
+class Attempt:
+    """What happened with one model, for the log and the dashboard."""
+
+    model: str
+    ttft_ms: float | None = None
+    total_ms: float = 0.0
+    usage: tuple[int, int, int] | None = None
+    cost: float = 0.0
+    error: str | None = None
+
+
+@dataclass
+class Visitor:
+    """The parts of the SSH session the engine needs."""
+
+    sid: str
+    ip: str
+    source: str = "local"  # where the last answer came from, read by the command log
+    sandbox: object | None = None
+    cancelled: Callable[[], None] = field(default=lambda: None)
+
+
+def load_models(settings: Settings, client: httpx.Client) -> tuple[list[Model], list[str]]:
+    """Usable models in order, and why the others were left out."""
+    models, notes = [], []
+    for text in filter(None, (m.strip() for m in settings.ai_models.split(","))):
+        spec = ModelSpec.parse(text)
+        if not spec.effort:
+            spec = ModelSpec(spec.provider, spec.model, default_effort(spec))
+        provider = build_provider(spec, settings, client)
+        if provider is None:
+            notes.append(f"{spec.name}: no API key, skipped")
+            continue
+        price = price_of(spec, settings, is_local(provider.base_url))
+        if price is None:
+            notes.append(f"{spec.name}: unknown price, skipped (set HONEY_AI_PRICES)")
+            continue
+        models.append(Model(provider, price))
+    return models, notes
+
+
+def fallback(argv: list[str], persona: Persona) -> tuple[str, int]:
+    """A believable failure when no model answered in time. Stable for a given command."""
+    name = argv[0].rsplit("/", 1)[-1]
+    if name in ("systemctl", "service", "journalctl", "loginctl", "hostnamectl", "timedatectl"):
+        return "Failed to connect to bus: Connection timed out\n", 1
+    if name in ("apt", "apt-get", "dpkg"):
+        pid = stable_int(persona.hostname + "apt", 900, 30000)
+        return (
+            "E: Could not get lock /var/lib/dpkg/lock-frontend. "
+            f"It is held by process {pid} (unattended-upgr)\n"
+            "N: Be aware that removing the lock file is not a solution and may break your system.\n"
+            "E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), "
+            "is another process using it?\n",
+            100,
+        )
+    if name in ("mysql", "mariadb", "mysqldump"):
+        return (
+            f"{name}: Can't connect to local server through socket "
+            "'/run/mysqld/mysqld.sock' (111)\n",
+            1,
+        )
+    if name in ("python3", "perl", "php", "gcc", "make", "openssl", "git", "tar", "gpg"):
+        return "Killed\n", 137
+    return f"-bash: fork: retry: Resource temporarily unavailable\n-bash: {name}: Cannot allocate memory\n", 254  # fmt: skip
+
+
+class Engine:
+    def __init__(
+        self,
+        settings: Settings,
+        persona: Persona,
+        store: Store,
+        budget: Budget | None = None,
+        models: list[Model] | None = None,
+        sandbox=None,
+    ):
+        self.settings, self.persona, self.store = settings, persona, store
+        self.budget = budget or Budget(store, settings)
+        self.client = http_client(settings)
+        self.notes: list[str] = []
+        if models is None:
+            models, self.notes = load_models(settings, self.client)
+        self.models = models
+        self.sandbox = sandbox
+        self.canary = "ref-" + secrets.token_hex(6)
+        self.slots = threading.BoundedSemaphore(max(1, settings.ai_max_concurrency))
+        self.system = {flag: system_prompt(persona, self.canary, flag) for flag in (True, False)}
+
+    def close(self) -> None:
+        self.client.close()
+
+    # --- entry point used by the shell
+    def answer(self, shell: Shell, request: External, visitor: Visitor) -> int:
+        eligible = None
+        if self.sandbox and visitor.sandbox:
+            eligible = self.sandbox.precheck(request, visitor)
+        key = self.cache_key(shell, request)
+        hit = self.store.cache_get(key)
+        if hit:
+            visitor.source = "cache"
+            request.io.out.write(hit["output"])
+            self.store.add_answer(visitor.sid, request.line, "cache", hit["model"], 0.0, 0.0)
+            return self.finish(shell, request, hit["output"], hit["status"], visitor)
+
+        deadline = time.monotonic() + self.settings.ai_total_timeout
+        if self.models and self.slots.acquire(
+            timeout=min(1.0, self.settings.ai_first_token_timeout)
+        ):
+            try:
+                outcome = self.try_models(shell, request, visitor, deadline, eligible is not None)
+            finally:
+                self.slots.release()
+            if outcome == "run":
+                done = self.sandbox.run(eligible, request, visitor) if eligible else None
+                if eligible is None:
+                    self.sandbox_refusal(request, visitor)
+                if done is not None:
+                    visitor.source = "sandbox"
+                    text, status = done
+                    request.io.out.write(text)
+                    return self.finish(shell, request, text, status, visitor)
+                # The policy said no: ask again, this time without offering a delegation.
+                left = time.monotonic() + self.settings.ai_first_token_timeout + 2
+                outcome = self.try_models(shell, request, visitor, left, False)
+            if isinstance(outcome, tuple):
+                text, status, model, complete = outcome
+                visitor.source = "model"
+                if complete:
+                    self.store.cache_put(key, text, status, model)
+                return self.finish(shell, request, text, status, visitor)
+        text, status = fallback(request.argv, self.persona)
+        visitor.source = "fallback"
+        request.io.err.write(text)
+        self.store.add_answer(visitor.sid, request.line, "fallback")
+        return self.finish(shell, request, text, status, visitor)
+
+    def sandbox_refusal(self, request: External, visitor: Visitor) -> None:
+        self.store.add_decision(
+            visitor.sid, "proposal", request.line, False, None, "unsolicited proposal"
+        )
+
+    def cache_key(self, shell: Shell, request: External) -> str:
+        """Same command in the same situation gives the same answer, whoever asks."""
+        parts = (
+            "v2",
+            self.persona.summary(),
+            self.settings.extra_system_prompt,
+            ",".join(m.name for m in self.models),
+            request.line,
+            request.stdin or "",
+            request.user,
+            request.cwd,
+            str(request.io.piped),
+            shell.vfs.digest(),
+        )
+        return hashlib.sha256("\0".join(parts).encode("utf-8", "replace")).hexdigest()
+
+    def finish(self, shell, request, text: str, status: int, visitor: Visitor) -> int:
+        """State changes are decided here, by code; the model never edits the session."""
+        shell.transcript.append((request.line, text[:2000]))
+        del shell.transcript[:-20]
+        if status == 0 and visitor.source != "fallback" and request.user == "root":
+            self.apply_install(shell, request.argv)
+        return status
+
+    @staticmethod
+    def apply_install(shell: Shell, argv: list[str]) -> None:
+        if argv[0] not in ("apt", "apt-get") or "install" not in argv:
+            return
+        for name in argv[argv.index("install") + 1 :][:10]:
+            if re.fullmatch(r"[a-z0-9][a-z0-9.+-]{1,40}", name) and not shell.which(name):
+                size = stable_int("bin" + name, 40000, 900000)
+                shell.vfs.write(f"/usr/bin/{name}", "", "root", origin="", size=size, binary=True)
+                shell.vfs.chattr(f"/usr/bin/{name}", "root", mode=0o755)
+
+    # --- models
+    def try_models(self, shell, request, visitor, deadline: float, can_delegate: bool):
+        """Returns (text, status, model, complete), "run", or None if nothing usable came."""
+        prompt = user_prompt(shell, request, can_delegate)
+        system = self.system[can_delegate]
+        for model in self.models:
+            now = time.monotonic()
+            if model.open_until > now:
+                continue
+            if deadline - now < 0.3:
+                break
+            limit = self.settings.ai_max_output_tokens
+            if model.provider.spec.effort not in ("", "none"):
+                limit += REASONING_HEADROOM
+            worst = model.price.worst_case(len(system) + len(prompt), limit)
+            try:
+                held = self.budget.reserve(visitor.ip, worst)
+            except BudgetExceeded as exc:
+                self.store.add_answer(
+                    visitor.sid, request.line, "budget", model.name, error=str(exc)
+                )
+                break
+            attempt = Attempt(model.name)
+            source = self.store.ip_scope(visitor.ip)[3:]
+            ask = Request(system, prompt, limit, source)
+            outcome, usage = None, None
+            try:
+                outcome, usage = self.call(model, ask, request, visitor, attempt, deadline)
+            finally:
+                actual = model.price.cost(usage) if usage else None
+                attempt.cost = self.budget.settle(held, actual)
+                attempt.usage = usage.as_tuple() if usage else None
+                self.store.add_answer(
+                    visitor.sid,
+                    request.line,
+                    "model",
+                    model.name,
+                    attempt.ttft_ms,
+                    attempt.total_ms,
+                    attempt.usage,
+                    attempt.cost,
+                    attempt.error,
+                )
+            if outcome is not None:
+                return outcome
+        return None
+
+    def call(self, model: Model, ask: Request, request, visitor, attempt: Attempt, deadline):
+        """Stream one answer. The HTTP work runs in a thread so that deadlines are exact."""
+        events: queue.Queue = queue.Queue(maxsize=1000)
+        cancelled, result = threading.Event(), Result()
+        start = time.monotonic()
+        first_limit = min(deadline, start + self.settings.ai_first_token_timeout)
+
+        def work() -> None:
+            try:
+                for piece in model.provider.stream(ask, result, cancelled):
+                    events.put(("text", piece), timeout=5)
+                events.put(("end", None), timeout=5)
+            except ProviderError as exc:
+                events.put(("error", str(exc)))
+            except Exception as exc:  # a worker must always report back
+                try:
+                    events.put(("error", type(exc).__name__), timeout=1)
+                except queue.Full:
+                    pass
+
+        guard, shown, ended = Guard(request.line, self.canary), [], False
+        threading.Thread(target=work, daemon=True, name="model-call").start()
+
+        def show(text: str) -> None:
+            if text:
+                shown.append(text)
+                request.io.out.write(text)
+
+        try:
+            while not ended:
+                visitor.cancelled()
+                limit = first_limit if attempt.ttft_ms is None else deadline
+                left = limit - time.monotonic()
+                if left <= 0:
+                    raise ProviderError("timeout")
+                try:
+                    kind, value = events.get(timeout=min(left, 0.1))
+                except queue.Empty:
+                    continue
+                if kind == "error":
+                    raise ProviderError(value)
+                if kind == "end":
+                    ended = True
+                    break
+                if attempt.ttft_ms is None:
+                    attempt.ttft_ms = (time.monotonic() - start) * 1000
+                show(guard.feed(value))
+            show(guard.finish())
+            if not guard.text.strip() and guard.status is None:
+                raise ProviderError("empty answer")
+            model.failures = 0
+        except Interrupted:
+            attempt.error = "interrupted"
+            raise
+        except Blocked as exc:
+            if exc.reason == "run":
+                model.failures = 0
+                return "run", result.usage
+            attempt.error = f"blocked: {exc.reason}"
+        except ProviderError as exc:
+            attempt.error = str(exc)
+            if attempt.ttft_ms is None:
+                model.failures += 1
+                if model.failures >= BREAKER_FAILURES:
+                    model.failures, model.open_until = 0, time.monotonic() + BREAKER_SECONDS
+        finally:
+            cancelled.set()
+            attempt.total_ms = (time.monotonic() - start) * 1000
+        text = "".join(shown)
+        if attempt.error and not text:
+            return None, result.usage  # nothing was shown: another model may still answer
+        if attempt.error and not text.endswith("\n"):
+            text += "\n"
+            request.io.out.write("\n")
+        status = guard.status if guard.status is not None else (1 if attempt.error else 0)
+        complete = not attempt.error and not result.truncated
+        return (text, status, model.name, complete), result.usage
