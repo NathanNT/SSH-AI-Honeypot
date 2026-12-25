@@ -1,147 +1,522 @@
-import socket, threading
+"""The SSH side: transport, authentication, channels and sessions."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import secrets
+import signal
+import socket
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
 
 import paramiko
-from .config import HOST, PORT, PROMPT, WELCOME, DEBUG, ACCESS_AFTER_ATTEMPTS, ATTEMPT_RESET_WINDOW_SEC, RATE_MAX_COMMANDS, RATE_WINDOW_SEC, BAN_DURATION_SEC
-from .hostkey import HOST_KEY
-from .ssh_server_iface import SSHServer
-from .session_state import SessionState
-from .emulator import emulate_locally
-from .ai_backend import ai_shell_response
-from .io_terminal import read_line_interactive
-from .logging_utils import log_command
-from .limiters import AuthAttemptGate, CommandRateLimiter, BanManager
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 
-STOP_EVENT = threading.Event()
-LISTEN_SOCK = None
+from .ai.budget import ip_unit
+from .ai.engine import Engine, Visitor
+from .config import Settings
+from .geo import GeoLookup
+from .limits import AuthGate, BanList, ConnectionSlots, RateLimiter, Table
+from .persona import Persona
+from .sandbox.manager import Sandbox
+from .shell import IO, ExitShell, Incomplete, Interrupted, Shell
+from .store import Store
+from .terminal import Disconnected, IdleTimeout, Recorder, Terminal
+from .vfs import Vfs
 
-AUTH_GATE = AuthAttemptGate(required_attempts=ACCESS_AFTER_ATTEMPTS, reset_window_sec=ATTEMPT_RESET_WINDOW_SEC)
-CMD_LIMITER = CommandRateLimiter(max_commands=RATE_MAX_COMMANDS, window_sec=RATE_WINDOW_SEC)
-BAN_MANAGER = BanManager()
+LOGIN_GRACE = 60
+MAX_AUTH_TRIES = 6
+MAX_CHANNELS = 10
+MAX_COMMANDS = 2000
+USERNAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+KEX = ("curve25519-sha256@libssh.org", "ecdh-sha2-nistp256", "ecdh-sha2-nistp384", "ecdh-sha2-nistp521", "diffie-hellman-group16-sha512", "diffie-hellman-group14-sha256")  # fmt: skip
+CIPHERS = ("aes128-ctr", "aes192-ctr", "aes256-ctr", "aes128-gcm@openssh.com", "aes256-gcm@openssh.com")  # fmt: skip
+MACS = ("hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com", "hmac-sha2-256", "hmac-sha2-512", "hmac-sha1")  # fmt: skip
 
-def handle_client(client_socket: socket.socket, client_ip: str):
-    if BAN_MANAGER.is_banned(client_ip):
-        try:
-            client_socket.close()
-        except Exception:
-            pass
-        return
 
-    transport = paramiko.Transport(client_socket)
-    transport.add_server_key(HOST_KEY)
-    server = SSHServer(client_ip=client_ip, auth_gate=AUTH_GATE)
+def load_host_keys(folder: str) -> list[paramiko.PKey]:
+    """The three keys a Debian server has; created on first start and then stable."""
+    path = Path(folder)
+    path.mkdir(parents=True, exist_ok=True)
+    makers = {
+        "ed25519": (ed25519.Ed25519PrivateKey.generate, paramiko.Ed25519Key),
+        "ecdsa": (lambda: ec.generate_private_key(ec.SECP256R1()), paramiko.ECDSAKey),
+        "rsa": (lambda: rsa.generate_private_key(65537, 3072), paramiko.RSAKey),
+    }
+    keys = []
+    for name, (make, kind) in makers.items():
+        file = path / f"ssh_host_{name}_key"
+        if not file.exists():
+            data = make().private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.OpenSSH,
+                serialization.NoEncryption(),
+            )
+            handle = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(handle, "wb") as out:
+                out.write(data)
+        keys.append(kind(filename=str(file)))
+    return keys
 
-    try:
-        transport.start_server(server=server)
-    except paramiko.SSHException:
-        if DEBUG: print("SSH handshake failed")
-        transport.close(); return
 
-    chan = transport.accept(20)
-    if chan is None:
-        if DEBUG: print("No channel opened.")
-        transport.close(); return
+class HoneyTransport(paramiko.Transport):
+    """Keeps the client's algorithm lists to compute its HASSH fingerprint."""
 
-    username = getattr(server, "username", None) or "user"
-    state = SessionState(username=username)
+    hassh = ""
 
-    def rate_exceeded_action(channel: paramiko.Channel):
-        BAN_MANAGER.ban(client_ip, BAN_DURATION_SEC)
-        remaining = BAN_MANAGER.remaining(client_ip)
-        try:
-            channel.send(f"Rate limit exceeded. You are temporarily banned for {remaining} seconds.\r\n")
-        except Exception:
-            pass
-        try:
-            channel.close()
-        except Exception:
-            pass
+    def _really_parse_kex_init(self, m, ignore_first_byte=False):
+        parsed = super()._really_parse_kex_init(m, ignore_first_byte)
+        if not self.hassh:
+            names = ("kex_algo_list", "client_encrypt_algo_list", "client_mac_algo_list", "client_compress_algo_list")  # fmt: skip
+            text = ";".join(",".join(parsed[n]) for n in names)
+            self.hassh = hashlib.md5(text.encode(), usedforsecurity=False).hexdigest()
+        return parsed
 
-    try:
-        if server.exec_command is not None:
-            cmd = server.exec_command.strip()
-            if not CMD_LIMITER.allow(client_ip):
-                rate_exceeded_action(chan)
-                return
-            log_command(client_ip=client_ip, username=state.username, mode="exec", command=cmd)
-            local = emulate_locally(cmd, state)
-            out = local if local is not None else ai_shell_response(cmd, state.state_prompt())
-            chan.send(out or "")
-            return
 
-        chan.send(WELCOME)
+@dataclass
+class HostState:
+    """What a visitor finds again when coming back: files and history."""
 
-        while True:
-            history_cmds = [h["cmd"] for h in state.history]
-            line = read_line_interactive(chan, PROMPT, history_cmds)
-            if line in ("__CONN_CLOSED__", "__CTRL_D__", "__CTRL_C__"):
-                chan.send("Bye!\r\n"); break
+    vfs: Vfs
+    history: list[str] = field(default_factory=list)
+    transcript: list[tuple[str, str]] = field(default_factory=list)
+    used: float = field(default_factory=time.time)
 
-            cmd = line.strip()
-            if not cmd:
-                continue
-            if cmd.lower() in ("exit", "quit", "logout"):
-                chan.send("Bye!\r\n"); break
 
-            if not CMD_LIMITER.allow(client_ip):
-                rate_exceeded_action(chan)
-                break
+class Gatekeeper(paramiko.ServerInterface):
+    """Paramiko callbacks for one connection."""
 
-            log_command(client_ip=client_ip, username=state.username, mode="interactive", command=cmd)
+    def __init__(self, server: HoneypotServer, sid: str, ip: str):
+        self.server, self.sid, self.ip = server, sid, ip
+        self.username = ""
+        self.tries = 0
+        self.ptys: set[int] = set()
+        self.channels = 0
+        self.jobs: list[tuple[paramiko.Channel, str | None]] = []
+        self.wake = threading.Event()
+        self.close: threading.Event = threading.Event()
 
-            local = emulate_locally(cmd, state)
-            if local is None:
-                ai_out = ai_shell_response(cmd, state.state_prompt())
-                out = ai_out if ai_out is not None else ""
-            else:
-                out = local
+    def get_allowed_auths(self, username):
+        return "publickey,password"
 
-            trimmed = out.replace("\r\n", "\n")
-            state.history.append({"cmd": cmd, "out": trimmed[:2000]})
-            chan.send(out)
+    def check_auth_none(self, username):
+        return paramiko.AUTH_FAILED
 
-    except Exception as e:
-        if DEBUG: print(f"Error: {e}")
-    finally:
-        try: chan.close()
-        except Exception: pass
-        transport.close()
+    def check_auth_password(self, username, password):
+        self.tries += 1
+        valid = USERNAME.fullmatch(username or "") is not None
+        gate = self.server.gate
+        accepted = valid and gate.attempt(ip_unit(self.ip), username, password)
+        self.server.store.add_auth(self.sid, "password", username, password, None, accepted)
+        if accepted:
+            self.username = username
+            return paramiko.AUTH_SUCCESSFUL
+        self._failed()
+        return paramiko.AUTH_FAILED
 
-def _signal_handler(sig, frame):
-    print("\n[!] Signal received, stopping the server...")
-    STOP_EVENT.set()
-    global LISTEN_SOCK
-    if LISTEN_SOCK:
-        try: LISTEN_SOCK.close()
-        except Exception: pass
+    def check_auth_publickey(self, username, key):
+        self.tries += 1
+        self.server.store.add_auth(self.sid, "publickey", username, None, key.fingerprint, False)
+        self._failed()
+        return paramiko.AUTH_FAILED
 
-def start_server():
-    global LISTEN_SOCK
-    LISTEN_SOCK = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    LISTEN_SOCK.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    LISTEN_SOCK.bind((HOST, PORT))
-    LISTEN_SOCK.listen(100)
-    LISTEN_SOCK.settimeout(1.0)
-    print(f"Fake SSH server started on {HOST}:{PORT} (Ctrl+C to stop)")
-    try:
-        while not STOP_EVENT.is_set():
+    def _failed(self):
+        time.sleep(self.server.auth_delay)
+        if self.tries >= MAX_AUTH_TRIES:
+            self.close.set()
+
+    def check_channel_request(self, kind, chanid):
+        if kind != "session":
+            return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+        self.channels += 1
+        if self.channels > MAX_CHANNELS:
+            return paramiko.OPEN_FAILED_RESOURCE_SHORTAGE
+        return paramiko.OPEN_SUCCEEDED
+
+    def check_channel_pty_request(self, channel, term, width, height, pw, ph, modes):
+        self.ptys.add(channel.get_id())
+        return True
+
+    def check_channel_window_change_request(self, channel, width, height, pw, ph):
+        return True
+
+    def check_channel_env_request(self, channel, name, value):
+        return False
+
+    def _job(self, channel, command):
+        self.jobs.append((channel, command))
+        self.wake.set()
+        return True
+
+    def check_channel_shell_request(self, channel):
+        return self._job(channel, None)
+
+    def check_channel_exec_request(self, channel, command):
+        return self._job(channel, command.decode("utf-8", "replace"))
+
+    def check_channel_subsystem_request(self, channel, name):
+        self.server.store.add_event(self.sid, "subsystem", str(name)[:100])
+        return False
+
+    # A honeypot must never relay: destinations are recorded, connections refused.
+    def check_channel_direct_tcpip_request(self, chanid, origin, destination):
+        self.server.store.add_event(self.sid, "tunnel", f"{destination[0]}:{destination[1]}")
+        return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+
+    def check_port_forward_request(self, address, port):
+        self.server.store.add_event(self.sid, "tunnel", f"listen {address}:{port}")
+        return False
+
+
+class HoneypotServer:
+    auth_delay = 0.6
+
+    def __init__(self, settings: Settings, store: Store | None = None, engine: Engine | None = None, sandbox: Sandbox | None = None):  # fmt: skip
+        self.settings = settings
+        self.store = store or Store(settings)
+        self.persona = engine.persona if engine else Persona(settings)
+        self.sandbox = sandbox or (engine.sandbox if engine else None)
+        self.engine = engine or Engine(settings, self.persona, self.store, sandbox=self.sandbox)
+        self.host_keys = load_host_keys(settings.hostkey_dir)
+        self.gate = AuthGate(settings.access_after_attempts, settings.attempt_reset_window)
+        self.rate = RateLimiter(settings.rate_max_commands, settings.rate_window)
+        self.bans = BanList()
+        self.slots = ConnectionSlots(settings.max_connections, settings.max_connections_per_ip)
+        self.geo = GeoLookup(settings.geoip_db)
+        self.states: Table = Table()
+        self.states_lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.socket: socket.socket | None = None
+        self.port = settings.port
+
+    # --- listening
+    def bind(self) -> int:
+        family = socket.AF_INET6 if ":" in self.settings.host else socket.AF_INET
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        if os.name == "posix":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((self.settings.host, self.settings.port))
+        sock.listen(100)
+        sock.settimeout(0.5)
+        self.socket, self.port = sock, sock.getsockname()[1]
+        return self.port
+
+    def serve_forever(self) -> None:
+        if self.socket is None:
+            self.bind()
+        threading.Thread(target=self._housekeeping, daemon=True).start()
+        while not self.stopping.is_set():
             try:
-                client, addr = LISTEN_SOCK.accept()
-            except socket.timeout:
+                client, address = self.socket.accept()
+            except TimeoutError:
                 continue
             except OSError:
                 break
-            client_ip = addr[0]
-            print(f"[+] Connection from {addr}")
-            t = threading.Thread(target=handle_client, args=(client, client_ip), daemon=True)
-            t.start()
-    finally:
-        try: LISTEN_SOCK.close()
-        except Exception: pass
-        print("[*] Server stopped.")
+            unit = ip_unit(address[0])
+            if self.bans.banned(unit) or not self.slots.enter(unit):
+                client.close()
+                continue
+            thread = threading.Thread(target=self._guarded, args=(client, address, unit), daemon=True)  # fmt: skip
+            thread.start()
+        self.socket.close()
 
-if __name__ == "__main__":
-    import signal as _signal
-    _signal.signal(_signal.SIGINT, _signal_handler)
-    try: _signal.signal(_signal.SIGTERM, _signal_handler)
-    except Exception: pass
-    start_server()
+    def stop(self) -> None:
+        self.stopping.set()
+
+    def _housekeeping(self) -> None:
+        while not self.stopping.is_set():
+            try:
+                self.store.purge()
+            except Exception as exc:  # the listener must survive
+                print(f"[purge] {type(exc).__name__}: {exc}")
+            self.stopping.wait(3600)
+
+    def _guarded(self, client: socket.socket, address, unit: str) -> None:
+        try:
+            self.handle(client, address)
+        except Exception as exc:  # one visitor cannot take the server down
+            if self.settings.debug:
+                print(f"[session] {type(exc).__name__}: {exc}")
+        finally:
+            client.close()
+            self.slots.leave(unit)
+
+    # --- one connection
+    def handle(self, client: socket.socket, address) -> None:
+        ip, port = address[0], address[1]
+        sid, started = secrets.token_hex(8), time.time()
+        self.store.open_session(sid, ip, port, self.geo.find(ip), started=started)
+        client.settimeout(LOGIN_GRACE)
+        transport = HoneyTransport(client)
+        transport.local_version = self.settings.ssh_version
+        options = transport.get_security_options()
+        options.kex, options.ciphers, options.digests = KEX, CIPHERS, MACS
+        for key in self.host_keys:
+            transport.add_server_key(key)
+        keeper, reason, lease = Gatekeeper(self, sid, ip), "closed", None
+        threads: list[threading.Thread] = []
+        try:
+            try:
+                transport.start_server(server=keeper)
+            except (paramiko.SSHException, EOFError, OSError):
+                reason = "handshake failed"
+                return
+            finally:
+                version = transport.remote_version or ""
+                self.store.update_session(sid, client=version, hassh=transport.hassh)
+            state = None
+            while transport.is_active() and not self.stopping.is_set():
+                keeper.wake.wait(0.2)
+                keeper.wake.clear()
+                age = time.time() - started
+                if keeper.close.is_set():
+                    reason = "too many attempts"
+                    break
+                if not transport.is_authenticated():
+                    if age > LOGIN_GRACE:
+                        reason = "login timeout"
+                        break
+                    continue
+                if state is None:
+                    state = self.state_for(ip, keeper.username)
+                    self.store.update_session(sid, username=keeper.username)
+                    lease = self.sandbox.acquire(sid) if self.sandbox else None
+                while keeper.jobs:
+                    channel, command = keeper.jobs.pop(0)
+                    pty = channel.get_id() in keeper.ptys
+                    self.store.update_session(sid, mode="shell" if command is None else "exec")
+                    visitor = Visitor(sid, ip, sandbox=lease)
+                    args = (
+                        channel,
+                        command,
+                        pty,
+                        state,
+                        keeper.username,
+                        visitor,
+                        address,
+                        started,
+                    )
+                    thread = threading.Thread(target=self.run_channel, args=args, daemon=True)
+                    thread.start()
+                    threads.append(thread)
+                if age > self.settings.session_timeout + 5:
+                    reason = "session timeout"
+                    break
+                if self.bans.banned(ip_unit(ip)):
+                    reason = "rate limit"
+                    break
+        finally:
+            transport.close()
+            for thread in threads:
+                thread.join(2)
+            if self.sandbox:
+                self.sandbox.release(lease)
+            self.store.update_session(sid, ended=time.time(), end_reason=reason)
+
+    def state_for(self, ip: str, username: str) -> HostState:
+        unit, now = ip_unit(ip), time.time()
+        with self.states_lock:
+            state = self.states.get(unit)
+            if state is None or now - state.used > self.settings.state_ttl:
+                self.states.pop(unit, None)
+                state = HostState(self.persona.new_vfs(username))
+            else:
+                self.persona.ensure_user(state.vfs, username)
+            state.used = now
+            self.states.pop(unit, None)
+            self.states[unit] = state
+            while len(self.states) > 500:
+                self.states.popitem(last=False)
+        return state
+
+    # --- one shell or command
+    def run_channel(self, channel, command, pty, state: HostState, username, visitor, address, started):  # fmt: skip
+        time.sleep(0.02)  # let the "request accepted" message leave first
+        recorder = Recorder(self.store, visitor.sid, started)
+        deadline = started + self.settings.session_timeout
+        term = Terminal(channel, recorder, pty, self.settings.idle_timeout, deadline)
+        visitor.cancelled = term.poll
+        shell = Shell(
+            self.persona,
+            state.vfs,
+            username,
+            login=command is None,
+            interactive=command is None and pty,
+            external=lambda sh, request: self.engine.answer(sh, request, visitor),
+            emit=lambda kind, data: self.on_event(visitor.sid, kind, data),
+            sleep=term.sleep,
+            check_cancel=term.poll,
+            ask=lambda prompt: term.read_line(prompt, echo=False),
+            client=address[0].removeprefix("::ffff:"),
+            client_port=address[1],
+            started=started,
+            history=state.history,
+            transcript=state.transcript,
+        )
+        status = 0
+        try:
+            if command is not None:
+                status = self.run_command(shell, term, visitor, command, "exec")
+            else:
+                status = self.interact(shell, term, visitor, pty)
+        except ExitShell as exc:
+            status = exc.status
+        except IdleTimeout:
+            try:
+                term.write("\x07timed out waiting for input: auto-logout\n")
+            except Disconnected:
+                pass
+        except (Disconnected, Interrupted):
+            status = 130
+        finally:
+            recorder.flush()
+            try:
+                channel.send_exit_status(status & 0xFF)
+                channel.shutdown_write()
+                channel.close()
+            except (OSError, EOFError, paramiko.SSHException):
+                pass
+
+    def interact(self, shell: Shell, term: Terminal, visitor: Visitor, pty: bool) -> int:
+        if pty:
+            term.write(self.persona.motd())
+        text, count = "", 0
+        while count < MAX_COMMANDS:
+            prompt = ("> " if text else shell.prompt()) if pty else ""
+            try:
+                line = term.read_line(prompt, history=shell.history, complete=lambda s: complete(shell, s))  # fmt: skip
+            except Interrupted:
+                text, shell.status = "", 130
+                continue
+            if line is None:
+                if text:
+                    self.syntax_error(shell, term, "unexpected end of file")
+                    text = ""
+                    continue
+                if pty:
+                    term.write("exit\n" if shell.stack else "logout\n")
+                shell.pop(shell.status)  # raises ExitShell when it was the last one
+                continue
+            text = text + "\n" + line if text else line
+            if not text.strip():
+                text = ""
+                continue
+            count += 1
+            try:
+                self.run_command(shell, term, visitor, text, "shell")
+                text = ""
+            except Incomplete:
+                if len(text) > 60000:
+                    text = ""
+            except Interrupted:
+                text, shell.status = "", 130
+        return shell.status
+
+    @staticmethod
+    def syntax_error(shell: Shell, term: Terminal, message: str) -> None:
+        term.err.write(f"{shell.prefix}: syntax error: {message}\n")
+
+    def run_command(self, shell: Shell, term: Terminal, visitor: Visitor, text: str, mode: str) -> int:  # fmt: skip
+        """Run one line, then log it whatever happened."""
+        visitor.source, start, logged = "local", time.time(), True
+        term.take_captured()
+        if not self.rate.allow(ip_unit(visitor.ip)):
+            self.bans.ban(ip_unit(visitor.ip), self.settings.ban_duration)
+            raise Disconnected  # as a dropped connection: a message would give the game away
+        status = 130
+        io = IO(term.read_all, term, term.err, piped=not term.pty, tty_in=term.pty)
+        try:
+            status = shell.run_line(text, io)
+            return status
+        except Incomplete as exc:
+            if mode == "shell":
+                logged = False
+                raise
+            wanted = "'" if exc.wanted == "'" else '"' if exc.wanted == '"' else ""
+            what = f"unexpected EOF while looking for matching `{wanted}'" if wanted else "syntax error: unexpected end of file"  # fmt: skip
+            term.err.write(f"bash: -c: line 1: {what}\n")
+            status = 2
+            return status
+        except ExitShell as exc:
+            status = exc.status
+            raise
+        finally:
+            if logged:
+                took, output = (time.time() - start) * 1000, term.take_captured()
+                if mode == "shell":
+                    shell.history.append(text)
+                    del shell.history[:-1000]
+                if visitor.source == "local":
+                    shell.transcript.append((text[:500], output[:1000]))
+                    del shell.transcript[:-20]
+                self.store.add_command(visitor.sid, mode, text, status, visitor.source, took, output)  # fmt: skip
+                term.recorder.flush()
+
+    def on_event(self, sid: str, kind: str, data: dict) -> None:
+        if kind == "url":
+            self.store.add_event(sid, "url", data["url"], data["tool"])
+        elif kind == "credential":
+            password = self.store.password(data["password"])
+            self.store.add_event(sid, "credential", f"{data['username']}:{password or '(not stored)'}", data["via"])  # fmt: skip
+        elif kind == "execute":
+            self.store.add_event(sid, "execute", data["path"], data["origin"])
+        elif kind == "persistence":
+            self.store.add_event(sid, data["kind"], data["content"])
+
+
+def complete(shell: Shell, text: str) -> str:
+    """Tab: finish a command name or a path when there is a single candidate."""
+    word = re.split(r"[\s;|&<>]", text)[-1]
+    first = re.fullmatch(r".*[;|&]\s*\S*|\S*", text) is not None
+    try:
+        if first and "/" not in word:
+            if not word:
+                return ""
+            names = {n for d in ("/usr/bin", "/usr/sbin") for n in shell.vfs.listdir(d)}
+            found = [n + " " for n in names if n.startswith(word)]
+            stem = word
+        else:
+            folder, _, stem = word.rpartition("/")
+            home = shell.env.get("HOME", "/")
+            base = shell.path((folder or ("/" if "/" in word else ".")).replace("~", home, 1))
+            node = shell.vfs.get(base)
+            if not node or not shell.vfs.allowed(node, shell.user, 4):
+                return ""
+            found = [
+                n + ("/" if shell.vfs.is_dir(shell.vfs.norm(n, base)) else " ")
+                for n in shell.vfs.listdir(base)
+                if n.startswith(stem) and (stem.startswith(".") or not n.startswith("."))
+            ]
+    except OSError:
+        return ""
+    if not found:
+        return ""
+    common = os.path.commonprefix(found) if len(found) > 1 else found[0]
+    return common[len(stem) :]
+
+
+def serve(settings: Settings) -> None:
+    store = Store(settings)
+    sandbox = Sandbox.start(settings, store)  # raises when isolation is not proven
+    persona = Persona(settings)
+    engine = Engine(settings, persona, store, sandbox=sandbox)
+    server = HoneypotServer(settings, store, engine, sandbox)
+    port = server.bind()
+    print(f"SSH honeypot on {settings.host}:{port} as {persona.hostname}")
+    for note in engine.notes:
+        print(f"  model {note}")
+    names = ", ".join(m.name for m in engine.models)
+    print(f"  models: {names or 'none (local emulation and fallback errors only)'}")
+    print(f"  sandbox: {sandbox.backend.name if sandbox else 'off'}")
+    print(f"  retention: {settings.retention_days} days, database {store.path}")
+    for name in ("SIGINT", "SIGTERM"):
+        signal.signal(getattr(signal, name), lambda *_: server.stop())
+    server.serve_forever()
+    engine.close()
+    store.close()
+    print("Stopped.")

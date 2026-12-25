@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ssh-ai-honeypot"
+description = "SSH honeypot with local emulation, model-generated answers and a private dashboard"
+readme = "README.md"
+requires-python = ">=3.11"
+dynamic = ["version"]
+dependencies = [
+  "paramiko>=5.1,<6",
+  "cryptography>=46",
+  "httpx>=0.28,<1",
+  "starlette>=1.0,<2",
+  "uvicorn>=0.40,<1",
+  "jinja2>=3.1.6,<4",
+  "python-multipart>=0.0.20",
+]
+
+[project.optional-dependencies]
+geoip = ["maxminddb>=2.6"]
+dev = ["pytest>=9", "ruff>=0.14", "maxminddb>=2.6"]
+
+[project.scripts]
+ssh-ai-honeypot = "ssh_ai_honeypot.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "ssh_ai_honeypot.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["ssh_ai_honeypot*"]
+
+[tool.setuptools.package-data]
+"ssh_ai_honeypot.ai" = ["*.json"]
+"ssh_ai_honeypot.dashboard" = ["templates/*", "static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "S", "C4", "RUF"]
+ignore = [
+  "E501",   # the formatter decides, long table rows are marked with fmt: skip
+  "RUF001", # typographic quotes are what GNU tools print
+  "RUF002",
+  "RUF003",
+  "RUF021", # the formatter already splits long conditions
+  "RUF028",
+  "RUF071", # a character-wise prefix is what completion needs
+  "S101",
+  "S105",
+  "S107",
+  "S110",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+"ssh_ai_honeypot/shell/commands.py" = ["B905", "S104", "S108"]
+"ssh_ai_honeypot/persona.py" = ["S108"]

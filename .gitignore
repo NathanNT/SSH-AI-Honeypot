@@ -1,13 +1,26 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+build/
+dist/
 .venv/
 venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets: every .env file except the documented example
 .env
 .env.*
+!.env.example
+
+# Runtime data: attacker logs, host keys, benchmark results
+data/
+logs/
+server_host_rsa.key
+bench/results/*
+!bench/results/.gitkeep
+
 .idea/
 .vscode/
+.claude/
 .DS_Store
-logs/*
-!logs/.gitkeep
-server_host_rsa.key

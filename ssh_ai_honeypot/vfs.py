@@ -1,0 +1,234 @@
+"""In-memory filesystem: a shared read-only base plus a per-visitor overlay.
+
+Nothing here touches the real disk. Sizes are bounded so that an attacker cannot
+exhaust the honeypot's memory.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import posixpath
+import time
+from dataclasses import dataclass, field, replace
+
+MAX_FILE_BYTES = 256 * 1024
+MAX_OVERLAY_BYTES = 2 * 1024 * 1024
+MAX_OVERLAY_NODES = 2000
+MAX_PATH = 1024
+
+
+class VfsError(OSError):
+    """Carries the message a real shell command would print."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
+@dataclass
+class Node:
+    kind: str  # dir | file | link
+    content: str = ""
+    mode: int = 0o644
+    owner: str = "root"
+    group: str = "root"
+    mtime: float = 0.0
+    size: int | None = None  # advertised size, for binaries we do not store
+    target: str = ""
+    binary: bool = False
+    # Where the content came from: "" (system), "attacker" (typed here), "url:<...>".
+    origin: str = ""
+
+    @property
+    def length(self) -> int:
+        if self.size is not None:
+            return self.size
+        return 4096 if self.kind == "dir" else len(self.content.encode("utf-8", "replace"))
+
+
+@dataclass
+class Vfs:
+    base: dict[str, Node]
+    overlay: dict[str, Node | None] = field(default_factory=dict)  # None = deleted
+    used: int = 0
+
+    # --- paths
+    @staticmethod
+    def norm(path: str, cwd: str = "/") -> str:
+        if len(path) > MAX_PATH:
+            raise VfsError("File name too long")
+        full = posixpath.normpath(posixpath.join(cwd, path or "."))
+        return "/" + full.lstrip("/")
+
+    def _raw(self, path: str) -> Node | None:
+        if path in self.overlay:
+            return self.overlay[path]
+        return self.base.get(path)
+
+    def resolve(self, path: str, follow: bool = True) -> str:
+        """Follow symlinks in every component (bounded)."""
+        for _ in range(16):
+            parts = [p for p in path.split("/") if p]
+            current, changed = "", False
+            for i, part in enumerate(parts):
+                candidate = f"{current}/{part}"
+                node = self._raw(candidate)
+                last = i == len(parts) - 1
+                if node and node.kind == "link" and (follow or not last):
+                    rest = "/".join(parts[i + 1 :])
+                    path = self.norm(node.target, current or "/")
+                    path = self.norm(rest, path) if rest else path
+                    changed = True
+                    break
+                current = candidate
+            if not changed:
+                return current or "/"
+        raise VfsError("Too many levels of symbolic links")
+
+    def get(self, path: str, follow: bool = True) -> Node | None:
+        return self._raw(self.resolve(path, follow))
+
+    def exists(self, path: str) -> bool:
+        return self.get(path) is not None
+
+    def is_dir(self, path: str) -> bool:
+        node = self.get(path)
+        return bool(node and node.kind == "dir")
+
+    def listdir(self, path: str) -> list[str]:
+        path = self.resolve(path)
+        prefix = path.rstrip("/") + "/"
+        names = set()
+        for source in (self.base, self.overlay):
+            for p in list(source):
+                if p.startswith(prefix) and p != prefix and "/" not in p[len(prefix) :]:
+                    if self._raw(p) is not None:
+                        names.add(p[len(prefix) :])
+        return sorted(names, key=lambda n: (n.lstrip(".").lower(), n))
+
+    # --- permissions
+    @staticmethod
+    def allowed(node: Node, user: str, bit: int) -> bool:
+        """bit: 4 read, 2 write, 1 execute."""
+        if user == "root":
+            return bit != 1 or node.kind == "dir" or bool(node.mode & 0o111)
+        if node.owner == user:
+            return bool((node.mode >> 6) & bit)
+        if node.group == user:
+            return bool((node.mode >> 3) & bit)
+        return bool(node.mode & bit)
+
+    def read(self, path: str, user: str) -> Node:
+        node = self.get(path)
+        if node is None:
+            raise VfsError("No such file or directory")
+        if node.kind == "dir":
+            raise VfsError("Is a directory")
+        if not self.allowed(node, user, 4):
+            raise VfsError("Permission denied")
+        return node
+
+    # --- changes
+    def _put(self, path: str, node: Node | None) -> None:
+        old = self.overlay.get(path)
+        delta = (len(node.content) if node else 0) - (len(old.content) if old else 0)
+        if self.used + delta > MAX_OVERLAY_BYTES or (
+            path not in self.overlay and len(self.overlay) >= MAX_OVERLAY_NODES
+        ):
+            raise VfsError("No space left on device")
+        self.overlay[path] = node
+        self.used += delta
+
+    def _parent_writable(self, path: str, user: str) -> None:
+        parent = self.get(posixpath.dirname(path))
+        if parent is None:
+            raise VfsError("No such file or directory")
+        if parent.kind != "dir":
+            raise VfsError("Not a directory")
+        if not self.allowed(parent, user, 2):
+            raise VfsError("Permission denied")
+
+    def write(
+        self,
+        path: str,
+        content: str,
+        user: str,
+        *,
+        append: bool = False,
+        origin: str = "attacker",
+        size: int | None = None,
+        binary: bool = False,
+    ) -> Node:
+        path = self.resolve(path)
+        node = self._raw(path)
+        if node and node.kind == "dir":
+            raise VfsError("Is a directory")
+        if node:
+            if not self.allowed(node, user, 2):
+                raise VfsError("Permission denied")
+        else:
+            self._parent_writable(path, user)
+        if path.startswith("/dev/") and node:
+            return node  # /dev/null and friends swallow everything
+        if append and node:
+            content = node.content + content
+        content = content[:MAX_FILE_BYTES]
+        now = time.time()
+        if node:
+            new = replace(node, content=content, mtime=now, origin=origin, size=size, binary=binary)
+        else:
+            new = Node("file", content, 0o644, user, user, now, size, origin=origin, binary=binary)
+        self._put(path, new)
+        return new
+
+    def mkdir(self, path: str, user: str, parents: bool = False) -> None:
+        path = self.resolve(path)
+        node = self._raw(path)
+        if node:
+            if parents and node.kind == "dir":
+                return
+            raise VfsError("File exists")
+        parent = posixpath.dirname(path)
+        if parents and self._raw(parent) is None:
+            self.mkdir(parent, user, True)
+        self._parent_writable(path, user)
+        self._put(path, Node("dir", "", 0o755, user, user, time.time()))
+
+    def symlink(self, path: str, target: str, user: str) -> None:
+        path = self.resolve(path, follow=False)
+        if self._raw(path):
+            raise VfsError("File exists")
+        self._parent_writable(path, user)
+        self._put(path, Node("link", "", 0o777, user, user, time.time(), len(target), target))
+
+    def remove(self, path: str, user: str) -> None:
+        path = self.resolve(path, follow=False)
+        node = self._raw(path)
+        if node is None:
+            raise VfsError("No such file or directory")
+        self._parent_writable(path, user)
+        if node.kind == "dir":
+            prefix = path.rstrip("/") + "/"
+            for p in [p for p in {**self.base, **self.overlay} if p.startswith(prefix)]:
+                self._put(p, None)
+        self._put(path, None)
+
+    def chattr(self, path: str, user: str, **changes) -> None:
+        path = self.resolve(path)
+        node = self._raw(path)
+        if node is None:
+            raise VfsError("No such file or directory")
+        if user != "root" and node.owner != user:
+            raise VfsError("Operation not permitted")
+        self._put(path, replace(node, **changes))
+
+    def digest(self) -> str:
+        """Fingerprint of what the visitor changed (timestamps excluded)."""
+        h = hashlib.sha256()
+        for path in sorted(self.overlay):
+            node = self.overlay[path]
+            h.update(path.encode("utf-8", "replace") + b"\0")
+            if node:
+                h.update(f"{node.kind}{node.mode}{node.owner}{node.target}{node.length}\0".encode())
+                h.update(node.content.encode("utf-8", "replace"))
+        return h.hexdigest()[:24]

@@ -1,0 +1,789 @@
+"""Runs parsed command lines against the virtual machine. Nothing is ever executed for real."""
+
+from __future__ import annotations
+
+import ast
+import fnmatch
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from ..persona import BASE_USERS, Persona
+from ..vfs import Vfs, VfsError
+from . import parser as P
+
+MAX_STEPS = 3000
+MAX_OUTPUT = 256 * 1024
+MAX_CALL_DEPTH = 12
+MAX_LOOP = 500
+MAX_VAR = 32 * 1024
+
+
+class ExitShell(Exception):
+    def __init__(self, status: int = 0):
+        super().__init__(status)
+        self.status = status
+
+
+class Interrupted(Exception):
+    """Ctrl-C, or the visitor left."""
+
+
+class LimitReached(Exception):
+    pass
+
+
+class LoopControl(Exception):
+    def __init__(self, kind: str):
+        super().__init__(kind)
+        self.kind = kind
+
+
+DELEGATE = object()  # a local command returns this when it cannot answer faithfully
+
+
+class Buffer:
+    def __init__(self, limit: int = MAX_OUTPUT):
+        self.parts: list[str] = []
+        self.size = 0
+        self.limit = limit
+
+    def write(self, text: str) -> None:
+        room = self.limit - self.size
+        if room > 0:
+            self.parts.append(text[:room])
+            self.size += len(text)
+
+    def value(self) -> str:
+        return "".join(self.parts)
+
+
+class FileSink:
+    """Collects a redirection, then writes the file once."""
+
+    def __init__(self) -> None:
+        self.buffer = Buffer()
+
+    def write(self, text: str) -> None:
+        self.buffer.write(text)
+
+
+class IO:
+    """Streams of one command. `stdin` may be a function: it is read only if someone needs it."""
+
+    def __init__(self, stdin, out, err, piped: bool = False, tty_in: bool = False):
+        self.raw_stdin = stdin
+        self.out, self.err = out, err  # .write(str)
+        self.piped = piped  # stdout is not the terminal
+        self.tty_in = tty_in  # stdin is the terminal
+
+    @property
+    def stdin(self) -> str | None:
+        if callable(self.raw_stdin):
+            self.raw_stdin = self.raw_stdin()
+        return self.raw_stdin
+
+    @stdin.setter
+    def stdin(self, value: str | None) -> None:
+        self.raw_stdin = value
+
+
+@dataclass
+class External:
+    """A command the local emulation does not cover, handed to the answer engine."""
+
+    argv: list[str]
+    line: str
+    stdin: str | None
+    io: IO
+    simple: bool  # a lone command: no pipe, redirection, assignment or expansion trick
+    user: str
+    cwd: str
+
+
+@dataclass
+class Shell:
+    persona: Persona
+    vfs: Vfs
+    user: str
+    cwd: str = "/"
+    login: bool = True
+    interactive: bool = True
+    external: Callable[[Shell, External], int] | None = None
+    emit: Callable[[str, dict], None] = lambda kind, data: None
+    sleep: Callable[[float], None] = time.sleep
+    check_cancel: Callable[[], None] = lambda: None
+    ask: Callable[[str], str | None] = lambda prompt: ""  # password-style prompt
+    client: str = "192.0.2.10"
+    client_port: int = 50000
+    started: float = field(default_factory=time.time)
+    env: dict[str, str] = field(default_factory=dict)
+    history: list[str] = field(default_factory=list)
+    transcript: list[tuple[str, str]] = field(
+        default_factory=list
+    )  # (command, output) for the model
+    status: int = 0
+    steps: int = 0
+    depth: int = 0
+    stack: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
+    args: list[str] = field(default_factory=lambda: ["-bash"])
+    line_no: int = 1
+
+    def __post_init__(self) -> None:
+        if not self.env:
+            self.env = self.fresh_env(self.user)
+            self.cwd = self.env["HOME"]
+        if not self.login:
+            self.args = ["bash"]
+
+    # --- identity
+    def home_of(self, user: str) -> str:
+        for name, _u, _g, _c, home, _s in BASE_USERS:
+            if name == user:
+                return home
+        return f"/home/{user}"
+
+    def fresh_env(self, user: str) -> dict[str, str]:
+        root = user == "root"
+        return {
+            "SHELL": "/bin/bash",
+            "PWD": self.home_of(user),
+            "LOGNAME": user,
+            "HOME": self.home_of(user),
+            "LANG": "en_US.UTF-8",
+            "USER": user,
+            "SHLVL": "1",
+            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            if root
+            else "/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games",
+            "SSH_CLIENT": f"{self.client} {self.client_port} 22",
+            "SSH_CONNECTION": f"{self.client} {self.client_port} {self.persona.private_ip} 22",
+        }
+
+    def ids(self, user: str | None = None) -> tuple[int, int] | None:
+        user = user or self.user
+        for name, uid, gid, *_ in BASE_USERS:
+            if name == user:
+                return uid, gid
+        for line in self.passwd().splitlines():
+            cols = line.split(":")
+            if len(cols) >= 4 and cols[0] == user and cols[2].isdigit():
+                return int(cols[2]), int(cols[3]) if cols[3].isdigit() else int(cols[2])
+        return None
+
+    def passwd(self) -> str:
+        node = self.vfs.get("/etc/passwd")
+        return node.content if node else ""
+
+    @property
+    def prefix(self) -> str:
+        """How bash introduces its own error messages in this context."""
+        if self.interactive:
+            return "-bash" if self.login and not self.stack else "bash"
+        return f"bash: line {self.line_no}"
+
+    def prompt(self) -> str:
+        custom = self.persona.settings.prompt
+        if custom:
+            return custom
+        home = self.env.get("HOME", "/")
+        shown = self.cwd
+        if shown == home or shown.startswith(home.rstrip("/") + "/") and home != "/":
+            shown = "~" + shown[len(home) :]
+        mark = "#" if self.user == "root" else "$"
+        return f"{self.user}@{self.persona.hostname}:{shown}{mark} "
+
+    def push(self, user: str, login: bool) -> None:
+        """Nested interactive shell (su, sudo -i, bash)."""
+        if len(self.stack) >= MAX_CALL_DEPTH:
+            raise LimitReached
+        self.stack.append((self.user, self.cwd, dict(self.env)))
+        if user != self.user or login:
+            keep = self.cwd
+            self.user = user
+            self.env = self.fresh_env(user)
+            self.cwd = self.env["HOME"] if login else keep
+        self.env["PWD"] = self.cwd
+
+    def pop(self, status: int) -> None:
+        if not self.stack:
+            raise ExitShell(status)
+        self.user, self.cwd, self.env = self.stack.pop()
+
+    # --- files
+    def path(self, name: str) -> str:
+        return self.vfs.norm(name, self.cwd)
+
+    def read(self, name: str) -> str:
+        path = self.vfs.resolve(self.path(name))
+        node = self.vfs.read(path, self.user)
+        dynamic = self.persona.dynamic_file(path)
+        if dynamic is not None:
+            return dynamic
+        if node.binary:
+            return "\x7fELF\x02\x01\x01" + "\0" * 9 + "\x03\0>\0\x01\0\0\0"
+        return node.content
+
+    def which(self, name: str) -> str | None:
+        if "/" in name:
+            return name if self.vfs.exists(self.path(name)) else None
+        for folder in self.env.get("PATH", "").split(":"):
+            if not folder:
+                continue
+            try:
+                node = self.vfs.get(self.vfs.norm(folder + "/" + name))
+            except VfsError:
+                continue
+            if node and node.kind == "file" and node.mode & 0o111:
+                return f"{folder}/{name}"
+        return None
+
+    # --- entry points
+    def tick(self) -> None:
+        self.steps += 1
+        if self.steps > MAX_STEPS:
+            raise LimitReached
+        self.check_cancel()
+
+    def run_line(self, text: str, io: IO) -> int:
+        """Run one line typed by the visitor. May raise Incomplete, ExitShell or Interrupted."""
+        self.steps = 0
+        return self.run_text(text, io)
+
+    def run_text(self, text: str, io: IO) -> int:
+        try:
+            script = P.parse(text)
+        except P.ShellSyntaxError as exc:
+            io.err.write(f"{self.prefix}: syntax error near unexpected token `{exc.token}'\n")
+            self.status = 2
+            return 2
+        except P.Unsupported:
+            self.status = self.delegate([text.split()[0] if text.split() else ""], text, io, False)
+            return self.status
+        try:
+            return self.script(script, io)
+        except LimitReached:
+            io.err.write(f"{self.prefix}: fork: retry: Resource temporarily unavailable\n")
+            self.status = 254
+            return 254
+
+    def script(self, script: P.Script, io: IO) -> int:
+        for item in script.lists:
+            if item.background:
+                quiet = IO("", io.out, io.err, io.piped)
+                if self.interactive and self.depth == 0 and not self.stack:
+                    io.err.write(f"[1] {self.persona.next_pid()}\n")
+                self.and_or(item, quiet)
+                self.status = 0
+            else:
+                self.and_or(item, io)
+        return self.status
+
+    def and_or(self, item: P.AndOr, io: IO) -> None:
+        for op, pipeline in item.items:
+            if (op == "&&" and self.status != 0) or (op == "||" and self.status == 0):
+                continue
+            self.status = self.pipeline(pipeline, io)
+
+    def pipeline(self, node: P.Pipeline, io: IO) -> int:
+        stdin, status = io.raw_stdin, 0
+        for i, command in enumerate(node.commands):
+            last = i == len(node.commands) - 1
+            tty = io.tty_in and i == 0
+            if last:
+                step = IO(stdin, io.out, io.err, io.piped, tty)
+                status = self.command(command, step, len(node.commands) > 1)
+            else:
+                buffer = Buffer()
+                saved = (self.cwd, dict(self.env), self.user)
+                self.command(command, IO(stdin, buffer, io.err, True, tty), True)
+                self.cwd, self.env, self.user = saved  # each stage runs in a subshell
+                stdin = buffer.value()
+        return int(not status) if node.negated else status
+
+    # --- redirections
+    def with_redirects(self, redirects, io: IO, body: Callable[[IO], int]) -> int:
+        if not redirects:
+            return body(io)
+        new = IO(io.raw_stdin, io.out, io.err, io.piped, io.tty_in)
+        files: list[tuple[FileSink, str, bool]] = []
+        opened: dict[str, FileSink] = {}
+        for r in redirects:
+            if r.op == "<<":
+                new.stdin = r.body if r.body_quoted else self.expand_text(r.body or "")
+                new.tty_in = False
+                continue
+            target = "".join(self.expand(r.target, split=False))
+            try:
+                if r.op == "<<<":
+                    new.stdin, new.tty_in = target + "\n", False
+                elif r.op in ("<", "<>"):
+                    new.stdin, new.tty_in = self.read(target), False
+                elif r.op in (">&", "<&") and (target.isdigit() or target == "-"):
+                    sink = Buffer(0) if target == "-" else {"1": new.out, "2": new.err}.get(target)
+                    if sink is None:
+                        raise VfsError("Bad file descriptor")
+                    if r.fd == 2:
+                        new.err = sink
+                    elif r.fd == 1:
+                        new.out, new.piped = sink, True
+                elif target.startswith(("/dev/tcp/", "/dev/udp/")):
+                    self.emit("url", {"url": target.replace("/dev/", "", 1), "tool": "bash"})
+                    raise VfsError("Connection refused")
+                else:
+                    path = self.vfs.resolve(self.path(target))
+                    append = r.op in (">>", "&>>")
+                    if path not in opened:
+                        node = self.vfs.get(path)
+                        self.vfs.write(path, "", self.user, append=True) if (
+                            append or node and path.startswith("/dev/")
+                        ) else self.vfs.write(path, "", self.user)
+                        opened[path] = FileSink()
+                        files.append((opened[path], path, append))
+                    sink = opened[path]
+                    if r.op in (">&", "&>", "&>>"):
+                        new.out = new.err = sink
+                        new.piped = True
+                    elif r.fd == 2:
+                        new.err = sink
+                    else:
+                        new.out, new.piped = sink, True
+            except VfsError as exc:
+                io.err.write(f"{self.prefix}: {target}: {exc.message}\n")
+                return 1
+        try:
+            return body(new)
+        finally:
+            for sink, path, _append in files:
+                try:
+                    if sink.buffer.size:
+                        self.vfs.write(path, sink.buffer.value(), self.user, append=True)
+                except VfsError as exc:
+                    io.err.write(f"{self.prefix}: {path}: {exc.message}\n")
+
+    # --- commands
+    def command(self, node, io: IO, in_pipe: bool = False) -> int:
+        self.tick()
+        if isinstance(node, P.Simple):
+            return self.simple(node, io, in_pipe)
+        self.depth += 1
+        try:
+            if self.depth > MAX_CALL_DEPTH:
+                raise LimitReached
+            return self.with_redirects(node.redirects, io, lambda new: self.compound(node, new))
+        finally:
+            self.depth -= 1
+
+    def compound(self, node, io: IO) -> int:
+        if isinstance(node, P.Group):
+            if not node.subshell:
+                return self.script(node.body, io)
+            saved = (self.cwd, dict(self.env), self.user, list(self.stack))
+            try:
+                return self.script(node.body, io)
+            except ExitShell as exc:
+                return exc.status
+            finally:
+                self.cwd, self.env, self.user, self.stack = saved
+        if isinstance(node, P.If):
+            for test, body in node.branches:
+                if self.script(test, io) == 0:
+                    self.status = 0
+                    return self.script(body, io)
+            self.status = 0
+            return self.script(node.otherwise, io) if node.otherwise else 0
+        status = 0
+        if isinstance(node, P.For):
+            values = [v for w in node.words for v in self.expand(w)]
+            for value in values[:MAX_LOOP]:
+                self.tick()
+                self.env[node.var] = value
+                try:
+                    status = self.script(node.body, io)
+                except LoopControl as exc:
+                    if exc.kind == "break":
+                        break
+            return status
+        for _ in range(MAX_LOOP):  # While
+            self.tick()
+            if (self.script(node.test, io) == 0) == node.until:
+                return status
+            try:
+                status = self.script(node.body, io)
+            except LoopControl as exc:
+                if exc.kind == "break":
+                    return status
+        # An endless loop: a real machine would keep going, so wait until the visitor gives up.
+        self.sleep(self.persona.settings.max_sleep)
+        return status
+
+    def simple(self, node: P.Simple, io: IO, in_pipe: bool) -> int:
+        argv = [value for word in node.words for value in self.expand(word)]
+        assigns = {}
+        for name, append, word in node.assigns:
+            value = "".join(self.expand(word, split=False))[:MAX_VAR]
+            assigns[name] = (self.env.get(name, "") if append else "") + value
+        if not argv:
+            self.env.update(assigns)
+            return self.with_redirects(node.redirects, io, lambda _io: 0)
+        tricky = in_pipe or node.redirects or assigns or self.depth
+        simple = not tricky and all(p.kind == "lit" for w in node.words for p in w.parts)
+        saved = {k: self.env.get(k) for k in assigns}
+        self.env.update(assigns)
+        try:
+            return self.with_redirects(
+                node.redirects, io, lambda new: self.execute(argv, new, node.source, simple)
+            )
+        finally:
+            for key, old in saved.items():
+                if old is None:
+                    self.env.pop(key, None)
+                else:
+                    self.env[key] = old
+
+    def execute(self, argv: list[str], io: IO, line: str = "", simple: bool = False) -> int:
+        from .commands import BUILTINS, COMMANDS
+
+        self.tick()
+        name = argv[0]
+        if not name:
+            io.err.write(f"{self.prefix}: : command not found\n")
+            return 127
+        handler = None
+        if "/" in name:
+            status = self.run_path(argv, io)
+            if status is not None:
+                return status
+            name = name.rsplit("/", 1)[1]
+            handler = COMMANDS.get(name)
+        elif name in BUILTINS:
+            handler = BUILTINS[name]
+        elif self.which(name):
+            handler = COMMANDS.get(name)
+        else:
+            io.err.write(f"{self.prefix}: {name[:200]}: command not found\n")
+            return 127
+        if handler:
+            try:
+                result = handler(self, [name, *argv[1:]], io)
+            except VfsError as exc:
+                io.err.write(f"{name}: {exc.message}\n")
+                return 1
+            if result is not DELEGATE:
+                return int(result or 0)
+        return self.delegate(argv, line or " ".join(argv), io, simple)
+
+    def delegate(self, argv: list[str], line: str, io: IO, simple: bool) -> int:
+        if self.external is None:
+            io.err.write(f"{self.prefix}: fork: Cannot allocate memory\n")
+            return 254
+        stdin = io.raw_stdin if isinstance(io.raw_stdin, str) else None
+        return self.external(self, External(argv, line, stdin, io, simple, self.user, self.cwd))
+
+    def run_path(self, argv: list[str], io: IO) -> int | None:
+        """`/bin/ls` falls through to the command table; `./x` is judged as a file."""
+        name = argv[0]
+        try:
+            path = self.vfs.resolve(self.path(name))
+            node = self.vfs.get(path)
+        except VfsError as exc:
+            io.err.write(f"{self.prefix}: {name}: {exc.message}\n")
+            return 126
+        if node is None:
+            io.err.write(f"{self.prefix}: {name}: No such file or directory\n")
+            return 127
+        if node.kind == "dir":
+            io.err.write(f"{self.prefix}: {name}: Is a directory\n")
+            return 126
+        if not self.vfs.allowed(node, self.user, 1):
+            io.err.write(f"{self.prefix}: {name}: Permission denied\n")
+            return 126
+        if node.binary and not node.origin:
+            return None  # a system program
+        self.emit("execute", {"path": path, "origin": node.origin})
+        return self.run_file(node, argv, io)
+
+    def run_file(self, node, argv: list[str], io: IO) -> int:
+        """Attacker files: text scripts go through this same emulator, the rest does nothing."""
+        if node.binary or node.origin.startswith("url:") or node.content.startswith("\x7fELF"):
+            self.sleep(0.4)
+            return 0
+        return self.run_script(node.content, argv, io)
+
+    def run_script(self, text: str, argv: list[str], io: IO) -> int:
+        self.depth += 1
+        saved = (self.cwd, dict(self.env), self.user, self.args, self.interactive)
+        try:
+            if self.depth > MAX_CALL_DEPTH:
+                raise LimitReached
+            self.args, self.interactive = list(argv), False
+            return self.run_text(text, io)
+        except P.Incomplete:
+            io.err.write(f"{argv[0]}: line 1: syntax error: unexpected end of file\n")
+            return 2
+        except ExitShell as exc:
+            return exc.status
+        finally:
+            self.cwd, self.env, self.user, self.args, self.interactive = saved
+            self.depth -= 1
+
+    def capture(self, text: str) -> str:
+        """$(...) and backquotes."""
+        self.depth += 1
+        saved = (self.cwd, dict(self.env), self.user)
+        buffer = Buffer()
+        try:
+            if self.depth > MAX_CALL_DEPTH:
+                raise LimitReached
+            self.run_text(text, IO("", buffer, Buffer(0), True))
+        except P.Incomplete:
+            pass
+        except ExitShell as exc:
+            self.status = exc.status
+        finally:
+            self.cwd, self.env, self.user = saved
+            self.depth -= 1
+        return buffer.value().rstrip("\n")
+
+    # --- expansions
+    def variable(self, name: str) -> str:
+        if name == "?":
+            return str(self.status)
+        if name == "$":
+            return str(1000 + int(self.started) % 28000)
+        if name == "!":
+            return ""
+        if name == "#":
+            return str(len(self.args) - 1)
+        if name in "@*":
+            return " ".join(self.args[1:])
+        if name == "-":
+            return "himBHs" if self.interactive else "hBc"
+        if name.isdigit():
+            return self.args[int(name)] if int(name) < len(self.args) else ""
+        if name == "RANDOM":
+            return str(time.time_ns() // 1000 % 32768)
+        if name in ("UID", "EUID"):
+            return str((self.ids() or (1001, 1001))[0])
+        if name == "HOSTNAME":
+            return self.persona.hostname
+        if name == "PWD":
+            return self.cwd
+        if name == "BASH_VERSION":
+            return "5.2.15(1)-release"
+        if name == "OSTYPE":
+            return "linux-gnu"
+        if name == "SECONDS":
+            return str(int(time.time() - self.started))
+        return self.env.get(name, "")
+
+    def part_value(self, part: P.Part) -> str:
+        if part.kind == "cmd":
+            return self.capture(part.text)
+        if part.kind == "arith":
+            return self.arith(part.text)
+        value = self.variable(part.text)
+        op = part.op
+        if not op:
+            return value
+        if op == "#" and not part.arg:
+            return str(len(value))
+        arg = self.expand_text(part.arg)
+        if op in (":-", "-"):
+            return value or arg
+        if op in (":=", "="):
+            if not value:
+                self.env[part.text] = value = arg
+            return value
+        if op in (":+", "+"):
+            return arg if value else ""
+        if op in ("#", "##", "%", "%%"):
+            cuts = range(len(value) + 1)
+            if op in ("##", "%"):
+                cuts = reversed(cuts)
+            for cut in list(cuts)[:4096]:
+                piece = value[:cut] if op[0] == "#" else value[cut:]
+                if fnmatch.fnmatchcase(piece, arg):
+                    return value[cut:] if op[0] == "#" else value[:cut]
+            return value
+        if op in ("/", "//"):
+            old, _, new = arg.partition("/")
+            return value.replace(old, new, -1 if op == "//" else 1) if old else value
+        if op == ":":
+            nums = arg.split(":")
+            try:
+                start = int(nums[0] or 0)
+                start = start if start >= 0 else max(0, len(value) + start)
+                stop = start + int(nums[1]) if len(nums) > 1 else None
+                return value[start:stop]
+            except ValueError:
+                return value
+        return value
+
+    def expand_text(self, text: str) -> str:
+        """Expansions inside a here-document or ${x:-default}: no splitting, no globbing."""
+        out, i = [], 0
+        while i < len(text):
+            if text[i] == "\\" and text[i + 1 : i + 2] in ("$", "`", "\\"):
+                out.append(text[i + 1])
+                i += 2
+            elif text[i] == "$":
+                part, i = P.parse_dollar(text, i, True)
+                out.append(part.text if part.kind == "lit" else self.part_value(part))
+            else:
+                out.append(text[i])
+                i += 1
+        return "".join(out)[:MAX_VAR]
+
+    def expand(self, word: P.Word, split: bool = True) -> list[str]:
+        fields: list[tuple[str, str]] = []  # (text, glob pattern)
+        current, pattern, open_field = "", "", False
+        # Brace expansion only applies when the braces themselves are unquoted literals.
+        bracey = any(p.kind == "lit" and not p.quoted and "{" in p.text for p in word.parts)
+        bracey = bracey and not any("{" in p.text for p in word.parts if p.quoted)
+
+        def close() -> None:
+            nonlocal current, pattern, open_field
+            if open_field:
+                fields.append((current, pattern))
+            current, pattern, open_field = "", "", False
+
+        def escape(text: str) -> str:
+            return re.sub(r"([*?\[])", r"[\1]", text)
+
+        for index, part in enumerate(word.parts):
+            if part.kind == "lit":
+                text = part.text
+                if index == 0 and not part.quoted and text.startswith("~"):
+                    head, slash, tail = text.partition("/")
+                    if head == "~":
+                        text = self.env.get("HOME", "/") + slash + tail
+                    elif self.ids(head[1:]):
+                        text = self.home_of(head[1:]) + slash + tail
+                current += text
+                pattern += escape(text) if part.quoted else text
+                open_field = open_field or bool(text) or part.quoted
+                continue
+            value = self.part_value(part)[:MAX_VAR]
+            if part.quoted or not split:
+                current += value
+                pattern += escape(value)
+                open_field = open_field or part.quoted or bool(value)
+                continue
+            pieces = re.split(r"[ \t\n]+", value)
+            for i, piece in enumerate(pieces):
+                if i:
+                    close()
+                if piece:
+                    current += piece
+                    pattern += piece
+                    open_field = True
+        close()
+        if not split:
+            return [text for text, _ in fields]
+        out: list[str] = []
+        for text, pat in fields:
+            braces = self.braces(text) if bracey and text == pat else [text]
+            for item in braces:
+                if text == pat and re.search(r"[*?\[]", item):
+                    out.extend(self.glob(item) or [item])
+                elif text != pat and re.search(r"[*?]|\[[^*?\[]", pat):
+                    out.extend(self.glob(pat) or [text])
+                else:
+                    out.append(item)
+        if len(out) > 4096:
+            raise LimitReached
+        return out
+
+    @staticmethod
+    def braces(text: str) -> list[str]:
+        m = re.search(r"\{([^{}]*)\}", text)
+        if not m or len(text) > 1000:
+            return [text]
+        inner, items = m[1], None
+        r = re.fullmatch(r"(-?\d{1,6})\.\.(-?\d{1,6})", inner)
+        if r:
+            a, b = int(r[1]), int(r[2])
+            step = 1 if b >= a else -1
+            items = [str(n) for n in range(a, b + step, step)][:MAX_LOOP]
+        elif "," in inner:
+            items = inner.split(",")
+        if items is None:
+            return [text]
+        out = []
+        for item in items:
+            out.extend(Shell.braces(text[: m.start()] + item + text[m.end() :]))
+            if len(out) > 1024:
+                break
+        return out
+
+    def glob(self, pattern: str) -> list[str]:
+        absolute = pattern.startswith("/")
+        parts = [p for p in pattern.split("/") if p]
+        found = ["/" if absolute else ""]
+        for part in parts:
+            after = []
+            for prefix in found[:500]:
+                if not re.search(r"[*?\[]", part):
+                    candidate = prefix + part
+                    if self.vfs.exists(self.path(candidate)):
+                        after.append(candidate + "/")
+                    continue
+                folder = self.path(prefix or ".")
+                if not self.vfs.is_dir(folder):
+                    continue
+                for name in self.vfs.listdir(folder):
+                    if name.startswith(".") and not part.startswith("."):
+                        continue
+                    if fnmatch.fnmatchcase(name, part):
+                        after.append(prefix + name + "/")
+            found = after
+        return sorted(f.rstrip("/") or "/" for f in found)
+
+    def arith(self, text: str) -> str:
+        """Integer arithmetic through a whitelisted syntax tree, never eval()."""
+        text = self.expand_text(text)
+        text = re.sub(r"[A-Za-z_]\w*", lambda m: self.variable(m[0]) or "0", text)
+        text = text.replace("&&", " and ").replace("||", " or ")
+        if len(text) > 200:
+            return "0"
+
+        def ev(node):
+            if isinstance(node, ast.Expression):
+                return ev(node.body)
+            if isinstance(node, ast.Constant) and isinstance(node.value, int):
+                return node.value
+            if isinstance(node, ast.UnaryOp):
+                v = ev(node.operand)
+                return {ast.USub: -v, ast.UAdd: v, ast.Invert: ~v, ast.Not: int(not v)}[
+                    type(node.op)
+                ]
+            if isinstance(node, ast.BoolOp):
+                vals = [bool(ev(v)) for v in node.values]
+                return int(all(vals) if isinstance(node.op, ast.And) else any(vals))
+            if isinstance(node, ast.Compare) and len(node.ops) == 1:
+                a, b = ev(node.left), ev(node.comparators[0])
+                table = {ast.Lt: a < b, ast.Gt: a > b, ast.LtE: a <= b, ast.GtE: a >= b}
+                table |= {ast.Eq: a == b, ast.NotEq: a != b}
+                return int(table[type(node.ops[0])])
+            if isinstance(node, ast.BinOp):
+                a, b, op = ev(node.left), ev(node.right), type(node.op)
+                if op in (ast.Div, ast.FloorDiv, ast.Mod):
+                    q = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
+                    return a - q * b if op is ast.Mod else q
+                if op is ast.Pow:
+                    return a**b if 0 <= b <= 64 and abs(a) < 2**32 else 0
+                if op in (ast.LShift, ast.RShift):
+                    b &= 63
+                    return a << b if op is ast.LShift else a >> b
+                simple = {ast.Add: a + b, ast.Sub: a - b, ast.Mult: a * b}
+                simple |= {ast.BitAnd: a & b, ast.BitOr: a | b, ast.BitXor: a ^ b}
+                return simple[op]
+            raise ValueError
+
+        try:
+            value = ev(ast.parse(text.strip() or "0", mode="eval"))
+        except (ValueError, SyntaxError, KeyError, ZeroDivisionError, RecursionError, MemoryError):
+            return "0"
+        return str((value + 2**63) % 2**64 - 2**63)

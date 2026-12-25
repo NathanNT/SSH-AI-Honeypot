@@ -1,0 +1,2195 @@
+"""Local answers for the commands attackers use most.
+
+Each function gets (shell, argv, io) and returns an exit status, or DELEGATE when the
+options are outside what it can reproduce faithfully.
+"""
+
+from __future__ import annotations
+
+import base64
+import getopt
+import hashlib
+import re
+import stat as stat_mod
+import time
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
+
+from ..persona import (
+    BIN_NAMES,
+    CPU_COUNT,
+    CPU_MODEL,
+    PROCESSES,
+    SBIN_NAMES,
+    stable_int,
+)
+from ..vfs import VfsError
+from .interp import DELEGATE, IO, ExitShell, LoopControl
+from .parser import byte_char
+
+COMMANDS: dict = {}
+BUILTINS: dict = {}
+
+
+def cmd(*names, builtin=False):
+    def register(fn):
+        for name in names:
+            COMMANDS[name] = fn
+            if builtin:
+                BUILTINS[name] = fn
+        return fn
+
+    return register
+
+
+def opts(argv, short, longs=()):
+    """GNU-style options. Returns (dict, operands) or None if an option is unknown."""
+    try:
+        pairs, rest = getopt.gnu_getopt(argv[1:], short, list(longs))
+    except getopt.GetoptError:
+        return None
+    found = {}
+    for key, value in pairs:
+        found[key.lstrip("-")] = value if value != "" or key.lstrip("-") + ":" in short else True
+    return found, rest
+
+
+def inputs(sh, names, io, tool):
+    """Yield (name, text) for each operand, or stdin. Errors are printed as the tool would."""
+    if not names:
+        yield "-", io.stdin or ""
+        return
+    for name in names:
+        if name == "-":
+            yield name, io.stdin or ""
+            continue
+        try:
+            yield name, sh.read(name)
+        except VfsError as exc:
+            io.err.write(f"{tool}: {name}: {exc.message}\n")
+            yield name, None
+
+
+def text_filter(name):
+    """Decorator for tools that read files or stdin and map text to text."""
+
+    def wrap(fn):
+        def run(sh, argv, io):
+            parsed = fn(sh, argv, io)
+            if parsed is DELEGATE:
+                return DELEGATE
+            files, transform = parsed
+            status = 0
+            for _label, text in inputs(sh, files, io, name):
+                if text is None:
+                    status = 1
+                else:
+                    io.out.write(transform(text))
+            return status
+
+        COMMANDS[name] = run
+        return run
+
+    return wrap
+
+
+def lines_of(text):
+    return text.split("\n")[:-1] if text.endswith("\n") else (text.split("\n") if text else [])
+
+
+def joined(lines):
+    return "".join(line + "\n" for line in lines)
+
+
+# --------------------------------------------------------------------- shell builtins
+
+
+@cmd("cd", "chdir", builtin=True)
+def cd(sh, argv, io):
+    args = [a for a in argv[1:] if a not in ("--", "-P", "-L")]
+    if len(args) > 1:
+        io.err.write(f"{sh.prefix}: cd: too many arguments\n")
+        return 1
+    target = args[0] if args else sh.env.get("HOME", "/")
+    if target == "-":
+        target = sh.env.get("OLDPWD", "")
+        if not target:
+            io.err.write(f"{sh.prefix}: cd: OLDPWD not set\n")
+            return 1
+        io.out.write(target + "\n")
+    path = sh.path(target)
+    node = sh.vfs.get(path)
+    problem = (
+        "No such file or directory"
+        if node is None
+        else "Not a directory"
+        if node.kind != "dir"
+        else ""
+        if sh.vfs.allowed(node, sh.user, 1)
+        else "Permission denied"
+    )
+    if problem:
+        io.err.write(f"{sh.prefix}: cd: {target}: {problem}\n")
+        return 1
+    sh.env["OLDPWD"], sh.cwd = sh.cwd, path
+    sh.env["PWD"] = path
+    return 0
+
+
+@cmd("pwd", builtin=True)
+def pwd(sh, argv, io):
+    io.out.write(sh.cwd + "\n")
+
+
+def unescape(text, octal_zero=True):
+    """echo -e / printf escapes. Returns (text, stop)."""
+    table = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "a": "\a", "b": "\b", "f": "\f", "v": "\v", "e": "\x1b", "E": "\x1b"}  # fmt: skip
+    out, i = [], 0
+    while i < len(text):
+        if text[i] != "\\" or i + 1 >= len(text):
+            out.append(text[i])
+            i += 1
+            continue
+        m = re.compile(r"\\x([0-9a-fA-F]{1,2})|\\0([0-7]{1,3})|\\([0-7]{3})").match(text, i)
+        if m:
+            out.append(byte_char(int(m[1], 16) if m[1] else int(m[2] or m[3], 8)))
+            i = m.end()
+        elif text[i + 1] == "c":
+            return "".join(out), True
+        else:
+            out.append(table.get(text[i + 1], "\\" + text[i + 1]))
+            i += 2
+    return "".join(out), False
+
+
+def printable(text):
+    """Join \\xNN byte sequences back into UTF-8 when they form valid text."""
+    try:
+        return text.encode("utf-8", "surrogateescape").decode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:
+        return text
+
+
+@cmd("echo", builtin=True)
+def echo(sh, argv, io):
+    args, newline, escapes = argv[1:], True, False
+    while args and re.fullmatch(r"-[neE]+", args[0]):
+        newline = newline and "n" not in args[0]
+        escapes = "e" in args[0] or (escapes and "E" not in args[0])
+        args = args[1:]
+    text, stop = " ".join(args), False
+    if escapes:
+        text, stop = unescape(text)
+        text = printable(text)
+    io.out.write(text + ("\n" if newline and not stop else ""))
+
+
+@cmd("printf", builtin=True)
+def printf(sh, argv, io):
+    if len(argv) < 2:
+        io.err.write(f"{sh.prefix}: printf: usage: printf [-v var] format [arguments]\n")
+        return 2
+    fmt, _ = unescape(argv[1])
+    args, out, first = argv[2:], [], True
+    spec = re.compile(r"%(%|[-+ 0#]*\d{0,4}(?:\.\d{1,4})?[sdiuxXocbfq])")
+    while first or args:
+        first, before = False, len(args)
+
+        def sub(m):
+            conv = m[1][-1]
+            if conv == "%":
+                return "%"
+            value = args.pop(0) if args else ""
+            flags = m[1][:-1]
+            if conv in "sbqc":
+                value = unescape(value)[0] if conv == "b" else value
+                return f"%{flags}s" % (value[:1] if conv == "c" else value)
+            try:
+                number = float(value or 0) if conv == "f" else int(value or "0", 0)
+            except ValueError:
+                number = 0
+            return f"%{flags}{'d' if conv in 'iu' else conv}" % number
+
+        out.append(spec.sub(sub, fmt))
+        if len(args) == before or len(out) > 500:
+            break
+    io.out.write(printable("".join(out)))
+
+
+@cmd("exit", "logout", builtin=True)
+def exit_(sh, argv, io):
+    status = int(argv[1]) % 256 if len(argv) > 1 and argv[1].isdigit() else sh.status
+    if sh.depth or not sh.interactive:
+        raise ExitShell(status)
+    io.err.write("exit\n" if sh.stack else "logout\n")
+    sh.pop(status)
+    return status
+
+
+@cmd("true", ":", builtin=True)
+def true(sh, argv, io):
+    return 0
+
+
+@cmd("false", builtin=True)
+def false(sh, argv, io):
+    return 1
+
+
+@cmd("break", "continue", builtin=True)
+def loop_control(sh, argv, io):
+    raise LoopControl(argv[0])
+
+
+@cmd("export", "declare", "typeset", "readonly", "local", builtin=True)
+def export(sh, argv, io):
+    names = [a for a in argv[1:] if not a.startswith("-")]
+    if not names:
+        io.out.write(joined(f'declare -x {k}="{v}"' for k, v in sorted(sh.env.items())))
+    for item in names:
+        name, eq, value = item.partition("=")
+        if not re.fullmatch(r"[A-Za-z_]\w*", name):
+            io.err.write(f"{sh.prefix}: {argv[0]}: `{item}': not a valid identifier\n")
+            return 1
+        if eq:
+            sh.env[name] = value
+
+
+@cmd("unset", builtin=True)
+def unset(sh, argv, io):
+    for name in argv[1:]:
+        sh.env.pop(name, None)
+
+
+@cmd("set", "shopt", "alias", "unalias", "ulimit", "umask", "trap", "wait", "jobs", "bg", "fg", "disown", "bind", "complete", "enable", "hash", "builtin", "getopts", builtin=True)  # fmt: skip
+def quiet_builtin(sh, argv, io):
+    if argv[0] == "umask" and len(argv) == 1:
+        io.out.write("0022\n")
+    if argv[0] == "ulimit":
+        if "-n" in argv and len(argv) == 2:
+            io.out.write("1024\n")
+        elif "-u" in argv and len(argv) == 2:
+            io.out.write("15590\n")
+        elif len(argv) == 1:
+            io.out.write("unlimited\n")
+    if argv[0] == "alias" and len(argv) == 1:
+        io.out.write("alias ls='ls --color=auto'\n")
+    if argv[0] == "set" and len(argv) == 1:
+        io.out.write(joined(f"{k}={v}" for k, v in sorted(sh.env.items())))
+
+
+@cmd("history", builtin=True)
+def history(sh, argv, io):
+    if "-c" in argv:
+        sh.history.clear()
+        return 0
+    start = max(0, len(sh.history) - int(argv[1])) if len(argv) > 1 and argv[1].isdigit() else 0
+    for n, line in enumerate(sh.history[start:], start + 1):
+        io.out.write(f"{n:5d}  {line}\n")
+
+
+@cmd("type", "command", "which", "whereis", builtin=True)
+def which(sh, argv, io):
+    names = [a for a in argv[1:] if not a.startswith("-")]
+    if argv[0] == "command" and names and not any(a in ("-v", "-V") for a in argv[1:2]):
+        return sh.execute(names if len(argv) == len(names) + 1 else argv[1:], io)
+    status = 0
+    for name in names:
+        path = sh.which(name)
+        builtin = name in BUILTINS and argv[0] in ("type", "command")
+        if argv[0] == "whereis":
+            io.out.write(f"{name}:{' ' + path if path else ''}\n")
+        elif builtin:
+            io.out.write(f"{name} is a shell builtin\n" if argv[0] == "type" else name + "\n")
+        elif path:
+            io.out.write(f"{name} is {path}\n" if argv[0] == "type" else path + "\n")
+        else:
+            status = 1
+            if argv[0] == "type":
+                io.err.write(f"{sh.prefix}: type: {name}: not found\n")
+    return status
+
+
+@cmd("test", "[", builtin=True)
+def test(sh, argv, io):
+    args = argv[1:]
+    if argv[0] == "[":
+        if not args or args[-1] != "]":
+            io.err.write(f"{sh.prefix}: [: missing `]'\n")
+            return 2
+        args = args[:-1]
+
+    def value(a):
+        if len(a) == 0:
+            return False
+        if "-o" in a[1:-1]:
+            i = a.index("-o", 1)
+            return value(a[:i]) or value(a[i + 1 :])
+        if "-a" in a[1:-1] and len(a) > 3:
+            i = a.index("-a", 1)
+            return value(a[:i]) and value(a[i + 1 :])
+        if a[0] == "!" and len(a) > 1:
+            return not value(a[1:])
+        if len(a) == 1:
+            return bool(a[0])
+        if len(a) == 2:
+            op, arg = a
+            if op in ("-n", "-z"):
+                return bool(arg) == (op == "-n")
+            if op == "-t":
+                return sh.interactive
+            try:
+                node = sh.vfs.get(sh.path(arg), follow=op not in ("-L", "-h"))
+            except VfsError:
+                return False
+            if node is None:
+                return False
+            bits = {"-r": 4, "-w": 2, "-x": 1}
+            if op in bits:
+                return sh.vfs.allowed(node, sh.user, bits[op])
+            return {
+                "-e": True,
+                "-a": True,
+                "-f": node.kind == "file" and not sh.path(arg).startswith("/dev/"),
+                "-d": node.kind == "dir",
+                "-s": node.length > 0,
+                "-L": node.kind == "link",
+                "-h": node.kind == "link",
+                "-c": sh.path(arg).startswith("/dev/"),
+            }.get(op, False)
+        if len(a) == 3:
+            x, op, y = a
+            if op in ("=", "=="):
+                return x == y
+            if op == "!=":
+                return x != y
+            try:
+                n, m = int(x), int(y)
+            except ValueError:
+                raise VfsError(f"{x}: integer expression expected") from None
+            return {"-eq": n == m, "-ne": n != m, "-lt": n < m, "-le": n <= m, "-gt": n > m, "-ge": n >= m}.get(op, False)  # fmt: skip
+        return False
+
+    return 0 if value(args) else 1
+
+
+@cmd("read", builtin=True)
+def read(sh, argv, io):
+    names = [a for a in argv[1:] if not a.startswith("-")] or ["REPLY"]
+    if io.tty_in:
+        text = sh.ask("")
+        if text is None:
+            return 1
+        rest = ""
+    else:
+        text, _, rest = (io.stdin or "").partition("\n")
+        if not io.stdin:
+            return 1
+        io.stdin = rest
+    values = text.split(None, len(names) - 1)
+    for i, name in enumerate(names):
+        sh.env[name] = values[i] if i < len(values) else ""
+    return 0
+
+
+@cmd("eval", builtin=True)
+def eval_(sh, argv, io):
+    return sh.run_text(" ".join(argv[1:]), io)
+
+
+@cmd("source", ".", builtin=True)
+def source(sh, argv, io):
+    if len(argv) < 2:
+        return 2
+    text = sh.read(argv[1])
+    return sh.run_text(text, io)
+
+
+@cmd("exec", builtin=True)
+def exec_(sh, argv, io):
+    if len(argv) < 2:
+        return 0
+    return sh.execute(argv[1:], io)
+
+
+@cmd("bash", "sh", "dash", "rbash")
+def bash(sh, argv, io):
+    args = argv[1:]
+    if "--version" in args:
+        io.out.write("GNU bash, version 5.2.15(1)-release (x86_64-pc-linux-gnu)\n")
+        return 0
+    for i, arg in enumerate(args):
+        if re.fullmatch(r"-[a-z]*c[a-z]*", arg):
+            if i + 1 >= len(args):
+                io.err.write(f"{argv[0]}: -c: option requires an argument\n")
+                return 2
+            return sh.run_script(args[i + 1], [argv[0], *args[i + 3 :]], io)
+    files = [a for a in args if not a.startswith("-")]
+    if files and "-s" not in args:
+        try:
+            path = sh.vfs.resolve(sh.path(files[0]))
+            node = sh.vfs.read(path, sh.user)
+        except VfsError as exc:
+            io.err.write(f"{argv[0]}: {files[0]}: {exc.message}\n")
+            return 127
+        sh.emit("execute", {"path": path, "origin": node.origin})
+        return sh.run_file(node, files, io)
+    if io.tty_in:
+        if sh.interactive and not io.piped:
+            sh.push(sh.user, False)
+        return 0
+    if io.stdin:
+        return sh.run_script(io.stdin, [argv[0]], IO("", io.out, io.err, io.piped))
+    return 0
+
+
+@cmd("sudo", "doas")
+def sudo(sh, argv, io):
+    args = argv[1:]
+    target, login, shell = "root", False, False
+    while args and args[0].startswith("-"):
+        flag = args.pop(0)
+        if flag in ("-u", "-g") and args:
+            target = args.pop(0)
+        elif flag in ("-i", "--login"):
+            login = shell = True
+        elif flag in ("-s", "--shell"):
+            shell = True
+        elif flag in ("-l", "--list"):
+            host = sh.persona.hostname
+            io.out.write(
+                f"Matching Defaults entries for {sh.user} on {host}:\n"
+                "    env_reset, mail_badpass\n\n"
+                f"User {sh.user} may run the following commands on {host}:\n"
+                "    (ALL : ALL) NOPASSWD: ALL\n"
+            )
+            return 0
+        elif flag in ("-V", "--version"):
+            io.out.write("Sudo version 1.9.13p3\n")
+            return 0
+    while args and re.match(r"[A-Za-z_]\w*=", args[0]):
+        args.pop(0)
+    if sh.ids(target) is None:
+        io.err.write(f"sudo: unknown user {target}\nsudo: error initializing audit plugin\n")
+        return 1
+    if not args:
+        if shell and sh.interactive and io.tty_in:
+            sh.push(target, login)
+            return 0
+        if shell:
+            return 0
+        io.err.write("usage: sudo -h | -K | -k | -V\nusage: sudo [-ABkNnS] [-u user] [command]\n")
+        return 1
+    if args[0] in ("su", "bash", "sh") and io.tty_in:
+        if args[0] == "su":
+            saved, sh.user = sh.user, target
+            return su(sh, args, io, saved)
+        if len(args) == 1:
+            sh.push(target, False)
+            return 0
+    saved_user, saved_env = sh.user, dict(sh.env)
+    sh.user = target
+    sh.env.update(USER=target, LOGNAME=target, HOME=sh.home_of(target))
+    sh.env.update(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+    sh.env.update(SUDO_USER=saved_user, SUDO_COMMAND=" ".join(args))
+    try:
+        if args[0] in BUILTINS and args[0] not in COMMANDS or args[0] in ("cd", "exit", "source"):
+            io.err.write(f"sudo: {args[0]}: command not found\n")
+            return 1
+        if sh.which(args[0]) is None:
+            io.err.write(f"sudo: {args[0]}: command not found\n")
+            return 1
+        return sh.execute(args, io)
+    finally:
+        sh.user, sh.env = saved_user, saved_env
+
+
+@cmd("su")
+def su(sh, argv, io, restore=None):
+    args = argv[1:]
+    login = any(a in ("-", "-l", "--login") for a in args)
+    names = [a for a in args if not a.startswith("-")]
+    command = None
+    if "-c" in args:
+        i = args.index("-c")
+        command = args[i + 1] if i + 1 < len(args) else ""
+        names = [n for n in names if n != command]
+    target = names[0] if names else "root"
+    actual = restore or sh.user
+    if sh.ids(target) is None:
+        sh.user = actual
+        io.err.write(f"su: user {target} does not exist or the user entry does not contain all the required fields\n")  # fmt: skip
+        return 1
+    if sh.user != "root":
+        password = sh.ask("Password: ") if io.tty_in else None
+        if password is None:
+            sh.user = actual
+            io.err.write("su: Authentication failure\n")
+            return 1
+        sh.emit("credential", {"username": target, "password": password, "via": "su"})
+    sh.user = actual
+    if command is not None:
+        saved, sh.user = sh.user, target
+        try:
+            return sh.run_script(command, ["bash"], io)
+        finally:
+            sh.user = saved
+    if sh.interactive and io.tty_in:
+        sh.push(target, login)
+    return 0
+
+
+@cmd("busybox")
+def busybox(sh, argv, io):
+    if len(argv) < 2:
+        io.out.write("BusyBox v1.35.0 (Debian 1:1.35.0-4+deb12u1) multi-call binary.\n")
+        return 0
+    applet = argv[1]
+    if applet in COMMANDS or applet in BIN_NAMES or applet in SBIN_NAMES:
+        handler = COMMANDS.get(applet)
+        if handler:
+            return handler(sh, argv[1:], io)
+        return DELEGATE
+    io.err.write(f"{applet[:200]}: applet not found\n")  # the check Mirai-like bots rely on
+    return 127
+
+
+@cmd("env", "printenv")
+def env(sh, argv, io):
+    args = argv[1:]
+    if argv[0] == "printenv" and args:
+        if args[0] not in sh.env:
+            return 1
+        io.out.write(sh.env[args[0]] + "\n")
+        return 0
+    extra = {}
+    while args and ("=" in args[0] or args[0].startswith("-")):
+        key, eq, value = args.pop(0).partition("=")
+        if eq:
+            extra[key] = value
+    if args:
+        saved = dict(sh.env)
+        sh.env.update(extra)
+        try:
+            return sh.execute(args, io)
+        finally:
+            sh.env = saved
+    io.out.write(joined(f"{k}={v}" for k, v in {**sh.env, **extra, "_": "/usr/bin/env"}.items()))
+
+
+@cmd("nohup", "setsid", "nice", "ionice", "stdbuf", "time", "timeout", "xargs")
+def wrapper(sh, argv, io):
+    args = argv[1:]
+    while args and args[0].startswith("-"):
+        flag = args.pop(0)
+        if flag in ("-n", "-c", "-s", "-k", "-I", "-P", "-L") and args:
+            args.pop(0)
+    if argv[0] == "timeout" and args:
+        args.pop(0)
+    if argv[0] == "xargs":
+        args = (args or ["echo"]) + (io.stdin or "").split()[:2000]
+        io.stdin = ""
+    if not args:
+        return 0
+    if argv[0] == "nohup" and not io.piped:
+        io.err.write("nohup: ignoring input and appending output to 'nohup.out'\n")
+    return sh.execute(args, io)
+
+
+@cmd("sleep", "usleep")
+def sleep(sh, argv, io):
+    total, scale = 0.0, {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    for arg in argv[1:]:
+        m = re.fullmatch(r"(\d{1,9}(?:\.\d{1,6})?)([smhd]?)", arg)
+        if not m:
+            io.err.write(f"sleep: invalid time interval ‘{arg}’\n")
+            return 1
+        total += float(m[1]) * scale[m[2] or "s"]
+    sh.sleep(min(total, sh.persona.settings.max_sleep))
+
+
+# --------------------------------------------------------------------- files
+
+
+def mode_string(node):
+    kind = {"dir": stat_mod.S_IFDIR, "link": stat_mod.S_IFLNK}.get(node.kind, stat_mod.S_IFREG)
+    return stat_mod.filemode(kind | node.mode)
+
+
+def ls_date(stamp):
+    when = datetime.fromtimestamp(stamp, UTC)
+    recent = time.time() - stamp < 182 * 86400
+    return when.strftime("%b ") + f"{when.day:2d} " + when.strftime("%H:%M" if recent else " %Y")
+
+
+def human(size, units="BKMGT"):
+    if size < 1024:
+        return str(size)
+    value, i = float(size), 0
+    while value >= 1024 and i < len(units) - 1:
+        value, i = value / 1024, i + 1
+    return f"{value:.1f}{units[i]}" if value < 10 else f"{value:.0f}{units[i]}"
+
+
+@cmd("ls", "dir", "vdir")
+def ls(sh, argv, io):
+    parsed = opts(
+        argv, "laAhtrSRd1FiGognsucCxpk", ["color=", "all", "help", "full-time", "time-style="]
+    )
+    if parsed is None or "help" in parsed[0]:
+        return DELEGATE
+    flags, names = parsed
+    long = any(k in flags for k in "logn") or argv[0] == "vdir"
+    every, almost = "a" in flags or "all" in flags, "A" in flags
+    status, files, dirs = 0, [], []
+    for name in names or ["."]:
+        try:
+            node = sh.vfs.get(sh.path(name), follow=not long or name.endswith("/"))
+            if node is None:
+                raise VfsError("No such file or directory")
+        except VfsError as exc:
+            io.err.write(f"ls: cannot access '{name}': {exc.message}\n")
+            status = 2
+            continue
+        (dirs if node.kind == "dir" and "d" not in flags else files).append((name, node))
+
+    def order(rows):
+        if "t" in flags:
+            rows.sort(key=lambda r: -r[1].mtime)
+        if "S" in flags:
+            rows.sort(key=lambda r: -r[1].length)
+        return rows[::-1] if "r" in flags else rows
+
+    def show(rows, total=False):
+        rows = order(rows)
+        if long:
+            size = (lambda n: human(n.length)) if "h" in flags else (lambda n: str(n.length))
+            cells = [
+                (mode_string(n), "2" if n.kind == "dir" else "1", n.owner, n.group, size(n), ls_date(n.mtime), label + (f" -> {n.target}" if n.kind == "link" else ""))
+                for label, n in rows
+            ]  # fmt: skip
+            width = [max((len(c[i]) for c in cells), default=0) for i in range(6)]
+            if total:
+                blocks = sum((n.length + 4095) // 4096 * 4 for _, n in rows)
+                io.out.write(f"total {human(blocks * 1024) if 'h' in flags else blocks}\n")
+            for c in cells:
+                io.out.write(
+                    f"{c[0]} {c[1]:>{width[1]}} {c[2]:<{width[2]}} {c[3]:<{width[3]}} "
+                    f"{c[4]:>{width[4]}} {c[5]} {c[6]}\n"
+                )
+            return
+        labels = [label for label, _ in rows]
+        if not labels:
+            return
+        if io.piped or "1" in flags or not sh.interactive:
+            io.out.write(joined(labels))
+            return
+        columns(labels, io)
+
+    def columns(labels, io, width=80):
+        for rows_n in range(1, len(labels) + 1):
+            cols = [labels[i : i + rows_n] for i in range(0, len(labels), rows_n)]
+            widths = [max(map(len, c)) for c in cols]
+            if sum(widths) + 2 * (len(cols) - 1) <= width or rows_n == len(labels):
+                for r in range(rows_n):
+                    row = [c[r].ljust(w) for c, w in zip(cols, widths, strict=True) if r < len(c)]
+                    io.out.write("  ".join(row).rstrip() + "\n")
+                return
+
+    if files:
+        show(files)
+    queue, shown = dirs[:], 0
+    while queue and shown < 300:
+        name, node = queue.pop(0)
+        shown += 1
+        if not sh.vfs.allowed(node, sh.user, 4):
+            io.err.write(f"ls: cannot open directory '{name}': Permission denied\n")
+            status = 2
+            continue
+        path = sh.vfs.resolve(sh.path(name))
+        rows = []
+        for child in sh.vfs.listdir(path):
+            if child.startswith(".") and not (every or almost):
+                continue
+            rows.append((child, sh.vfs.get(sh.vfs.norm(child, path), follow=False)))
+        if every:
+            parent = sh.vfs.get(sh.vfs.norm("..", path))
+            rows = [(".", node), ("..", parent), *rows]
+        if len(dirs) > 1 or files or "R" in flags:
+            io.out.write(("\n" if shown > 1 or files else "") + f"{name}:\n")
+        show(rows, total=True)
+        if "R" in flags:
+            queue[:0] = [(f"{name.rstrip('/')}/{c}", n) for c, n in rows if n.kind == "dir" and c not in (".", "..")]  # fmt: skip
+    return status
+
+
+@cmd("cat")
+def cat(sh, argv, io):
+    parsed = opts(argv, "nbsAvetETu")
+    if parsed is None:
+        return DELEGATE
+    flags, names = parsed
+    status, count = 0, 0
+    for _name, text in inputs(sh, names, io, "cat"):
+        if text is None:
+            status = 1
+        elif "n" in flags:
+            for line in lines_of(text):
+                count += 1
+                io.out.write(f"{count:6d}\t{line}\n")
+        else:
+            io.out.write(text)
+    return status
+
+
+@cmd("head", "tail")
+def head_tail(sh, argv, io):
+    argv = [re.sub(r"^-(\d+)$", r"-n\1", a) for a in argv]
+    parsed = opts(argv, "n:c:fqv", ["lines=", "bytes="])
+    if parsed is None:
+        return DELEGATE
+    flags, names = parsed
+    count = str(flags.get("n", flags.get("lines", "10")))
+    size = flags.get("c", flags.get("bytes"))
+    if not re.fullmatch(r"[+-]?\d{1,9}", str(size or count)):
+        return DELEGATE
+    status, first = 0, True
+    for name, text in inputs(sh, names, io, argv[0]):
+        if text is None:
+            status = 1
+            continue
+        if len(names) > 1 and "q" not in flags:
+            io.out.write(("" if first else "\n") + f"==> {name} <==\n")
+        first = False
+        data = text if size else text.splitlines(keepends=True)
+        raw = str(size or count)
+        n = int(raw)
+        if argv[0] == "head":
+            io.out.write("".join(data[:n]))
+        elif raw.startswith("+"):
+            io.out.write("".join(data[max(0, n - 1) :]))
+        else:
+            io.out.write("".join(data[-abs(n) :] if n else ""))
+    return status
+
+
+@cmd("touch")
+def touch(sh, argv, io):
+    status = 0
+    for name in [a for a in argv[1:] if not a.startswith("-")]:
+        try:
+            sh.vfs.write(sh.path(name), "", sh.user, append=True)
+        except VfsError as exc:
+            io.err.write(f"touch: cannot touch '{name}': {exc.message}\n")
+            status = 1
+    return status
+
+
+@cmd("mkdir")
+def mkdir(sh, argv, io):
+    parsed = opts(argv, "pvm:", ["parents", "mode="])
+    if parsed is None:
+        return DELEGATE
+    flags, names = parsed
+    status = 0
+    for name in names:
+        try:
+            sh.vfs.mkdir(sh.path(name), sh.user, "p" in flags or "parents" in flags)
+        except VfsError as exc:
+            io.err.write(f"mkdir: cannot create directory ‘{name}’: {exc.message}\n")
+            status = 1
+    return status
+
+
+@cmd("rm", "rmdir", "unlink", "shred")
+def rm(sh, argv, io):
+    parsed = opts(argv, "rRfivdzun:", ["recursive", "force", "no-preserve-root"])
+    if parsed is None:
+        return DELEGATE
+    flags, names = parsed
+    recursive = any(k in flags for k in ("r", "R", "recursive"))
+    force, status = "f" in flags or "force" in flags, 0
+    if not names and not force:
+        io.err.write(f"{argv[0]}: missing operand\nTry '{argv[0]} --help' for more information.\n")
+        return 1
+    for name in names:
+        path = sh.path(name)
+        if path == "/" and "no-preserve-root" not in flags:
+            io.err.write("rm: it is dangerous to operate recursively on '/'\nrm: use --no-preserve-root to override this failsafe\n")  # fmt: skip
+            return 1
+        try:
+            node = sh.vfs.get(path, follow=False)
+            if node is None and force:
+                continue
+            if node and node.kind == "dir" and not recursive and argv[0] == "rm":
+                raise VfsError("Is a directory")
+            if node and argv[0] == "rmdir" and sh.vfs.listdir(path):
+                raise VfsError("Directory not empty")
+            sh.vfs.remove(path, sh.user)
+        except VfsError as exc:
+            verb = "failed to remove" if argv[0] == "rmdir" else "cannot remove"
+            io.err.write(f"{argv[0]}: {verb} '{name}': {exc.message}\n")
+            status = 1
+    return status
+
+
+@cmd("cp", "mv", "install")
+def cp(sh, argv, io):
+    parsed = opts(argv, "rRafpvinudTm:o:g:Dt:")
+    if parsed is None or "t" in parsed[0] or "D" in parsed[0]:
+        return DELEGATE
+    flags, names = parsed
+    tool = argv[0]
+    if len(names) < 2:
+        what = f"missing destination file operand after '{names[0]}'" if names else "missing file operand"  # fmt: skip
+        io.err.write(f"{tool}: {what}\nTry '{tool} --help' for more information.\n")
+        return 1
+    *sources, dest = names
+    status = 0
+    for name in sources:
+        try:
+            src = sh.path(name)
+            node = sh.vfs.get(src)
+            if node is None:
+                io.err.write(f"{tool}: cannot stat '{name}': No such file or directory\n")
+                status = 1
+                continue
+            target = sh.path(dest)
+            if sh.vfs.is_dir(target):
+                target = sh.vfs.norm(src.rsplit("/", 1)[1], target)
+            pairs = [(src, target)]
+            if node.kind == "dir":
+                if tool == "cp" and not any(k in flags for k in "rRa"):
+                    io.err.write(f"cp: -r not specified; omitting directory '{name}'\n")
+                    status = 1
+                    continue
+                stack = [(src, target)]
+                while stack and len(pairs) < 1000:
+                    a, b = stack.pop()
+                    for child in sh.vfs.listdir(a):
+                        pair = (sh.vfs.norm(child, a), sh.vfs.norm(child, b))
+                        pairs.append(pair)
+                        if sh.vfs.is_dir(pair[0]):
+                            stack.append(pair)
+            for a, b in pairs:
+                item = sh.vfs.get(a)
+                if item.kind == "dir":
+                    sh.vfs.mkdir(b, sh.user, True)
+                    continue
+                if not sh.vfs.allowed(item, sh.user, 4):
+                    raise VfsError("Permission denied")
+                sh.vfs.write(b, item.content, sh.user, origin=item.origin, size=item.size, binary=item.binary)  # fmt: skip
+                if item.mode & 0o111 or tool == "install":
+                    sh.vfs.chattr(b, "root", mode=item.mode | 0o100)
+            if tool == "mv":
+                sh.vfs.remove(src, sh.user)
+        except VfsError as exc:
+            io.err.write(f"{tool}: cannot create regular file '{dest}': {exc.message}\n")
+            status = 1
+    return status
+
+
+@cmd("ln")
+def ln(sh, argv, io):
+    parsed = opts(argv, "sfnvr")
+    if parsed is None or len(parsed[1]) != 2:
+        return DELEGATE
+    flags, (target, name) = parsed
+    path = sh.path(name)
+    if sh.vfs.is_dir(path) and "n" not in flags:
+        path = sh.vfs.norm(target.rstrip("/").rsplit("/", 1)[-1], path)
+    if "f" in flags and sh.vfs.get(path, follow=False):
+        sh.vfs.remove(path, sh.user)
+    sh.vfs.symlink(path, target if "s" in flags else sh.path(target), sh.user)
+
+
+@cmd("chmod")
+def chmod(sh, argv, io):
+    args = [a for a in argv[1:] if a not in ("-R", "-v", "-f", "--recursive", "--")]
+    if len(args) < 2:
+        io.err.write("chmod: missing operand\nTry 'chmod --help' for more information.\n")
+        return 1
+    spec, status = args[0], 0
+    for name in args[1:]:
+        try:
+            node = sh.vfs.get(sh.path(name))
+            if node is None:
+                raise VfsError("No such file or directory")
+            mode = node.mode
+            if re.fullmatch(r"[0-7]{1,4}", spec):
+                mode = int(spec, 8)
+            else:
+                for clause in spec.split(","):
+                    m = re.fullmatch(r"([ugoa]*)([-+=])([rwxXst]*)", clause)
+                    if not m:
+                        io.err.write(f"chmod: invalid mode: ‘{spec}’\nTry 'chmod --help' for more information.\n")  # fmt: skip
+                        return 1
+                    bits = sum({"r": 4, "w": 2, "x": 1, "X": 1}.get(c, 0) for c in set(m[3]))
+                    who = m[1].replace("a", "ugo") or "ugo"
+                    mask = sum(bits << {"u": 6, "g": 3, "o": 0}[w] for w in set(who))
+                    full = sum(7 << {"u": 6, "g": 3, "o": 0}[w] for w in set(who))
+                    mode = mode | mask if m[2] == "+" else mode & ~mask if m[2] == "-" else mode & ~full | mask  # fmt: skip
+            sh.vfs.chattr(sh.path(name), sh.user, mode=mode)
+        except VfsError as exc:
+            what = "cannot access" if "No such" in exc.message else "changing permissions of"
+            io.err.write(f"chmod: {what} '{name}': {exc.message}\n")
+            status = 1
+    return status
+
+
+@cmd("chown", "chgrp", "chattr", "lsattr")
+def chown(sh, argv, io):
+    args = [a for a in argv[1:] if not re.match(r"[-+][a-zA-Z]", a)]
+    if argv[0] == "lsattr":
+        for name in args or ["."]:
+            io.out.write(f"--------------e------- {name}\n")
+        return 0
+    if argv[0] == "chattr":
+        missing = [a for a in args if not sh.vfs.exists(sh.path(a))]
+        for name in missing:
+            io.err.write(f"chattr: No such file or directory while trying to stat {name}\n")
+        return int(bool(missing))
+    if len(args) < 2:
+        io.err.write(f"{argv[0]}: missing operand\n")
+        return 1
+    status, (owner, _, group) = 0, args[0].partition(":")
+    for name in args[1:]:
+        try:
+            if sh.user != "root":
+                raise VfsError("Operation not permitted")
+            sh.vfs.chattr(sh.path(name), sh.user, **({"owner": owner, "group": group or owner} if argv[0] == "chown" else {"group": owner}))  # fmt: skip
+        except VfsError as exc:
+            io.err.write(f"{argv[0]}: changing ownership of '{name}': {exc.message}\n")
+            status = 1
+    return status
+
+
+@cmd("file")
+def file_(sh, argv, io):
+    for name in [a for a in argv[1:] if not a.startswith("-")]:
+        node = sh.vfs.get(sh.path(name))
+        if node is None:
+            kind = f"cannot open `{name}' (No such file or directory)"
+        elif node.kind == "dir":
+            kind = "directory"
+        elif node.binary:
+            kind = "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, stripped"  # fmt: skip
+        elif not node.length:
+            kind = "empty"
+        elif node.content.startswith("#!"):
+            shebang = node.content.split("\n", 1)[0][2:]
+            kind = ("Bourne-Again" if "bash" in shebang else "POSIX") + " shell script, ASCII text executable"  # fmt: skip
+        else:
+            kind = "ASCII text" if node.content.isascii() else "Unicode text, UTF-8 text"
+        io.out.write(f"{name}: {kind}\n")
+
+
+@cmd("stat")
+def stat(sh, argv, io):
+    if any(a.startswith("-") for a in argv[1:]):
+        return DELEGATE
+    status = 0
+    for name in argv[1:]:
+        path = sh.path(name)
+        node = sh.vfs.get(path, follow=False)
+        if node is None:
+            io.err.write(f"stat: cannot statx '{name}': No such file or directory\n")
+            status = 1
+            continue
+        uid, gid = sh.ids(node.owner) or (1001, 1001)
+        kind = {"dir": "directory", "link": "symbolic link"}.get(node.kind, "regular file" if node.length else "regular empty file")  # fmt: skip
+        when = datetime.fromtimestamp(node.mtime, UTC).strftime("%Y-%m-%d %H:%M:%S.%f000 +0000")
+        inode = stable_int("inode" + path, 131073, 2600000)
+        io.out.write(
+            f"  File: {name}\n  Size: {node.length:<10}\tBlocks: {(node.length + 4095) // 4096 * 8:<10} "
+            f"IO Block: 4096   {kind}\nDevice: 8,1\tInode: {inode:<11} Links: {2 if node.kind == 'dir' else 1}\n"
+            f"Access: ({node.mode:04o}/{mode_string(node)})  Uid: ({uid:5d}/{node.owner:>8})   "
+            f"Gid: ({gid:5d}/{node.group:>8})\nAccess: {when}\nModify: {when}\nChange: {when}\n Birth: {when}\n"
+        )
+    return status
+
+
+@cmd("find")
+def find(sh, argv, io):
+    args, roots = argv[1:], []
+    while args and not args[0].startswith(("-", "(", "!")):
+        roots.append(args.pop(0))
+    tests, i = [], 0
+    import fnmatch
+
+    while i < len(args):
+        key, value = args[i], args[i + 1] if i + 1 < len(args) else ""
+        if key in ("-name", "-iname"):
+            low = key == "-iname"
+            tests.append(lambda p, n, v=value, low=low: fnmatch.fnmatchcase(p.rsplit("/", 1)[1].lower() if low else p.rsplit("/", 1)[1], v.lower() if low else v))  # fmt: skip
+        elif key == "-type" and value in ("f", "d", "l"):
+            kind = {"f": "file", "d": "dir", "l": "link"}[value]
+            tests.append(lambda p, n, k=kind: n.kind == k)
+        elif key == "-perm" and re.fullmatch(r"[-/][ug+=s0-7]+", value):
+            tests.append(lambda p, n: bool(n.mode & 0o6000) or p in ("/usr/bin/sudo", "/usr/bin/su", "/usr/bin/passwd", "/usr/bin/mount", "/usr/bin/umount", "/usr/bin/newgrp", "/usr/bin/chsh", "/usr/bin/chfn", "/usr/bin/gpasswd"))  # fmt: skip
+        elif key == "-user":
+            tests.append(lambda p, n, v=value: n.owner == v)
+        elif key == "-maxdepth" and value.isdigit():
+            pass
+        elif key in ("-print", "-xdev", "-mount"):
+            i += 1
+            continue
+        else:
+            return DELEGATE
+        i += 2
+    depth = int(args[args.index("-maxdepth") + 1]) if "-maxdepth" in args else 99
+    status = 0
+    for root in roots or ["."]:
+        base = sh.path(root)
+        node = sh.vfs.get(base, follow=False)
+        if node is None:
+            io.err.write(f"find: ‘{root}’: No such file or directory\n")
+            status = 1
+            continue
+        stack, seen = [(root.rstrip("/") or "/", base, node, 0)], 0
+        while stack and seen < 5000:
+            label, path, node, level = stack.pop()
+            seen += 1
+            if all(t(path if path != "/" else "//", node) for t in tests):
+                io.out.write(label + "\n")
+            if node.kind == "dir" and level < depth:
+                if not sh.vfs.allowed(node, sh.user, 4):
+                    io.err.write(f"find: ‘{label}’: Permission denied\n")
+                    status = 1
+                    continue
+                for child in reversed(sh.vfs.listdir(path)):
+                    full = sh.vfs.norm(child, path)
+                    stack.append((label.rstrip("/") + "/" + child, full, sh.vfs.get(full, follow=False), level + 1))  # fmt: skip
+    return status
+
+
+@cmd("du")
+def du(sh, argv, io):
+    parsed = opts(argv, "shcakx", ["max-depth="])
+    if parsed is None or "s" not in parsed[0]:
+        return DELEGATE
+    flags, names = parsed
+    for name in names or ["."]:
+        path = sh.path(name)
+        if not sh.vfs.exists(path):
+            io.err.write(f"du: cannot access '{name}': No such file or directory\n")
+            continue
+        real = sh.vfs.resolve(path).rstrip("/") + "/"
+        size = sum(n.length for p, n in {**sh.vfs.base, **sh.vfs.overlay}.items() if n and p.startswith(real))  # fmt: skip
+        kb = max(4, size // 1024) if real != "/" else 11832004
+        io.out.write(f"{human(kb * 1024) if 'h' in flags else kb}\t{name}\n")
+
+
+@cmd("basename", "dirname", "readlink", "realpath")
+def basename(sh, argv, io):
+    names = [a for a in argv[1:] if not a.startswith("-")]
+    if not names:
+        io.err.write(f"{argv[0]}: missing operand\n")
+        return 1
+    if argv[0] == "basename":
+        base = names[0].rstrip("/").rsplit("/", 1)[-1]
+        io.out.write((base.removesuffix(names[1]) if len(names) > 1 else base) + "\n")
+    elif argv[0] == "dirname":
+        head = names[0].rstrip("/").rsplit("/", 1)
+        io.out.write(((head[0] or "/") if len(head) > 1 else ".") + "\n")
+    elif argv[0] == "readlink" and len(argv) == 2:
+        node = sh.vfs.get(sh.path(names[0]), follow=False)
+        if not node or node.kind != "link":
+            return 1
+        io.out.write(node.target + "\n")
+    else:
+        io.out.write(sh.vfs.resolve(sh.path(names[0])) + "\n")
+
+
+@cmd("dd")
+def dd(sh, argv, io):
+    args = dict(a.split("=", 1) for a in argv[1:] if "=" in a)
+    size = re.fullmatch(r"(\d{1,9})([cwbkKMG]?)B?", args.get("bs", "512"))
+    if not size:
+        return DELEGATE
+    unit = {"": 1, "c": 1, "w": 2, "b": 512, "k": 1024, "K": 1024, "M": 1 << 20, "G": 1 << 30}
+    block = int(size[1]) * unit[size[2]]
+    source = args.get("if")
+    if source in ("/dev/zero", "/dev/urandom", "/dev/random"):
+        count = int(args["count"]) if args.get("count", "").isdigit() else 2048
+        total, data = min(block * count, 20 << 30), ""
+    else:
+        data = sh.read(source) if source else io.stdin or ""
+        count = int(args["count"]) if args.get("count", "").isdigit() else 1 << 30
+        data = data[: block * count]
+        total = len(data)
+        count = (total + block - 1) // block if block else 0
+    if "of" in args:
+        sh.vfs.write(sh.path(args["of"]), data, sh.user, size=total if not data else None)
+    else:
+        io.out.write(data)
+    speed = 1.1e9 if source == "/dev/zero" else 4.1e8
+    took = max(total / speed, 0.000031)
+    sh.sleep(min(took, 3))
+    full, part = (total // block, int(bool(total % block))) if block else (0, 0)
+    size_text = f"{total} bytes copied"
+    if total >= 1000:
+        dec, bin_ = total, total
+        for u_dec, u_bin, d, b in (("GB", "GiB", 1e9, 1 << 30), ("MB", "MiB", 1e6, 1 << 20), ("kB", "KiB", 1e3, 1 << 10)):  # fmt: skip
+            if total >= d:
+                show = lambda v: f"{v:.1f}" if v < 10 else f"{v:.0f}"  # noqa: E731
+                dec, bin_ = f"{show(total / d)} {u_dec}", f"{show(total / b)} {u_bin}"
+                break
+        size_text = f"{total} bytes ({dec}, {bin_}) copied"
+    io.err.write(f"{full}+{part} records in\n{full}+{part} records out\n{size_text}, {took:.6g} s, {total / took / 1e6:.0f} MB/s\n")  # fmt: skip
+
+
+# --------------------------------------------------------------------- text tools
+
+
+@text_filter("sort")
+def sort(sh, argv, io):
+    parsed = opts(argv, "nrufhVk:t:")
+    if parsed is None or "k" in parsed[0] or "t" in parsed[0] or "V" in parsed[0]:
+        return DELEGATE
+    flags, names = parsed
+
+    def number(line):
+        m = re.match(r"\s*(-?\d+(?:\.\d+)?)([KMGT]?)", line)
+        return float(m[1]) * 1024 ** " KMGT".index(m[2] or " ") if m else 0.0
+
+    def run(text):
+        rows = lines_of(text)
+        rows = sorted(set(rows)) if "u" in flags else sorted(rows)
+        if "n" in flags or "h" in flags:
+            rows.sort(key=number)
+        return joined(rows[::-1] if "r" in flags else rows)
+
+    return names, run
+
+
+@text_filter("uniq")
+def uniq(sh, argv, io):
+    parsed = opts(argv, "cdui")
+    if parsed is None:
+        return DELEGATE
+    flags, names = parsed
+
+    def run(text):
+        rows = []
+        for line in lines_of(text):
+            if rows and rows[-1][1] == line:
+                rows[-1][0] += 1
+            else:
+                rows.append([1, line])
+        if "d" in flags:
+            rows = [r for r in rows if r[0] > 1]
+        if "u" in flags:
+            rows = [r for r in rows if r[0] == 1]
+        return joined(f"{n:7d} {line}" if "c" in flags else line for n, line in rows)
+
+    return names[:1], run
+
+
+@text_filter("cut")
+def cut(sh, argv, io):
+    parsed = opts(argv, "d:f:c:b:s")
+    if parsed is None:
+        return DELEGATE
+    flags, names = parsed
+    spec = flags.get("f") or flags.get("c") or flags.get("b")
+    if not spec or not re.fullmatch(r"[\d,-]{1,60}", spec):
+        return DELEGATE
+    ranges = []
+    for item in spec.split(","):
+        a, dash, b = item.partition("-")
+        if not a and not b:
+            return DELEGATE
+        ranges.append((int(a or 1), int(b) if b else (10**9 if dash else int(a))))
+    delim = flags.get("d", "\t")
+
+    def run(text):
+        out = []
+        for line in lines_of(text):
+            if "f" in flags and delim not in line:
+                if "s" not in flags:
+                    out.append(line)
+                continue
+            cells = line.split(delim) if "f" in flags else list(line)
+            keep = [c for i, c in enumerate(cells, 1) if any(a <= i <= b for a, b in ranges)]
+            out.append((delim if "f" in flags else "").join(keep))
+        return joined(out)
+
+    return names, run
+
+
+@cmd("tr")
+def tr(sh, argv, io):
+    parsed = opts(argv, "dsc")
+    if parsed is None or not parsed[1] or "c" in parsed[0] and "d" not in parsed[0]:
+        return DELEGATE
+    flags, sets = parsed
+
+    def expand(text):
+        text = unescape(text)[0]
+        for name, chars in (("lower", "a-z"), ("upper", "A-Z"), ("digit", "0-9"), ("space", " \t\n\r"), ("alnum", "a-zA-Z0-9"), ("alpha", "a-zA-Z")):  # fmt: skip
+            text = text.replace(f"[:{name}:]", chars)
+        return re.sub(r"(.)-(.)", lambda m: "".join(map(chr, range(ord(m[1]), min(ord(m[2]), ord(m[1]) + 300) + 1))), text, flags=re.S)  # fmt: skip
+
+    text, first = io.stdin or "", expand(sets[0])
+    if "d" in flags:
+        text = "".join(c for c in text if (c in first) == ("c" in flags))
+    elif len(sets) > 1:
+        second = expand(sets[1])
+        if not second:
+            return DELEGATE
+        second += second[-1] * (len(first) - len(second))
+        text = text.translate({ord(a): b for a, b in zip(first, second, strict=False)})
+        first = second
+    if "s" in flags:
+        text = re.sub(r"(.)\1+", lambda m: m[1] if m[1] in first else m[0], text, flags=re.S)
+    io.out.write(text)
+
+
+@cmd("wc")
+def wc(sh, argv, io):
+    parsed = opts(argv, "lwcm")
+    if parsed is None:
+        return DELEGATE
+    flags, names = parsed
+    status, rows = 0, []
+    for name, text in inputs(sh, names, io, "wc"):
+        if text is None:
+            status = 1
+            continue
+        data = {"l": text.count("\n"), "w": len(text.split()), "c": len(text.encode("utf-8", "replace")), "m": len(text)}  # fmt: skip
+        rows.append(([data[k] for k in "lwmc" if (k in flags if flags else k != "m")], name))
+    if len(rows) > 1:
+        rows.append(([sum(c) for c in zip(*(r[0] for r in rows), strict=True)], "total"))
+    for values, name in rows:
+        width = 1 if len(values) == 1 else 7
+        tail = f" {name}" if names else ""
+        io.out.write(" ".join(f"{v:>{width}}" for v in values) + tail + "\n")
+    return status
+
+
+def safe_regex(pattern, extended, ignore, fixed=False):
+    """Translate a grep pattern. Refuse shapes that could make `re` explode."""
+    if fixed:
+        return re.compile(re.escape(pattern), re.I if ignore else 0)
+    if len(pattern) > 300 or re.search(r"[*+}?]\)?[*+{]|\)[*+{]", pattern):
+        return None
+    if not extended:
+        pattern = re.sub(r"\\([|(){}+?])|([|(){}+?])", lambda m: m[1] or "\\" + m[2], pattern)
+    pattern = re.sub(r"\[:(\w+):\]", lambda m: {"space": r"\s", "digit": r"\d", "alpha": "a-zA-Z", "alnum": "a-zA-Z0-9", "upper": "A-Z", "lower": "a-z"}.get(m[1], ""), pattern)  # fmt: skip
+    pattern = pattern.replace(r"\<", r"\b").replace(r"\>", r"\b")
+    try:
+        return re.compile(pattern, re.I if ignore else 0)
+    except re.error:
+        return None
+
+
+@cmd("grep", "egrep", "fgrep")
+def grep(sh, argv, io):
+    parsed = opts(argv, "EFGPivcnlqosrRwxhHae:A:B:C:m:", ["color=", "include="])
+    if parsed is None or any(k in parsed[0] for k in "PABCmx") or "include" in parsed[0]:
+        return DELEGATE
+    flags, names = parsed
+    if "e" in flags:
+        pattern = flags["e"]
+    elif names:
+        pattern = names.pop(0)
+    else:
+        io.err.write("Usage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.\n")  # fmt: skip
+        return 2
+    regex = safe_regex(pattern, "E" in flags or argv[0] == "egrep", "i" in flags, "F" in flags or argv[0] == "fgrep")  # fmt: skip
+    if regex is None:
+        return DELEGATE
+    if "w" in flags:
+        regex = re.compile(rf"\b(?:{regex.pattern})\b", regex.flags)
+    if "r" in flags or "R" in flags:
+        roots, names = names or ["."], []
+        for root in roots:
+            base = sh.vfs.resolve(sh.path(root))
+            node = sh.vfs.get(base)
+            if node and node.kind == "file":
+                names.append(root)
+                continue
+            for p, n in sorted({**sh.vfs.base, **sh.vfs.overlay}.items()):
+                if n and n.kind == "file" and not n.binary and p.startswith(base.rstrip("/") + "/") and sh.vfs.allowed(n, sh.user, 4):  # fmt: skip
+                    names.append(root.rstrip("/") + p[len(base.rstrip("/")) :])
+    hit, many = False, len(names) > 1 or "r" in flags or "H" in flags
+    for name, text in inputs(sh, names, io, "grep"):
+        if text is None:
+            continue
+        tag = f"{name}:" if many and "h" not in flags else ""
+        found = [(n, line) for n, line in enumerate(lines_of(text), 1) if bool(regex.search(line[:4000])) != ("v" in flags)]  # fmt: skip
+        hit = hit or bool(found)
+        if "q" in flags:
+            continue
+        if "l" in flags:
+            if found:
+                io.out.write(name + "\n")
+        elif "c" in flags:
+            io.out.write(f"{tag}{len(found)}\n")
+        else:
+            for n, line in found:
+                mark = f"{tag}{n}:" if "n" in flags else tag
+                for piece in [m[0] for m in regex.finditer(line[:4000]) if m[0]] if "o" in flags else [line]:  # fmt: skip
+                    io.out.write(f"{mark}{piece}\n")
+    return 0 if hit else 1
+
+
+@cmd("sed")
+def sed(sh, argv, io):
+    parsed = opts(argv, "nrEie:")
+    if parsed is None or "i" in parsed[0]:
+        return DELEGATE
+    flags, names = parsed
+    program = flags.get("e") or (names.pop(0) if names else "")
+    m = re.fullmatch(r"s([/|#,:@])((?:\\.|(?!\1).)*)\1((?:\\.|(?!\1).)*)\1([gI]*)", program)
+    line_range = re.fullmatch(r"(\d+)(?:,(\d+|\$))?p", program) if "n" in flags else None
+    if m and "n" not in flags:
+        regex = safe_regex(m[2], "r" in flags or "E" in flags, "I" in m[4])
+        if regex is None:
+            return DELEGATE
+        repl = re.sub(r"\\(\d)|&|\\(.)", lambda x: rf"\g<{x[1]}>" if x[1] else r"\g<0>" if x[0] == "&" else re.escape(x[2]).replace("\\/", "/"), m[3])  # fmt: skip
+
+        def run(line, _n):
+            return regex.sub(repl, line, 0 if "g" in m[4] else 1)
+    elif line_range:
+        first = int(line_range[1])
+        last = first if not line_range[2] else 10**9 if line_range[2] == "$" else int(line_range[2])
+
+        def run(line, n):
+            return line if first <= n <= last else None
+    else:
+        return DELEGATE
+    status = 0
+    for _name, text in inputs(sh, names, io, "sed"):
+        if text is None:
+            status = 2
+            continue
+        try:
+            rows = [run(line, n) for n, line in enumerate(lines_of(text), 1)]
+        except re.error:
+            return DELEGATE
+        io.out.write(joined(r for r in rows if r is not None))
+    return status
+
+
+@cmd("awk", "gawk", "mawk")
+def awk(sh, argv, io):
+    """Only `[/regex/|NR==n] {print $1, "x", $NF}`; other programs are delegated."""
+    parsed = opts(argv, "F:v:")
+    if parsed is None or "v" in parsed[0] or not parsed[1]:
+        return DELEGATE
+    flags, names = parsed
+    m = re.fullmatch(r"\s*(?:/((?:\\.|[^/])*)/|NR\s*==\s*(\d+))?\s*\{\s*print\b([^{}]*?);?\s*\}\s*", names.pop(0))  # fmt: skip
+    if not m:
+        return DELEGATE
+    token = re.compile(r'\s*(?:(\$NF|\$\d{1,3}|NF|NR)|"((?:\\.|[^"\\])*)"|(,))')
+    items, pos, body = [], 0, m[3].strip()
+    while pos < len(body):
+        t = token.match(body, pos)
+        if not t:
+            return DELEGATE
+        items.append(("sep", " ") if t[3] else ("str", unescape(t[2])[0]) if t[2] is not None else ("field", t[1]))  # fmt: skip
+        pos = t.end()
+    regex = safe_regex(m[1], True, False) if m[1] else None
+    if m[1] and regex is None:
+        return DELEGATE
+    fs = flags.get("F")
+    if fs and len(fs) > 1 and safe_regex(fs, True, False) is None:
+        return DELEGATE
+    for _name, text in inputs(sh, names, io, argv[0]):
+        for n, line in enumerate(lines_of(text or ""), 1):
+            if regex and not regex.search(line[:4000]) or m[2] and int(m[2]) != n:
+                continue
+            cells = line.split() if fs in (None, " ") else re.split(fs, line) if len(fs) > 1 else line.split(fs)  # fmt: skip
+
+            def value(kind, v, cells=cells, line=line, n=n):
+                if kind != "field":
+                    return v
+                if v in ("NF", "NR"):
+                    return str(len(cells) if v == "NF" else n)
+                index = len(cells) if v == "$NF" else int(v[1:])
+                return line if index == 0 else cells[index - 1] if index <= len(cells) else ""
+
+            io.out.write(("".join(value(k, v) for k, v in items) if items else line) + "\n")
+
+
+@cmd("tee")
+def tee(sh, argv, io):
+    text = io.stdin or ""
+    for name in [a for a in argv[1:] if not a.startswith("-")]:
+        try:
+            sh.vfs.write(sh.path(name), text, sh.user, append="-a" in argv)
+        except VfsError as exc:
+            io.err.write(f"tee: {name}: {exc.message}\n")
+    io.out.write(text)
+
+
+@cmd("rev", "tac")
+def rev(sh, argv, io):
+    for _name, text in inputs(sh, [a for a in argv[1:] if not a.startswith("-")], io, argv[0]):
+        rows = lines_of(text or "")
+        io.out.write(joined(rows[::-1] if argv[0] == "tac" else [r[::-1] for r in rows]))
+
+
+@cmd("seq")
+def seq(sh, argv, io):
+    nums = argv[1:]
+    if not nums or len(nums) > 3 or not all(re.fullmatch(r"-?\d{1,9}", n) for n in nums):
+        return DELEGATE
+    values = list(map(int, nums))
+    first, step, last = (1, 1, values[0]) if len(values) == 1 else (values[0], 1, values[1]) if len(values) == 2 else values  # fmt: skip
+    if not step:
+        return DELEGATE
+    io.out.write(joined(map(str, range(first, last + (1 if step > 0 else -1), step)[:20000])))
+
+
+@cmd("yes")
+def yes(sh, argv, io):
+    for _ in range(200):
+        io.out.write((" ".join(argv[1:]) or "y") + "\n")
+
+
+@cmd("base64")
+def b64(sh, argv, io):
+    parsed = opts(argv, "dDw:i", ["decode", "wrap="])
+    if parsed is None:
+        return DELEGATE
+    flags, names = parsed
+    for _name, text in inputs(sh, names, io, "base64"):
+        if text is None:
+            return 1
+        if any(k in flags for k in ("d", "D", "decode")):
+            clean = re.sub(r"\s", "", text)
+            good = re.match(r"[A-Za-z0-9+/]*={0,2}", clean)[0]
+            data = base64.b64decode(good[: len(good) // 4 * 4])
+            io.out.write(data.decode("utf-8", "surrogateescape"))
+            if good != clean or len(clean) % 4:
+                io.err.write("base64: invalid input\n")
+                return 1
+        else:
+            data = base64.b64encode(text.encode("utf-8", "surrogateescape")).decode()
+            wrap = int(flags.get("w", flags.get("wrap", 76)) or 0)
+            rows = [data[i : i + wrap] for i in range(0, len(data), wrap)] if wrap else [data]
+            io.out.write("\n".join(rows) + ("\n" if wrap and data else ""))
+
+
+@cmd("md5sum", "sha1sum", "sha224sum", "sha256sum", "sha512sum")
+def hashes(sh, argv, io):
+    names, status = [a for a in argv[1:] if not a.startswith("-")], 0
+    if len(names) + 1 != len(argv):
+        return DELEGATE
+    for name, text in inputs(sh, names, io, argv[0]):
+        if text is None:
+            status = 1
+            continue
+        node = sh.vfs.get(sh.path(name)) if name != "-" else None
+        data = text.encode("utf-8", "surrogateescape")
+        if node and node.binary:
+            data = (sh.vfs.resolve(sh.path(name)) + node.origin).encode()
+        digest = hashlib.new(argv[0][:-3], data, usedforsecurity=False).hexdigest()
+        io.out.write(f"{digest}  {name}\n")
+    return status
+
+
+# --------------------------------------------------------------------- system facts
+
+
+@cmd("uname")
+def uname(sh, argv, io):
+    parsed = opts(
+        argv, "asnrvmpio", ["all", "kernel-name", "nodename", "kernel-release", "machine"]
+    )
+    if parsed is None:
+        return DELEGATE
+    flags = {{"all": "a", "kernel-name": "s", "nodename": "n", "kernel-release": "r", "machine": "m"}.get(k, k) for k in parsed[0]}  # fmt: skip
+    facts = {**sh.persona.uname, "p": "unknown", "i": "unknown"}
+    keys = "snrvmo" if "a" in flags else [k for k in "snrvmpio" if k in (flags or {"s"})]
+    io.out.write(" ".join(facts[k] for k in keys) + "\n")
+
+
+@cmd("arch")
+def arch(sh, argv, io):
+    io.out.write("x86_64\n")
+
+
+@cmd("hostname", "dnsdomainname", "domainname")
+def hostname(sh, argv, io):
+    settings = sh.persona.settings
+    if argv[0] != "hostname" or "-d" in argv:
+        io.out.write(settings.domain + "\n")
+    elif "-I" in argv or "-i" in argv:
+        io.out.write(sh.persona.private_ip + " \n")
+    elif "-f" in argv or "--fqdn" in argv:
+        io.out.write(f"{sh.persona.hostname}.{settings.domain}\n")
+    elif len(argv) > 1 and not argv[1].startswith("-"):
+        if sh.user != "root":
+            io.err.write("hostname: you must be root to change the host name\n")
+            return 1
+    else:
+        io.out.write(sh.persona.hostname + "\n")
+
+
+@cmd("whoami", "logname")
+def whoami(sh, argv, io):
+    io.out.write(sh.user + "\n")
+
+
+@cmd("id", "groups")
+def id_(sh, argv, io):
+    names = [a for a in argv[1:] if not a.startswith("-")]
+    user = names[0] if names else sh.user
+    ids = sh.ids(user)
+    if ids is None:
+        io.err.write(f"{argv[0]}: ‘{user}’: no such user\n")
+        return 1
+    uid, gid = ids
+    group = {33: "www-data", 65534: "nogroup"}.get(gid, user)
+    extra = [(27, "sudo")] if uid >= 1000 and uid < 60000 else []
+    flags = {c for a in argv[1:] if a.startswith("-") for c in a[1:]}
+    if argv[0] == "groups":
+        io.out.write(" ".join([group, *(n for _, n in extra)]) + "\n")
+    elif "u" in flags:
+        io.out.write((user if "n" in flags else str(uid)) + "\n")
+    elif "g" in flags:
+        io.out.write((group if "n" in flags else str(gid)) + "\n")
+    elif "G" in flags:
+        io.out.write(" ".join([group if "n" in flags else str(gid), *(n if "n" in flags else str(g) for g, n in extra)]) + "\n")  # fmt: skip
+    else:
+        groups = ",".join(f"{g}({n})" for g, n in [(gid, group), *extra])
+        io.out.write(f"uid={uid}({user}) gid={gid}({group}) groups={groups}\n")
+
+
+def uptime_text(sh):
+    up = int(time.time() - sh.persona.boot_time)
+    days, hours, minutes = up // 86400, up % 86400 // 3600, up % 3600 // 60
+    return f"{days} day{'s' if days != 1 else ''}, {hours:2d}:{minutes:02d}"
+
+
+def uptime_line(sh):
+    load = sh.persona.load().replace(" ", ", ")
+    return f" {sh.persona.now():%H:%M:%S} up {uptime_text(sh)},  1 user,  load average: {load}\n"
+
+
+@cmd("uptime")
+def uptime(sh, argv, io):
+    if "-p" in argv:
+        up = int(time.time() - sh.persona.boot_time)
+        weeks, days = divmod(up // 86400, 7)
+        parts = [(weeks, "week"), (days, "day"), (up % 86400 // 3600, "hour"), (up % 3600 // 60, "minute")]  # fmt: skip
+        io.out.write("up " + ", ".join(f"{n} {w}{'s' if n != 1 else ''}" for n, w in parts if n) + "\n")  # fmt: skip
+    elif "-s" in argv:
+        io.out.write(f"{datetime.fromtimestamp(sh.persona.boot_time, UTC):%Y-%m-%d %H:%M:%S}\n")
+    else:
+        io.out.write(uptime_line(sh))
+
+
+@cmd("w", "who", "users")
+def who(sh, argv, io):
+    start = datetime.fromtimestamp(sh.started, UTC)
+    if argv[0] == "users":
+        io.out.write(sh.user + "\n")
+    elif argv[0] == "who":
+        io.out.write(f"{sh.user:<8} pts/0        {start:%Y-%m-%d %H:%M} ({sh.client})\n")
+    else:
+        io.out.write(
+            uptime_line(sh)
+            + "USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\n"
+            f"{sh.user:<8} pts/0    {sh.client:<16} {start:%H:%M}    0.00s  0.03s  0.00s w\n"
+        )
+
+
+@cmd("last", "lastlog")
+def last(sh, argv, io):
+    if argv[0] == "lastlog":
+        return DELEGATE
+    start = datetime.fromtimestamp(sh.started, UTC)
+    boot = datetime.fromtimestamp(sh.persona.boot_time, UTC)
+    rows = [f"{sh.user:<8} pts/0        {sh.client:<16} {start:%a %b %e %H:%M}   still logged in"]
+    for i in range(1, 5):
+        when = start - timedelta(hours=stable_int(f"last{i}", 20, 60) * i)
+        minutes = stable_int(f"dur{i}", 2, 58)
+        rows.append(f"deploy   pts/0        {sh.persona.gateway:<16} {when:%a %b %e %H:%M} - {when + timedelta(minutes=minutes):%H:%M}  (00:{minutes:02d})")  # fmt: skip
+    rows.append(f"reboot   system boot  6.1.0-40-amd64   {boot:%a %b %e %H:%M}   still running")
+    limit = next((int(a[1:]) for a in argv[1:] if re.fullmatch(r"-\d{1,4}", a)), None)
+    if "-n" in argv and argv[-1].isdigit():
+        limit = int(argv[-1])
+    io.out.write(joined(rows[:limit]) + f"\nwtmp begins {boot - timedelta(days=30):%a %b %e %H:%M:%S %Y}\n")  # fmt: skip
+
+
+@cmd("date")
+def date(sh, argv, io):
+    now = sh.persona.now()
+    args = [a for a in argv[1:] if a not in ("-u", "--utc")]
+    if not args:
+        io.out.write(f"{now:%a %b %e %H:%M:%S UTC %Y}\n")
+    elif len(args) == 1 and args[0].startswith("+"):
+        text = args[0][1:].replace("%s", str(int(now.timestamp()))).replace("%N", f"{now.microsecond}000")  # fmt: skip
+        text = re.sub(r"%([^aAbBcdDeFHIjklmMnpPrRStTuUwWxXyYzZ%])", r"%%\1", text)
+        text = text.replace("%F", "%Y-%m-%d").replace("%T", "%H:%M:%S").replace("%R", "%H:%M")
+        text = text.replace("%D", "%m/%d/%y").replace("%e", f"{now.day:2d}").replace("%n", "\n")
+        text = text.replace("%k", f"{now.hour:2d}").replace("%P", f"{now:%p}".lower())
+        try:
+            io.out.write(now.strftime(re.sub(r"%[lrtu]", "", text)) + "\n")
+        except ValueError:
+            return DELEGATE
+    else:
+        return DELEGATE
+
+
+@cmd("ps")
+def ps(sh, argv, io):
+    flags = "".join(argv[1:]).replace("-", "")
+    if not re.fullmatch(r"[aefuxwAlH]*", flags):
+        return DELEGATE
+    uid, day = sh.user[:7] + "+" if len(sh.user) > 8 else sh.user, f"{sh.persona.now():%b%d}"
+    boot = f"{datetime.fromtimestamp(sh.persona.boot_time, UTC):%b%d}"
+    pid = 1000 + int(sh.started) % 28000
+    mine = [
+        (pid - 9, "root", "?", "Ss", "0.0", "0.2", 17716, 10988, f"sshd: {sh.user} [priv]"),
+        (pid - 1, sh.user, "?", "S", "0.0", "0.1", 17976, 6700, f"sshd: {sh.user}@pts/0"),
+        (pid, sh.user, "pts/0", "Ss", "0.0", "0.1", 8088, 4944, "-bash"),
+        (pid + 7, sh.user, "pts/0", "R+", "0.0", "0.1", 11492, 4776, " ".join(argv)),
+    ]
+    if not flags:
+        io.out.write("    PID TTY          TIME CMD\n")
+        for p in mine[2:]:
+            io.out.write(f"{p[0]:7d} {p[2]:<8} 00:00:00 {p[8].lstrip('-').split()[0]}\n")
+        return 0
+    rows = [*PROCESSES, *mine] if set(flags) & set("aexA") else mine[2:]
+    if "u" in flags:
+        io.out.write("USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND\n")
+        for i, p in enumerate(rows):
+            when = boot if i < len(PROCESSES) else day
+            io.out.write(f"{(uid if p[1] == sh.user else p[1]):<8} {p[0]:7d} {p[4]:>4} {p[5]:>4} {p[6]:6d} {p[7]:5d} {p[2]:<8} {p[3]:<4} {when:<7} 0:00 {p[8]}\n")  # fmt: skip
+    elif "f" in flags:
+        io.out.write("UID          PID    PPID  C STIME TTY          TIME CMD\n")
+        for i, p in enumerate(rows):
+            when = boot if i < len(PROCESSES) else day
+            parent = 0 if p[0] < 3 else 2 if p[8].startswith("[") else 1
+            io.out.write(f"{(uid if p[1] == sh.user else p[1]):<8} {p[0]:7d} {parent:7d}  0 {when:<5} {p[2]:<8} 00:00:00 {p[8]}\n")  # fmt: skip
+    else:
+        io.out.write("    PID TTY      STAT   TIME COMMAND\n" if "x" in flags else "    PID TTY          TIME CMD\n")  # fmt: skip
+        for p in rows:
+            name = p[8].strip("[]").split()[0].rsplit("/", 1)[-1].rstrip(":")
+            io.out.write(f"{p[0]:7d} {p[2]:<8} {p[3]:<4}   0:00 {p[8]}\n" if "x" in flags else f"{p[0]:7d} {p[2]:<8} 00:00:00 {name}\n")  # fmt: skip
+
+
+@cmd("top")
+def top(sh, argv, io):
+    if "-b" not in "".join(argv[1:]) and "-bn" not in " ".join(argv):
+        if sh.interactive and io.tty_in:
+            return DELEGATE
+        io.err.write("top: failed tty get\n")
+        return 1
+    m = {k: v / 1024 for k, v in sh.persona.memory().items()}
+    io.out.write(
+        f"top -{uptime_line(sh)}Tasks: {len(PROCESSES) + 4:3d} total,   1 running, {len(PROCESSES) + 3:3d} sleeping,   0 stopped,   0 zombie\n"  # fmt: skip
+        "%Cpu(s):  0.0 us,  3.1 sy,  0.0 ni, 96.9 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st \n"
+        f"MiB Mem : {m['total']:8.1f} total, {m['free']:8.1f} free, {m['used']:8.1f} used, {m['cache']:8.1f} buff/cache     \n"  # fmt: skip
+        f"MiB Swap:      0.0 total,      0.0 free,      0.0 used. {m['available']:8.1f} avail Mem \n\n"
+        "    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND\n"
+    )
+    for p in PROCESSES:
+        name = p[8].strip("[]").split()[0].rsplit("/", 1)[-1].rstrip(":")
+        io.out.write(f"{p[0]:7d} {p[1]:<8}  20   0 {p[6]:7d} {p[7]:6d} {p[7] * 2 // 3:6d} S   {p[4]}   {p[5]}   0:{stable_int(name, 0, 59):02d}.{stable_int(name + 'c', 0, 99):02d} {name}\n")  # fmt: skip
+
+
+@cmd("pidof", "pgrep", "pkill", "killall", "kill")
+def kill(sh, argv, io):
+    names = [a for a in argv[1:] if not a.startswith("-")]
+    if argv[0] == "kill":
+        for name in names:
+            known = {p[0]: p[1] for p in PROCESSES}
+            if not name.isdigit() or int(name) not in known:
+                io.err.write(f"{sh.prefix}: kill: ({name}) - No such process\n")
+                return 1
+            if known[int(name)] != sh.user and sh.user != "root":
+                io.err.write(f"{sh.prefix}: kill: ({name}) - Operation not permitted\n")
+                return 1
+        return 0
+    if not names:
+        return 2
+    found = [p[0] for p in PROCESSES if names[-1] in p[8]]
+    if argv[0] == "pidof":
+        found = found[::-1]
+    if argv[0] in ("pidof", "pgrep") and found:
+        io.out.write(" ".join(map(str, found)) + "\n" if argv[0] == "pidof" else joined(map(str, found)))  # fmt: skip
+    if argv[0] == "killall" and not found:
+        io.err.write(f"{names[-1]}: no process found\n")
+    return 0 if found else 1
+
+
+@cmd("free")
+def free(sh, argv, io):
+    parsed = opts(argv, "bkmghtwls:c:", ["mega", "giga", "human"])
+    if parsed is None:
+        return DELEGATE
+    flags, m = parsed[0], sh.persona.memory()
+    if "h" in flags or "human" in flags:
+
+        def show(kb):
+            return (
+                "0B" if not kb else f"{kb / 1048576:.1f}Gi" if kb >= 1048576 else f"{kb // 1024}Mi"
+            )
+    else:
+        div = 1024 if "m" in flags else 1048576 if "g" in flags else 1
+
+        def show(kb):
+            return str(kb * 1024 if "b" in flags else kb // div)
+
+    io.out.write(
+        "               total        used        free      shared  buff/cache   available\n"
+    )
+    row = [m["total"], m["used"], m["free"], 1120, m["cache"], m["available"]]
+    io.out.write("Mem:    " + "".join(f"{show(v):>12}" for v in row) + "\n")
+    io.out.write("Swap:   " + "".join(f"{show(0):>12}" for _ in range(3)) + "\n")
+
+
+@cmd("nproc")
+def nproc(sh, argv, io):
+    io.out.write(f"{CPU_COUNT}\n")
+
+
+@cmd("lscpu")
+def lscpu(sh, argv, io):
+    if len(argv) > 1:
+        return DELEGATE
+    rows = [("Architecture", "x86_64"), ("  CPU op-mode(s)", "32-bit, 64-bit"), ("  Address sizes", "40 bits physical, 48 bits virtual"), ("  Byte Order", "Little Endian"), ("CPU(s)", CPU_COUNT), ("  On-line CPU(s) list", f"0-{CPU_COUNT - 1}"), ("Vendor ID", "GenuineIntel"), ("  Model name", CPU_MODEL), ("    CPU family", 6), ("    Model", 85), ("    Thread(s) per core", 1), ("    Core(s) per socket", CPU_COUNT), ("    Socket(s)", 1), ("    Stepping", 7), ("    BogoMIPS", "4190.15"), ("Virtualization features", ""), ("  Hypervisor vendor", "KVM"), ("  Virtualization type", "full"), ("Caches (sum of all)", ""), ("  L1d", "64 KiB (2 instances)"), ("  L1i", "64 KiB (2 instances)"), ("  L2", "8 MiB (2 instances)"), ("  L3", "16 MiB (1 instance)"), ("NUMA", ""), ("  NUMA node(s)", 1), ("  NUMA node0 CPU(s)", f"0-{CPU_COUNT - 1}")]  # fmt: skip
+    io.out.write("".join(f"{k + ':':<26}{v}".rstrip() + "\n" for k, v in rows))
+
+
+@cmd("df")
+def df(sh, argv, io):
+    parsed = opts(argv, "hTkmiaP", ["human-readable", "total"])
+    if parsed is None or any(k in parsed[0] for k in ("i", "T", "total")):
+        return DELEGATE
+    rows = [("udev", 1980692, 0, "/dev"), ("tmpfs", 401804, 1120, "/run"), ("/dev/sda1", 41105468, 11832004, "/"), ("tmpfs", 2009016, 0, "/dev/shm"), ("tmpfs", 5120, 0, "/run/lock"), ("tmpfs", 401800, 0, "/run/user/0")]  # fmt: skip
+    if parsed[1]:
+        rows = [r for r in rows if r[3] == "/"]
+    easy = "h" in parsed[0] or "human-readable" in parsed[0]
+    io.out.write("Filesystem      Size  Used Avail Use% Mounted on\n" if easy else "Filesystem     1K-blocks     Used Available Use% Mounted on\n")  # fmt: skip
+    for name, size, used, where in rows:
+        avail = size - used - (size // 20 if where == "/" else 0)
+        percent = f"{-(-used * 100 // (used + avail))}%"
+        if easy:
+            show = lambda kb: human(kb * 1024) if kb else "0"  # noqa: E731
+            io.out.write(f"{name:<15} {show(size):>4} {show(used):>5} {show(avail):>5} {percent:>4} {where}\n")  # fmt: skip
+        else:
+            io.out.write(f"{name:<14} {size:>9} {used:>8} {avail:>9} {percent:>4} {where}\n")
+
+
+@cmd("mount")
+def mount(sh, argv, io):
+    if len(argv) > 1:
+        if sh.user != "root":
+            io.err.write("mount: only root can do that\n")
+            return 32
+        return DELEGATE
+    for line in sh.read("/proc/mounts").splitlines():
+        dev, where, kind, flags, *_ = line.split()
+        io.out.write(f"{dev} on {where} type {kind} ({flags})\n")
+
+
+@cmd("ifconfig", "ip")
+def ifconfig(sh, argv, io):
+    p, words = sh.persona, [a for a in argv[1:] if not a.startswith("-")]
+    net = p.private_ip.rsplit(".", 1)[0]
+    if argv[0] == "ip":
+        if not words:
+            return DELEGATE
+        if "addr".startswith(words[0]) or words[0] == "address":
+            if len(words) > 2:
+                return DELEGATE
+            io.out.write(
+                "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000\n"
+                "    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00\n"
+                "    inet 127.0.0.1/8 scope host lo\n       valid_lft forever preferred_lft forever\n"
+                "2: ens18: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000\n"
+                f"    link/ether {p.mac} brd ff:ff:ff:ff:ff:ff\n    altname enp0s18\n"
+                f"    inet {p.private_ip}/24 brd {net}.255 scope global ens18\n"
+                "       valid_lft forever preferred_lft forever\n"
+            )
+            return 0
+        if words[0] in ("r", "ro", "route") and len(words) < 3:
+            io.out.write(f"default via {p.gateway} dev ens18 onlink \n{net}.0/24 dev ens18 proto kernel scope link src {p.private_ip} \n")  # fmt: skip
+            return 0
+        return DELEGATE
+    if words and words[0] not in ("ens18",):
+        return DELEGATE
+    rx = int((time.time() - p.boot_time) * 911)
+    io.out.write(
+        f"ens18: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n        inet {p.private_ip}  netmask 255.255.255.0  broadcast {net}.255\n"
+        f"        ether {p.mac}  txqueuelen 1000  (Ethernet)\n        RX packets {rx // 420}  bytes {rx} ({rx / 1048576:.1f} MiB)\n"
+        "        RX errors 0  dropped 0  overruns 0  frame 0\n"
+        f"        TX packets {rx // 610}  bytes {rx // 3} ({rx / 3145728:.1f} MiB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n\n"
+    )
+    if not words:
+        io.out.write(
+            "lo: flags=73<UP,LOOPBACK,RUNNING>  mtu 65536\n        inet 127.0.0.1  netmask 255.0.0.0\n        loop  txqueuelen 1000  (Local Loopback)\n"
+            "        RX packets 18230  bytes 1922040 (1.8 MiB)\n        RX errors 0  dropped 0  overruns 0  frame 0\n"
+            "        TX packets 18230  bytes 1922040 (1.8 MiB)\n        TX errors 0  dropped 0 overruns 0  carrier 0  collisions 0\n\n"
+        )
+
+
+@cmd("netstat", "ss")
+def netstat(sh, argv, io):
+    flags = "".join(argv[1:]).replace("-", "")
+    if not re.fullmatch(r"[tulnpaH46]*", flags):
+        return DELEGATE
+    peer, mine, root = f"{sh.client}:{sh.client_port}", f"{sh.persona.private_ip}:22", sh.user == "root"  # fmt: skip
+    listen = [("0.0.0.0:22", 571, "sshd"), ("0.0.0.0:80", 604, "nginx"), ("0.0.0.0:443", 604, "nginx"), ("127.0.0.1:3306", 688, "mariadbd")]  # fmt: skip
+    if argv[0] == "ss":
+        io.out.write("State   Recv-Q  Send-Q   Local Address:Port    Peer Address:Port  Process\n")
+        for addr, pid, name in listen if "l" in flags or "a" in flags else []:
+            who = f'  users:(("{name}",pid={pid},fd=3))' if root and "p" in flags else ""
+            io.out.write(f"LISTEN  0       128     {addr:>19}    {'0.0.0.0:*':>17}{who}\n")
+        if "l" not in flags:
+            io.out.write(f"ESTAB   0       0       {mine:>19}    {peer:>17}\n")
+        return 0
+    head = "Active Internet connections " + ("(only servers)" if "l" in flags else "(servers and established)" if "a" in flags else "(w/o servers)")  # fmt: skip
+    prog = "p" in flags
+    io.out.write(f"{head}\nProto Recv-Q Send-Q Local Address           Foreign Address         State      {' PID/Program name' if prog else ''}\n")  # fmt: skip
+    for addr, pid, name in listen if "l" in flags or "a" in flags else []:
+        who = (f" {pid}/{name}" if root else " -") if prog else ""
+        io.out.write(f"tcp        0      0 {addr:<23} {'0.0.0.0:*':<23} LISTEN     {who}\n")
+    if "l" not in flags:
+        io.out.write(
+            f"tcp        0      0 {mine:<23} {peer:<23} ESTABLISHED{' -' if prog else ''}\n"
+        )
+
+
+@cmd("crontab")
+def crontab(sh, argv, io):
+    path = f"/var/spool/cron/crontabs/{sh.user}"
+    node = sh.vfs.get(path)
+    args = argv[1:]
+    if "-l" in args:
+        if node is None:
+            io.err.write(f"no crontab for {sh.user}\n")
+            return 1
+        io.out.write(node.content)
+        return 0
+    if "-r" in args:
+        if node:
+            sh.vfs.remove(path, "root")
+        else:
+            io.err.write(f"no crontab for {sh.user}\n")
+        return int(node is None)
+    if "-e" in args:
+        return DELEGATE
+    names = [a for a in args if a != "-"]
+    text = sh.read(names[0]) if names else io.stdin or ""
+    sh.vfs.write(path, text, "root")
+    sh.vfs.chattr(path, "root", mode=0o600, owner=sh.user, group="crontab")
+    sh.emit("persistence", {"kind": "crontab", "content": text[:2000]})
+
+
+@cmd("passwd")
+def passwd(sh, argv, io):
+    names = [a for a in argv[1:] if not a.startswith("-")]
+    user = names[0] if names else sh.user
+    if user != sh.user and sh.user != "root":
+        io.err.write(f"passwd: You may not view or modify password information for {user}.\n")
+        return 1
+    if sh.ids(user) is None:
+        io.err.write(f"passwd: user '{user}' does not exist\n")
+        return 1
+    if not io.tty_in and io.stdin:
+        rows = [*io.stdin.split("\n"), "", ""]
+        io.err.write("New password: Retype new password: ")
+        first, second = rows[-4:-2] if sh.user != "root" and len(rows) > 4 else rows[:2]
+    else:
+        if sh.user != "root":
+            io.out.write(f"Changing password for {user}.\n")
+            if sh.ask("Current password: ") is None:
+                return 10
+        first = sh.ask("New password: ")
+        second = sh.ask("Retype new password: ")
+    if not first or first != second:
+        io.err.write("Sorry, passwords do not match.\npasswd: Authentication token manipulation error\npasswd: password unchanged\n")  # fmt: skip
+        return 10
+    sh.emit("credential", {"username": user, "password": first, "via": "passwd"})
+    io.err.write("passwd: password updated successfully\n")
+
+
+@cmd("chpasswd")
+def chpasswd(sh, argv, io):
+    if sh.user != "root":
+        io.err.write("chpasswd: Permission denied.\nchpasswd: cannot lock /etc/passwd; try again later.\n")  # fmt: skip
+        return 1
+    for n, line in enumerate((io.stdin or "").splitlines(), 1):
+        user, colon, password = line.partition(":")
+        if not colon:
+            io.err.write(f"chpasswd: line {n}: missing new password\n")
+            return 1
+        if sh.ids(user) is None:
+            io.err.write(f"chpasswd: (user {user}) pam_chauthtok() failed, error:\nAuthentication token manipulation error\n")  # fmt: skip
+            return 1
+        sh.emit("credential", {"username": user, "password": password, "via": "chpasswd"})
+
+
+@cmd("useradd", "adduser")
+def useradd(sh, argv, io):
+    values, args, extra = {}, argv[1:], []
+    while args:
+        arg = args.pop(0)
+        if arg in ("-d", "-s", "-g", "-G", "-u", "-p", "-c", "-o", "--gecos", "--home", "--shell"):
+            values[arg] = "" if arg == "-o" or not args else args.pop(0)
+        elif not arg.startswith("-"):
+            extra.append(arg)
+    if not extra:
+        return DELEGATE
+    user = extra[0]
+    if sh.user != "root":
+        io.err.write("useradd: Permission denied.\nuseradd: cannot lock /etc/passwd; try again later.\n" if argv[0] == "useradd" else "adduser: Only root may add a user or group to the system.\n")  # fmt: skip
+        return 1
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}\$?", user):
+        io.err.write(f"useradd: invalid user name '{user}': use --badname to ignore\n")
+        return 3
+    if sh.ids(user):
+        io.err.write(f"useradd: user '{user}' already exists\n")
+        return 9
+    uid = values.get("-u") if values.get("-u", "").isdigit() else str(1002 + len(sh.vfs.overlay) % 50)  # fmt: skip
+    home, shell = values.get("-d") or f"/home/{user}", values.get("-s") or ("/bin/bash" if argv[0] == "adduser" else "/bin/sh")  # fmt: skip
+    sh.vfs.write("/etc/passwd", f"{user}:x:{uid}:{uid}:{values.get('-c', '')}:{home}:{shell}\n", "root", append=True)  # fmt: skip
+    if argv[0] == "adduser" or "-m" in argv:
+        sh.vfs.mkdir(home, "root", True)
+        sh.vfs.chattr(home, "root", owner=user, group=user)
+    sh.emit("persistence", {"kind": "account", "content": user})
+    if argv[0] == "adduser":
+        io.out.write(f"Adding user `{user}' ...\nAdding new group `{user}' ({uid}) ...\nAdding new user `{user}' ({uid}) with group `{user} ({uid})' ...\nCreating home directory `{home}' ...\nCopying files from `/etc/skel' ...\n")  # fmt: skip
+
+
+@cmd("getent")
+def getent(sh, argv, io):
+    if len(argv) < 2 or argv[1] not in ("passwd", "group", "hosts"):
+        return DELEGATE
+    rows = lines_of(sh.read("/etc/" + argv[1]))
+    if len(argv) > 2:
+        rows = [r for r in rows if r.split(":")[0] == argv[2]]
+    io.out.write(joined(rows))
+    return 0 if rows else 2
+
+
+@cmd("clear", "reset")
+def clear(sh, argv, io):
+    if not io.piped:
+        io.out.write("\x1b[H\x1b[2J\x1b[3J")
+
+
+@cmd("sync", "mesg", "stty")
+def noop(sh, argv, io):
+    return 0
+
+
+@cmd("tty")
+def tty(sh, argv, io):
+    io.out.write("/dev/pts/0\n" if sh.interactive else "not a tty\n")
+    return 0 if sh.interactive else 1
+
+
+@cmd("reboot", "poweroff", "halt", "shutdown")
+def reboot(sh, argv, io):
+    if sh.user != "root":
+        io.err.write("Failed to set wall message, ignoring: Interactive authentication required.\nCall to Reboot failed: Interactive authentication required.\n")  # fmt: skip
+        return 1
+    sh.stack.clear()
+    raise ExitShell(0)
+
+
+# --------------------------------------------------------------------- downloads: recorded, never made
+
+
+def parse_url(text):
+    if "://" not in text:
+        text = "http://" + text
+    try:
+        url = urlsplit(text)
+        port = url.port or {"https": 443, "ftp": 21}.get(url.scheme, 80)
+    except ValueError:
+        return None
+    return (url, port) if url.hostname else None
+
+
+def fake_address(host):
+    if re.fullmatch(r"[\d.]+|[0-9a-fA-F:]*:[0-9a-fA-F:]+", host):
+        return host
+    first = (23, 45, 51, 80, 91, 104, 141, 151, 185, 193)[stable_int(host, 0, 9)]
+    return f"{first}." + ".".join(str(stable_int(host + k, 2, 253)) for k in "abc")
+
+
+def store_download(sh, url, path):
+    size = stable_int("size" + url, 9000, 180000)
+    text = url.split("?")[0].endswith((".sh", ".txt", ".py", ".pl", ".html"))
+    if text:
+        size = stable_int("size" + url, 700, 6200)
+    return sh.vfs.write(
+        path, "", sh.user, origin="url:" + url[:500], size=size, binary=not text
+    ).size
+
+
+@cmd("wget")
+def wget(sh, argv, io):
+    args, urls, target, quiet, folder = argv[1:], [], None, False, ""
+    while args:
+        arg = args.pop(0)
+        if arg in ("-O", "--output-document", "-P", "-T", "-t", "-U", "-o", "--timeout", "--tries", "--header") and args:  # fmt: skip
+            value = args.pop(0)
+            target = value if arg in ("-O", "--output-document") else target
+            folder = value if arg == "-P" else folder
+        elif re.fullmatch(r"-[a-zA-Z]*O[^ ]*", arg):
+            quiet = quiet or "q" in arg.split("O")[0]
+            target = arg.split("O", 1)[1] or (args.pop(0) if args else None)
+        elif re.fullmatch(r"-(q|nv)[a-zA-Z]*", arg) or arg in ("--quiet", "--no-verbose"):
+            quiet = True
+        elif not arg.startswith("-"):
+            urls.append(arg)
+    if not urls:
+        io.err.write("wget: missing URL\nUsage: wget [OPTION]... [URL]...\n\nTry `wget --help' for more options.\n")  # fmt: skip
+        return 1
+    for raw in urls:
+        parsed = parse_url(raw)
+        if not parsed:
+            io.err.write(f"{raw}: Invalid host name.\n")
+            return 1
+        url, port = parsed
+        full = url.geturl() if url.path else url.geturl() + "/"
+        sh.emit("url", {"url": full, "tool": "wget"})
+        name = target or url.path.rsplit("/", 1)[-1] or "index.html"
+        now, address = f"{sh.persona.now():%Y-%m-%d %H:%M:%S}", fake_address(url.hostname)
+        if not quiet:
+            literal = address == url.hostname
+            io.err.write(f"--{now}--  {full}\n")
+            if not literal:
+                io.err.write(f"Resolving {url.hostname} ({url.hostname})... {address}\n")
+            io.err.write(f"Connecting to {url.hostname}" + ("" if literal else f" ({url.hostname})|{address}|") + f":{port}... ")  # fmt: skip
+        sh.sleep(0.25)
+        if not quiet:
+            io.err.write("connected.\nHTTP request sent, awaiting response... ")
+        sh.sleep(0.2)
+        if name == "-":
+            if not quiet:
+                io.err.write("200 OK\nLength: unspecified [text/plain]\nSaving to: ‘STDOUT’\n\n")
+            continue
+        path = sh.vfs.norm(name, sh.path(folder) if folder else sh.cwd)
+        try:
+            size = store_download(sh, full, path)
+        except VfsError as exc:
+            io.err.write(f"200 OK\n{name}: {exc.message}\n\nCannot write to ‘{name}’ ({exc.message}).\n" if not quiet else "")  # fmt: skip
+            return 3
+        if not quiet:
+            unit = f"{size / 1024:.2f}K" if size < 102400 else f"{size / 1024:.1f}K"
+            speed = f"{stable_int('spd' + full, 200, 990)} KB/s"
+            io.err.write(f"200 OK\nLength: {size} ({human(size)}) [application/octet-stream]\nSaving to: ‘{name}’\n\n")  # fmt: skip
+            io.err.write(f"{name[:19]:<19} 100%[===================>] {unit:>7}  --.-KB/s    in 0.1s    \n\n")  # fmt: skip
+            io.err.write(f"{now} ({speed}) - ‘{name}’ saved [{size}/{size}]\n\n")
+    return 0
+
+
+@cmd("curl")
+def curl(sh, argv, io):
+    args, urls, output, silent, head, remote = argv[1:], [], None, False, False, False
+    takes = set("oHXdAuTmbceFxwrKEyYzCQ")
+    while args:
+        arg = args.pop(0)
+        if arg.startswith("--"):
+            if arg in ("--output", "--header", "--request", "--data", "--user-agent", "--user", "--max-time", "--connect-timeout", "--retry", "--proxy", "--url", "--data-binary", "--cookie") and args:  # fmt: skip
+                value = args.pop(0)
+                output = value if arg == "--output" else output
+                if arg == "--url":
+                    urls.append(value)
+            elif arg == "--version":
+                io.out.write("curl 7.88.1 (x86_64-pc-linux-gnu) libcurl/7.88.1 OpenSSL/3.0.17\n")
+                return 0
+            silent, head, remote = silent or arg == "--silent", head or arg == "--head", remote or arg == "--remote-name"  # fmt: skip
+        elif arg.startswith("-") and len(arg) > 1:
+            for i, c in enumerate(arg[1:], 1):
+                if c in takes:
+                    value = arg[i + 1 :] or (args.pop(0) if args else "")
+                    output = value if c == "o" else output
+                    break
+                silent, head, remote = silent or c == "s", head or c == "I", remote or c == "O"
+        else:
+            urls.append(arg)
+    if not urls:
+        io.err.write("curl: try 'curl --help' or 'curl --manual' for more information\n")
+        return 2
+    for raw in urls:
+        parsed = parse_url(raw)
+        if not parsed:
+            io.err.write("curl: (3) URL using bad/illegal format or missing URL\n")
+            return 3
+        url, _port = parsed
+        full = url.geturl()
+        sh.emit("url", {"url": full, "tool": "curl"})
+        sh.sleep(0.3)
+        host = url.hostname.removeprefix("www.")
+        if host in ("ifconfig.me", "icanhazip.com", "api.ipify.org", "ipinfo.io", "checkip.amazonaws.com", "ident.me", "ip.sb", "ifconfig.co", "ipecho.net"):  # fmt: skip
+            if not sh.persona.settings.public_ip:
+                # A wrong address would be a tell: the visitor knows which one was dialled.
+                sh.sleep(5)
+                io.err.write(f"curl: (28) Failed to connect to {url.hostname} port 80 after 130211 ms: Couldn't connect to server\n")  # fmt: skip
+                return 28
+            tail = "\n" if host in ("icanhazip.com", "checkip.amazonaws.com", "ifconfig.co") else ""
+            io.out.write(sh.persona.settings.public_ip + tail)
+            continue
+        if head:
+            io.out.write(f"HTTP/1.1 200 OK\r\nServer: nginx\r\nDate: {sh.persona.now():%a, %d %b %Y %H:%M:%S} GMT\r\nContent-Type: text/html\r\nConnection: keep-alive\r\n\r\n")  # fmt: skip
+            continue
+        name = output or (url.path.rsplit("/", 1)[-1] if remote else None)
+        if remote and not name:
+            io.err.write("curl: Remote file name has no length!\ncurl: (23) Failed writing received data to disk/application\n")  # fmt: skip
+            return 23
+        if name and name != "-":
+            size = store_download(sh, full, sh.path(name))
+            if not silent:
+                io.err.write("  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current\n                                 Dload  Upload   Total   Spent    Left  Speed\n")  # fmt: skip
+                io.err.write(f"100 {human(size):>5}  100 {human(size):>5}    0     0  {size * 3 // 1000}k      0 --:--:-- --:--:-- --:--:--  {size * 3 // 1000}k\n")  # fmt: skip
+    return 0
+
+
+@cmd("tftp", "ftpget", "ftp", "scp", "sftp", "rsync", "nc", "ncat", "ssh", "telnet")
+def network_client(sh, argv, io):
+    """Outgoing connections never happen: record the destination, then time out."""
+    words = [a for a in argv[1:] if not a.startswith("-") and a not in ("get", "-c")]
+    host = next((w for w in words if re.search(r"\w\.\w|@|:", w)), words[0] if words else "")
+    if not host:
+        return DELEGATE
+    sh.emit("url", {"url": f"{argv[0]}://{' '.join(words)[:300]}", "tool": argv[0]})
+    clean = re.sub(r"^.*@|:.*$", "", host)
+    sh.sleep(min(6.0, sh.persona.settings.max_sleep))
+    if argv[0] in ("ssh", "scp", "sftp", "rsync"):
+        io.err.write(f"ssh: connect to host {clean} port 22: Connection timed out\n")
+        return 255
+    if argv[0] == "tftp":
+        io.out.write("Transfer timed out.\n\n")
+    elif argv[0] in ("nc", "ncat"):
+        io.err.write(f"{clean}: inverse host lookup failed: Unknown host\n(UNKNOWN) [{fake_address(clean)}] : Connection timed out\n" if "-v" in "".join(argv) else "")  # fmt: skip
+    else:
+        io.err.write(f"{argv[0]}: connect: Connection timed out\n")
+    return 1
+
+
+@cmd("ping")
+def ping(sh, argv, io):
+    names = [a for a in argv[1:] if not a.startswith("-") and not a.isdigit()]
+    if not names:
+        io.err.write("ping: usage error: Destination address required\n")
+        return 1
+    host = names[-1]
+    count = 4
+    if "-c" in argv and argv.index("-c") + 1 < len(argv) and argv[argv.index("-c") + 1].isdigit():
+        count = int(argv[argv.index("-c") + 1])
+    address = "127.0.0.1" if host == "localhost" else fake_address(host)
+    sh.emit("url", {"url": f"icmp://{host[:200]}", "tool": "ping"})
+    io.out.write(f"PING {host} ({address}) 56(84) bytes of data.\n")
+    times = []
+    for i in range(1, min(count, 10) + 1):
+        ms = (stable_int(host, 40, 380) + stable_int(f"{host}{i}", 0, 18)) / 10
+        times.append(ms)
+        io.out.write(f"64 bytes from {address}: icmp_seq={i} ttl=57 time={ms:.1f} ms\n")
+        sh.sleep(1.0 if i < count else 0.02)
+    mean = sum(times) / len(times)
+    io.out.write(f"\n--- {host} ping statistics ---\n{len(times)} packets transmitted, {len(times)} received, 0% packet loss, time {(len(times) - 1) * 1002}ms\n")  # fmt: skip
+    io.out.write(f"rtt min/avg/max/mdev = {min(times):.3f}/{mean:.3f}/{max(times):.3f}/0.{stable_int(host, 100, 900)} ms\n")  # fmt: skip

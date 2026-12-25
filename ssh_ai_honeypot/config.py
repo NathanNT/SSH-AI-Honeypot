@@ -1,58 +1,183 @@
+"""Configuration: everything comes from the environment (or a local .env file).
+
+Nothing here reads a key and prints it. `Settings` is immutable so that a session
+cannot alter the behaviour of another one.
+"""
+
+from __future__ import annotations
+
 import os
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields
+from pathlib import Path
 
-def _load_env_from_dotenv():
-    try:
-        # Preferred python-dotenv
-        from dotenv import load_dotenv, find_dotenv
-        load_dotenv(find_dotenv(), override=False)
-    except Exception:
-        # Fallback tiny loader read local .env if exists
-        for candidate in (os.path.join(os.getcwd(), ".env"),
-                          os.path.join(os.path.dirname(__file__), ".env")):
-            if os.path.exists(candidate):
-                try:
-                    with open(candidate, "r", encoding="utf-8") as f:
-                        for line in f:
-                            line = line.strip()
-                            if not line or line.startswith("#") or "=" not in line:
-                                continue
-                            k, v = line.split("=", 1)
-                            k, v = k.strip(), v.strip()
-                            # don't override existing env vars
-                            os.environ.setdefault(k, v)
-                except Exception:
-                    pass
-                break
 
-_load_env_from_dotenv()
+class ConfigError(ValueError):
+    """A setting is missing or invalid; the program must not start."""
 
-HOST = os.environ.get("HONEY_HOST", "0.0.0.0")
-PORT = int(os.environ.get("HONEY_PORT", "2222"))
-PROMPT = os.environ.get("HONEY_PROMPT", "$ ")
-WELCOME = "Welcome to the fake SSH server!\r\n"
-HOSTKEY_PATH = os.environ.get("HONEY_HOSTKEY", "server_host_rsa.key")
-DEBUG = os.environ.get("HONEY_DEBUG", "1") == "1"
 
-LOG_DIR = os.environ.get("HONEY_LOG_DIR", "logs")
-LOG_PATH = os.path.join(LOG_DIR, os.environ.get("HONEY_LOG_PATH", "logs/commands.log").split("/", 1)[-1]) \
-    if os.path.isabs(LOG_DIR) else os.environ.get("HONEY_LOG_PATH", os.path.join(LOG_DIR, "commands.log"))
-LOG_AUTH_PATH = os.environ.get("HONEY_LOG_AUTH_PATH", os.path.join(LOG_DIR, "auth.log"))
-os.makedirs(LOG_DIR, exist_ok=True)
+def read_dotenv(path: Path) -> dict[str, str]:
+    """Parse KEY=VALUE lines. No interpolation, no shell evaluation."""
+    values: dict[str, str] = {}
+    if not path.is_file():
+        return values
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip().removeprefix("export ").strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].rstrip()
+        values[key] = value
+    return values
 
-ACCESS_AFTER_ATTEMPTS = int(os.environ.get("HONEY_ACCESS_AFTER_ATTEMPTS", "1"))
-ATTEMPT_RESET_WINDOW_SEC = int(os.environ.get("HONEY_ATTEMPT_RESET_WINDOW_SEC", "600"))
 
-RATE_MAX_COMMANDS = int(os.environ.get("HONEY_RATE_MAX_COMMANDS", "100"))
-RATE_WINDOW_SEC = int(os.environ.get("HONEY_RATE_WINDOW_SEC", "60"))
+def _env(name: str, default, kind=str):
+    return field(default=default, metadata={"env": name, "kind": kind})
 
-BAN_DURATION_SEC = int(os.environ.get("HONEY_BAN_DURATION_SEC", "300"))
 
-OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-5-nano")
-SYSTEM_PROMPT = os.environ.get(
-    "HONEY_SYSTEM_PROMPT",
-    "You are a cooperative Linux terminal. Respond only with raw command output, never explanations."
-)
-WELCOME = os.environ.get(
-    "HONEY_WELCOME",
-    "Welcome to the fake SSH server!\r\n"
-)
+@dataclass(frozen=True)
+class Settings:
+    # --- SSH listener
+    host: str = _env("HONEY_HOST", "127.0.0.1")
+    port: int = _env("HONEY_PORT", 2222, int)
+    hostkey_dir: str = _env("HONEY_HOSTKEY_DIR", "data/hostkeys")
+    ssh_version: str = _env("HONEY_SSH_VERSION", "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7")
+    debug: bool = _env("HONEY_DEBUG", False, bool)
+
+    # --- Persona
+    hostname: str = _env("HONEY_HOSTNAME", "web01")
+    domain: str = _env("HONEY_DOMAIN", "internal")
+    private_ip: str = _env("HONEY_FAKE_PRIVATE_IP", "10.20.0.14")
+    public_ip: str = _env("HONEY_FAKE_PUBLIC_IP", "")
+    welcome: str = _env("HONEY_WELCOME", "")
+    prompt: str = _env("HONEY_PROMPT", "")
+    timezone: str = _env("HONEY_TIMEZONE", "UTC")
+
+    # --- Access and limits
+    access_after_attempts: int = _env("HONEY_ACCESS_AFTER_ATTEMPTS", 3, int)
+    attempt_reset_window: int = _env("HONEY_ATTEMPT_RESET_WINDOW_SEC", 600, int)
+    rate_max_commands: int = _env("HONEY_RATE_MAX_COMMANDS", 100, int)
+    rate_window: int = _env("HONEY_RATE_WINDOW_SEC", 60, int)
+    ban_duration: int = _env("HONEY_BAN_DURATION_SEC", 300, int)
+    max_connections: int = _env("HONEY_MAX_CONNECTIONS", 100, int)
+    max_connections_per_ip: int = _env("HONEY_MAX_CONNECTIONS_PER_IP", 8, int)
+    idle_timeout: int = _env("HONEY_IDLE_TIMEOUT_SEC", 300, int)
+    session_timeout: int = _env("HONEY_SESSION_TIMEOUT_SEC", 3600, int)
+    max_sleep: float = _env("HONEY_MAX_SLEEP_SEC", 30.0, float)
+    state_ttl: int = _env("HONEY_STATE_TTL_SEC", 3600, int)
+
+    # --- Storage and privacy
+    db_path: str = _env("HONEY_DB_PATH", "data/honeypot.db")
+    retention_days: int = _env("HONEY_RETENTION_DAYS", 30, int)
+    store_passwords: str = _env("HONEY_STORE_PASSWORDS", "clear")  # clear | hash | none
+    anonymize_ip: bool = _env("HONEY_ANONYMIZE_IP", False, bool)
+    geoip_db: str = _env("HONEY_GEOIP_DB", "")
+
+    # --- AI
+    ai_models: str = _env("HONEY_AI_MODELS", "")
+    ai_first_token_timeout: float = _env("HONEY_AI_FIRST_TOKEN_TIMEOUT_SEC", 2.5, float)
+    ai_total_timeout: float = _env("HONEY_AI_TOTAL_TIMEOUT_SEC", 8.0, float)
+    ai_max_output_tokens: int = _env("HONEY_AI_MAX_OUTPUT_TOKENS", 700, int)
+    ai_cache_ttl: int = _env("HONEY_AI_CACHE_TTL_SEC", 86400, int)
+    ai_max_concurrency: int = _env("HONEY_AI_MAX_CONCURRENCY", 8, int)
+    ai_prices: str = _env("HONEY_AI_PRICES", "")
+    extra_system_prompt: str = _env("HONEY_SYSTEM_PROMPT", "")
+    budget_global_day: float = _env("HONEY_BUDGET_GLOBAL_USD_PER_DAY", 1.0, float)
+    budget_global_month: float = _env("HONEY_BUDGET_GLOBAL_USD_PER_MONTH", 10.0, float)
+    budget_ip_day: float = _env("HONEY_BUDGET_IP_USD_PER_DAY", 0.05, float)
+    ai_calls_ip_hour: int = _env("HONEY_AI_CALLS_PER_IP_PER_HOUR", 60, int)
+
+    # --- Sandbox pass-through (off by default)
+    sandbox_enabled: bool = _env("HONEY_SANDBOX_ENABLED", False, bool)
+    sandbox_backend: str = _env("HONEY_SANDBOX_BACKEND", "")  # proxmox | libvirt | fake
+    sandbox_timeout: float = _env("HONEY_SANDBOX_TIMEOUT_SEC", 5.0, float)
+    sandbox_max_output: int = _env("HONEY_SANDBOX_MAX_OUTPUT_BYTES", 32768, int)
+    sandbox_per_session: int = _env("HONEY_SANDBOX_MAX_PER_SESSION", 20, int)
+    sandbox_per_ip_hour: int = _env("HONEY_SANDBOX_MAX_PER_IP_PER_HOUR", 40, int)
+    sandbox_per_hour: int = _env("HONEY_SANDBOX_MAX_PER_HOUR", 200, int)
+    sandbox_snapshot: str = _env("HONEY_SANDBOX_SNAPSHOT", "clean")
+    proxmox_url: str = _env("HONEY_PROXMOX_URL", "")
+    proxmox_node: str = _env("HONEY_PROXMOX_NODE", "")
+    proxmox_vmid: int = _env("HONEY_PROXMOX_VMID", 0, int)
+    proxmox_token_id: str = _env("HONEY_PROXMOX_TOKEN_ID", "")
+    proxmox_token_secret: str = _env("HONEY_PROXMOX_TOKEN_SECRET", "")
+    proxmox_ca_file: str = _env("HONEY_PROXMOX_CA_FILE", "")
+    libvirt_uri: str = _env("HONEY_LIBVIRT_URI", "qemu:///system")
+    libvirt_domain: str = _env("HONEY_LIBVIRT_DOMAIN", "")
+
+    # --- Dashboard
+    dash_host: str = _env("HONEY_DASH_HOST", "127.0.0.1")
+    dash_port: int = _env("HONEY_DASH_PORT", 8787, int)
+    dash_user: str = _env("HONEY_DASH_USER", "admin")
+    dash_password_hash: str = _env("HONEY_DASH_PASSWORD_HASH", "")
+    dash_allow_remote: bool = _env("HONEY_DASH_ALLOW_REMOTE", False, bool)
+    dash_allowed_hosts: str = _env("HONEY_DASH_ALLOWED_HOSTS", "")
+    dash_secure_cookie: bool = _env("HONEY_DASH_SECURE_COOKIE", False, bool)
+    dash_lang: str = _env("HONEY_DASH_LANG", "fr")
+
+    # Provider keys and base URLs. repr=False keeps them out of logs and tracebacks.
+    secrets: Mapping[str, str] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None, dotenv: Path | None = None) -> Settings:
+        if env is None:
+            merged = read_dotenv(dotenv or Path(".env"))
+            merged.update(os.environ)
+            env = merged
+        kwargs = {}
+        for f in fields(cls):
+            name = f.metadata.get("env")
+            if not name or env.get(name, "") == "":
+                continue
+            raw, kind = env[name], f.metadata["kind"]
+            try:
+                if kind is bool:
+                    low = raw.strip().lower()
+                    if low not in {"1", "0", "true", "false", "yes", "no", "on", "off"}:
+                        raise ValueError(raw)
+                    kwargs[f.name] = low in {"1", "true", "yes", "on"}
+                else:
+                    kwargs[f.name] = kind(raw.strip()) if kind is not str else raw
+            except ValueError as exc:
+                raise ConfigError(f"{name}: invalid value {raw!r}") from exc
+        # v1 compatibility: OPENAI_MODEL now has an effect.
+        if "ai_models" not in kwargs and env.get("OPENAI_MODEL"):
+            kwargs["ai_models"] = "openai:" + env["OPENAI_MODEL"].strip()
+        secrets = {
+            k: v
+            for k, v in env.items()
+            if v and (k.endswith("_API_KEY") or k.endswith("_BASE_URL"))
+        }
+        settings = cls(**kwargs, secrets=secrets)
+        settings.validate()
+        return settings
+
+    def validate(self) -> None:
+        def need(ok: bool, message: str) -> None:
+            if not ok:
+                raise ConfigError(message)
+
+        need(0 <= self.port <= 65535, "HONEY_PORT must be between 0 and 65535")
+        need(self.ssh_version.startswith("SSH-2.0-"), "HONEY_SSH_VERSION must start with SSH-2.0-")
+        need(
+            self.store_passwords in {"clear", "hash", "none"},
+            "HONEY_STORE_PASSWORDS must be clear, hash or none",
+        )
+        need(self.retention_days >= 1, "HONEY_RETENTION_DAYS must be at least 1")
+        need(self.dash_lang in {"fr", "en"}, "HONEY_DASH_LANG must be fr or en")
+        need(
+            0 < self.ai_first_token_timeout <= self.ai_total_timeout,
+            "AI timeouts: first token must be positive and not above the total",
+        )
+        for name in ("budget_global_day", "budget_global_month", "budget_ip_day"):
+            need(getattr(self, name) >= 0, f"{name} must not be negative")
+        if self.sandbox_enabled:
+            need(
+                self.sandbox_backend in {"proxmox", "libvirt", "fake"},
+                "HONEY_SANDBOX_BACKEND must be proxmox, libvirt or fake when the sandbox is enabled",
+            )

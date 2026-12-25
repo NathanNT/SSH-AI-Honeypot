@@ -1,0 +1,112 @@
+"""Per-visitor counters. Every table is bounded: the number of source addresses is not."""
+
+from __future__ import annotations
+
+import hashlib
+import threading
+import time
+from collections import OrderedDict, deque
+from collections.abc import Callable
+
+MAX_ENTRIES = 20000
+
+
+class Table(OrderedDict):
+    """Dictionary that forgets the least recently used entry when full."""
+
+    def touch(self, key, default):
+        value = self.pop(key, None)
+        if value is None:
+            value = default()
+        self[key] = value
+        while len(self) > MAX_ENTRIES:
+            self.popitem(last=False)
+        return value
+
+
+class AuthGate:
+    """Lets a visitor in after N attempts, then keeps accepting the same credentials."""
+
+    def __init__(self, required: int, window: float, clock: Callable[[], float] = time.time):
+        self.required, self.window, self.clock = max(1, required), window, clock
+        self.lock = threading.Lock()
+        self.tries: Table = Table()
+        self.accepted: Table = Table()
+
+    @staticmethod
+    def _digest(username: str, password: str) -> bytes:
+        return hashlib.sha256(f"{username}\0{password}".encode("utf-8", "replace")).digest()
+
+    def attempt(self, unit: str, username: str, password: str) -> bool:
+        now, key = self.clock(), self._digest(username, password)
+        with self.lock:
+            known = self.accepted.touch(unit, set)
+            if key in known:
+                return True
+            state = self.tries.touch(unit, lambda: [0, now])
+            if now - state[1] > self.window:
+                state[0] = 0
+            state[0] += 1
+            state[1] = now
+            if state[0] < self.required or not password:
+                return False
+            state[0] = 0
+            if len(known) < 20:
+                known.add(key)
+            return True
+
+
+class RateLimiter:
+    def __init__(self, limit: int, window: float, clock: Callable[[], float] = time.time):
+        self.limit, self.window, self.clock = max(1, limit), window, clock
+        self.lock = threading.Lock()
+        self.events: Table = Table()
+
+    def allow(self, unit: str) -> bool:
+        now = self.clock()
+        with self.lock:
+            recent = self.events.touch(unit, deque)
+            while recent and now - recent[0] > self.window:
+                recent.popleft()
+            if len(recent) >= self.limit:
+                return False
+            recent.append(now)
+            return True
+
+
+class BanList:
+    def __init__(self, clock: Callable[[], float] = time.time):
+        self.clock, self.lock = clock, threading.Lock()
+        self.until: Table = Table()
+
+    def ban(self, unit: str, seconds: float) -> None:
+        with self.lock:
+            self.until.touch(unit, lambda: [0.0])[0] = self.clock() + seconds
+
+    def banned(self, unit: str) -> bool:
+        with self.lock:
+            entry = self.until.get(unit)
+            return bool(entry and entry[0] > self.clock())
+
+
+class ConnectionSlots:
+    def __init__(self, total: int, per_unit: int):
+        self.total, self.per_unit = total, per_unit
+        self.lock = threading.Lock()
+        self.count: dict[str, int] = {}
+
+    def enter(self, unit: str) -> bool:
+        with self.lock:
+            mine = self.count.get(unit, 0)
+            if sum(self.count.values()) >= self.total or mine >= self.per_unit:
+                return False
+            self.count[unit] = mine + 1
+            return True
+
+    def leave(self, unit: str) -> None:
+        with self.lock:
+            left = self.count.get(unit, 0) - 1
+            if left > 0:
+                self.count[unit] = left
+            else:
+                self.count.pop(unit, None)

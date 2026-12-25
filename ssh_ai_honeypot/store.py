@@ -1,0 +1,295 @@
+"""SQLite storage shared by the SSH process (writer) and the dashboard (reader).
+
+All values coming from a visitor are stored as they were received and only ever bound as
+parameters; escaping is the job of whoever displays them (see sanitize.py).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import os
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+from .config import Settings
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions(
+  id TEXT PRIMARY KEY, started REAL NOT NULL, ended REAL, ip TEXT NOT NULL, port INTEGER,
+  client TEXT, hassh TEXT, username TEXT, mode TEXT, end_reason TEXT,
+  country TEXT, city TEXT, lat REAL, lon REAL, demo INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS sessions_started ON sessions(started);
+CREATE INDEX IF NOT EXISTS sessions_ip ON sessions(ip);
+CREATE TABLE IF NOT EXISTS auth(
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  ts REAL NOT NULL, method TEXT NOT NULL, username TEXT, password TEXT, fingerprint TEXT,
+  accepted INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS auth_session ON auth(session_id);
+CREATE INDEX IF NOT EXISTS auth_ts ON auth(ts);
+CREATE TABLE IF NOT EXISTS commands(
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  ts REAL NOT NULL, mode TEXT NOT NULL, line TEXT NOT NULL, status INTEGER,
+  source TEXT NOT NULL, duration_ms REAL, output TEXT);
+CREATE INDEX IF NOT EXISTS commands_session ON commands(session_id);
+CREATE INDEX IF NOT EXISTS commands_ts ON commands(ts);
+CREATE TABLE IF NOT EXISTS answers(
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  ts REAL NOT NULL, command TEXT NOT NULL, source TEXT NOT NULL, model TEXT, ttft_ms REAL,
+  total_ms REAL, tokens_in INTEGER, tokens_cached INTEGER, tokens_out INTEGER, cost REAL,
+  error TEXT);
+CREATE INDEX IF NOT EXISTS answers_session ON answers(session_id);
+CREATE INDEX IF NOT EXISTS answers_ts ON answers(ts);
+CREATE TABLE IF NOT EXISTS frames(
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  t REAL NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS frames_session ON frames(session_id);
+CREATE TABLE IF NOT EXISTS events(
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  ts REAL NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, detail TEXT);
+CREATE INDEX IF NOT EXISTS events_session ON events(session_id);
+CREATE TABLE IF NOT EXISTS decisions(
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  ts REAL NOT NULL, stage TEXT NOT NULL, command TEXT NOT NULL, allowed INTEGER NOT NULL,
+  rule TEXT, reason TEXT NOT NULL, exit INTEGER, duration_ms REAL, bytes INTEGER);
+CREATE INDEX IF NOT EXISTS decisions_session ON decisions(session_id);
+CREATE INDEX IF NOT EXISTS decisions_ts ON decisions(ts);
+CREATE TABLE IF NOT EXISTS spend(
+  day TEXT NOT NULL, scope TEXT NOT NULL, amount REAL NOT NULL, PRIMARY KEY(day, scope));
+CREATE TABLE IF NOT EXISTS ai_cache(
+  key TEXT PRIMARY KEY, output TEXT NOT NULL, status INTEGER NOT NULL, model TEXT,
+  created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+MAX_FIELD = 4000
+MAX_OUTPUT = 20000
+
+
+def clip(value, limit: int = MAX_FIELD):
+    """Bound a hostile string and make it storable (no lone surrogates)."""
+    if value is None:
+        return None
+    text = str(value)[:limit]
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+class Store:
+    def __init__(self, settings: Settings, path: str | None = None):
+        self.settings = settings
+        self.path = path or settings.db_path
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
+        self.db.row_factory = sqlite3.Row
+        with self.lock:
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute("PRAGMA synchronous=NORMAL")
+            self.db.execute("PRAGMA foreign_keys=ON")
+            self.db.execute("PRAGMA secure_delete=ON")  # deleted personal data is overwritten
+            self.db.executescript(SCHEMA)
+            self.db.commit()
+        if self.path != ":memory:" and os.name == "posix":
+            os.chmod(self.path, 0o600)
+        salt = self.meta("salt")
+        if not salt:
+            salt = os.urandom(16).hex()
+            self.set_meta("salt", salt)
+        self.salt = salt
+
+    def close(self) -> None:
+        with self.lock:
+            self.db.close()
+
+    # --- low level
+    def write(self, sql: str, args=()) -> int:
+        with self.lock:
+            cur = self.db.execute(sql, args)
+            self.db.commit()
+            return cur.lastrowid if cur.rowcount != 0 else 0
+
+    def rows(self, sql: str, args=()) -> list[dict]:
+        with self.lock:
+            return [dict(r) for r in self.db.execute(sql, args)]
+
+    def one(self, sql: str, args=()) -> dict | None:
+        found = self.rows(sql, args)
+        return found[0] if found else None
+
+    def meta(self, key: str) -> str | None:
+        row = self.one("SELECT value FROM meta WHERE key=?", (key,))
+        return row["value"] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        self.write("INSERT OR REPLACE INTO meta VALUES(?,?)", (key, value))
+
+    # --- personal data
+    def ip(self, ip: str) -> str:
+        """Address as stored: whole, or truncated to /24 (IPv4) and /48 (IPv6)."""
+        if not self.settings.anonymize_ip:
+            return ip
+        try:
+            address = ipaddress.ip_address(ip)
+        except ValueError:
+            return "invalid"
+        prefix = 24 if address.version == 4 else 48
+        return str(ipaddress.ip_network(f"{ip}/{prefix}", strict=False).network_address)
+
+    def password(self, value: str | None) -> str | None:
+        mode = self.settings.store_passwords
+        if value is None or mode == "none":
+            return None
+        if mode == "hash":
+            digest = hashlib.sha256((self.salt + value).encode("utf-8", "replace")).hexdigest()
+            return "sha256:" + digest[:16]
+        return clip(value, 256)
+
+    # --- writers
+    def open_session(self, sid: str, ip: str, port: int, geo: dict | None = None, **extra) -> None:
+        geo = geo or {}
+        self.write(
+            "INSERT INTO sessions(id,started,ip,port,country,city,lat,lon,demo) VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                sid,
+                extra.get("started") or time.time(),
+                self.ip(ip),
+                port,
+                geo.get("country"),
+                geo.get("city"),
+                geo.get("lat"),
+                geo.get("lon"),
+                int(extra.get("demo", 0)),
+            ),
+        )
+
+    def update_session(self, sid: str, **values) -> None:
+        allowed = {"client", "hassh", "username", "mode", "end_reason", "ended"}
+        items = {k: clip(v, 300) if isinstance(v, str) else v for k, v in values.items() if k in allowed}  # fmt: skip
+        if items:
+            sets = ",".join(f"{k}=?" for k in items)
+            # Column names come from the fixed set above, values are bound.
+            self.write(f"UPDATE sessions SET {sets} WHERE id=?", (*items.values(), sid))  # noqa: S608
+
+    def add_auth(self, sid, method, username, password=None, fingerprint=None, accepted=False, ts=None):  # fmt: skip
+        self.write(
+            "INSERT INTO auth(session_id,ts,method,username,password,fingerprint,accepted) VALUES(?,?,?,?,?,?,?)",
+            (sid, ts or time.time(), method, clip(username, 256), self.password(password), fingerprint, int(accepted)),
+        )  # fmt: skip
+
+    def add_command(self, sid, mode, line, status, source, duration_ms, output, ts=None) -> None:
+        self.write(
+            "INSERT INTO commands(session_id,ts,mode,line,status,source,duration_ms,output) VALUES(?,?,?,?,?,?,?,?)",
+            (sid, ts or time.time(), mode, clip(line), status, source, duration_ms, clip(output, MAX_OUTPUT)),
+        )  # fmt: skip
+
+    def add_answer(self, sid, command, source, model=None, ttft_ms=None, total_ms=None, usage=None, cost=0.0, error=None, ts=None):  # fmt: skip
+        tin, cached, out = usage or (None, None, None)
+        self.write(
+            "INSERT INTO answers(session_id,ts,command,source,model,ttft_ms,total_ms,tokens_in,tokens_cached,tokens_out,cost,error) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (sid, ts or time.time(), clip(command), source, model, ttft_ms, total_ms, tin, cached, out, cost, clip(error, 300)),
+        )  # fmt: skip
+
+    def add_frames(self, sid, frames: list[tuple[float, str, str]]) -> None:
+        with self.lock:
+            self.db.executemany(
+                "INSERT INTO frames(session_id,t,kind,data) VALUES(?,?,?,?)",
+                [(sid, t, kind, clip(data, 65536)) for t, kind, data in frames],
+            )
+            self.db.commit()
+
+    def add_event(self, sid, kind, value, detail=None, ts=None) -> None:
+        self.write(
+            "INSERT INTO events(session_id,ts,kind,value,detail) VALUES(?,?,?,?,?)",
+            (sid, ts or time.time(), kind, clip(value, 1000), clip(detail)),
+        )
+
+    def add_decision(self, sid, stage, command, allowed, rule, reason, exit=None, duration_ms=None, bytes=None, ts=None):  # fmt: skip
+        self.write(
+            "INSERT INTO decisions(session_id,ts,stage,command,allowed,rule,reason,exit,duration_ms,bytes) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (sid, ts or time.time(), stage, clip(command), int(allowed), rule, clip(reason, 300), exit, duration_ms, bytes),
+        )  # fmt: skip
+
+    # --- spending
+    def add_spend(self, scopes: list[str], amount: float, day: str) -> None:
+        with self.lock:
+            self.db.executemany(
+                "INSERT INTO spend VALUES(?,?,?) ON CONFLICT(day,scope) DO UPDATE SET amount=amount+excluded.amount",
+                [(day, scope, amount) for scope in scopes],
+            )
+            self.db.commit()
+
+    def spent(self, scope: str, prefix: str) -> float:
+        """Total for a day ('2026-12-25') or a month ('2026-12')."""
+        row = self.one(
+            "SELECT COALESCE(SUM(amount),0) AS s FROM spend WHERE scope=? AND substr(day,1,?)=?",
+            (scope, len(prefix), prefix),
+        )
+        return float(row["s"])
+
+    # --- answer cache
+    def cache_get(self, key: str) -> dict | None:
+        return self.one(
+            "SELECT output,status,model FROM ai_cache WHERE key=? AND created>?",
+            (key, time.time() - self.settings.ai_cache_ttl),
+        )
+
+    def cache_put(self, key: str, output: str, status: int, model: str) -> None:
+        self.write(
+            "INSERT OR REPLACE INTO ai_cache VALUES(?,?,?,?,?)",
+            (key, clip(output, 65536), status, model, time.time()),
+        )
+
+    # --- retention and erasure
+    def purge(self, now: float | None = None) -> int:
+        """Apply the retention period. Also closes sessions left open by a crash."""
+        now = now or time.time()
+        limit = now - self.settings.retention_days * 86400
+        with self.lock:
+            count = self.db.execute("DELETE FROM sessions WHERE started<?", (limit,)).rowcount
+            day = time.strftime("%Y-%m-%d", time.gmtime(limit))
+            # Per-IP counters are personal data; global totals are not and stay for the accounts.
+            self.db.execute("DELETE FROM spend WHERE scope!='global' AND day<?", (day,))
+            self.db.execute(
+                "DELETE FROM ai_cache WHERE created<?", (now - self.settings.ai_cache_ttl,)
+            )
+            self.db.execute(
+                "UPDATE sessions SET ended=started,end_reason='interrupted' WHERE ended IS NULL AND started<?",
+                (now - self.settings.session_timeout - 3600,),
+            )
+            self.db.commit()
+        self._compact()
+        return count
+
+    def delete_session(self, sid: str) -> int:
+        with self.lock:
+            count = self.db.execute("DELETE FROM sessions WHERE id=?", (sid,)).rowcount
+            self.db.commit()
+        self._compact()
+        return count
+
+    def delete_ip(self, ip: str) -> int:
+        """Erase everything tied to one address (GDPR article 17)."""
+        with self.lock:
+            count = self.db.execute("DELETE FROM sessions WHERE ip=?", (ip,)).rowcount
+            self.db.execute("DELETE FROM spend WHERE scope=?", (self.ip_scope(ip),))
+            self.db.commit()
+        self._compact()
+        return count
+
+    def delete_demo(self) -> int:
+        with self.lock:
+            count = self.db.execute("DELETE FROM sessions WHERE demo=1").rowcount
+            self.db.commit()
+        self._compact()
+        return count
+
+    def _compact(self) -> None:
+        """Empty the write-ahead log too, or deleted rows would survive in it."""
+        with self.lock:
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+
+    def ip_scope(self, ip: str) -> str:
+        """Budget key: a salted hash, so that the ledger alone does not list addresses."""
+        return "ip:" + hashlib.sha256((self.salt + ip).encode()).hexdigest()[:20]
