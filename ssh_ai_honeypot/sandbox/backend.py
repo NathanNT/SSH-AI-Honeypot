@@ -80,9 +80,12 @@ class FakeBackend(Backend):
 # Run inside the guest by the start-up check. Constant text: nothing from a visitor enters it.
 # Each probe must print an explicit result; silence or an error counts as a failure.
 PROBE = r"""
+for t in timeout bash getent tail wc grep; do command -v $t >/dev/null 2>&1 || { echo "missing=$t"; exit 3; }; done
+# Positive control: a closed local port must answer "refused". Otherwise the probes prove nothing.
+case "$(timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/9' 2>&1)" in *refused*) echo "control=ok";; esac
 n=0; for i in /sys/class/net/*; do [ "${i##*/}" = lo ] || n=$((n+1)); done; echo "interfaces=$n"
 echo "routes4=$(tail -n +2 /proc/net/route | wc -l)"
-echo "routes6=$(grep -vc ' lo$' /proc/net/ipv6_route 2>/dev/null || true)"
+if [ -e /proc/net/ipv6_route ]; then echo "routes6=$(grep -vc ' lo$' /proc/net/ipv6_route)"; else echo "routes6=0"; fi
 if [ "$1" = full ]; then
   for t in 1.1.1.1/443 8.8.8.8/53 10.0.0.1/80 172.16.0.1/80 192.168.0.1/80 192.168.1.1/80 169.254.169.254/80; do
     if timeout 2 bash -c "exec 3<>/dev/tcp/$t" 2>/dev/null; then echo "tcp:$t=open"; else echo "tcp:$t=blocked"; fi
@@ -171,9 +174,10 @@ class GuestAgentBackend(Backend):
             if "=" in line
         )
         report.add("probe completed", status == 0 and found.get("end") == "1")
+        report.add("probe works (positive control)", found.get("control") == "ok")
         report.add("no network interface in the guest", found.get("interfaces") == "0")
         report.add("no IPv4 route in the guest", found.get("routes4") == "0")
-        report.add("no IPv6 route in the guest", found.get("routes6") in ("0", ""))
+        report.add("no IPv6 route in the guest", found.get("routes6") == "0")
         if full:
             probes = {k: v for k, v in found.items() if k.startswith("tcp:")}
             blocked = [v == "blocked" for v in probes.values()]

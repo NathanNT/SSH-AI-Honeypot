@@ -18,11 +18,10 @@ import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 
-from .ai.budget import ip_unit
 from .ai.engine import Engine, Visitor
 from .config import Settings
 from .geo import GeoLookup
-from .limits import AuthGate, BanList, ConnectionSlots, RateLimiter, Table
+from .limits import AuthGate, BanList, ConnectionSlots, RateLimiter, Table, ip_unit
 from .persona import Persona
 from .sandbox.manager import Sandbox
 from .shell import IO, ExitShell, Incomplete, Interrupted, Shell
@@ -36,6 +35,8 @@ LOGIN_GRACE = 60
 MAX_AUTH_TRIES = 6
 MAX_CHANNELS = 10
 MAX_COMMANDS = 2000
+MAX_TUNNELS = 30
+MAX_EVENTS = 500
 USERNAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 KEX = ("curve25519-sha256@libssh.org", "ecdh-sha2-nistp256", "ecdh-sha2-nistp384", "ecdh-sha2-nistp521", "diffie-hellman-group16-sha512", "diffie-hellman-group14-sha256")  # fmt: skip
 CIPHERS = ("aes128-ctr", "aes192-ctr", "aes256-ctr", "aes128-gcm@openssh.com", "aes256-gcm@openssh.com")  # fmt: skip
@@ -100,6 +101,8 @@ class Gatekeeper(paramiko.ServerInterface):
         self.tries = 0
         self.ptys: set[int] = set()
         self.channels = 0
+        self.used: set[int] = set()
+        self.tunnels = 0
         self.jobs: list[tuple[paramiko.Channel, str | None]] = []
         self.wake = threading.Event()
         self.close: threading.Event = threading.Event()
@@ -152,6 +155,10 @@ class Gatekeeper(paramiko.ServerInterface):
         return False
 
     def _job(self, channel, command):
+        # One program per channel, as in the protocol (RFC 4254, section 6.5).
+        if channel.get_id() in self.used:
+            return False
+        self.used.add(channel.get_id())
         self.jobs.append((channel, command))
         self.wake.set()
         return True
@@ -168,12 +175,19 @@ class Gatekeeper(paramiko.ServerInterface):
 
     # A honeypot must never relay: destinations are recorded, connections refused.
     def check_channel_direct_tcpip_request(self, chanid, origin, destination):
-        self.server.store.add_event(self.sid, "tunnel", f"{destination[0]}:{destination[1]}")
+        self._tunnel(f"{destination[0]}:{destination[1]}")
         return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_port_forward_request(self, address, port):
-        self.server.store.add_event(self.sid, "tunnel", f"listen {address}:{port}")
+        self._tunnel(f"listen {address}:{port}")
         return False
+
+    def _tunnel(self, destination: str) -> None:
+        self.tunnels += 1
+        if self.tunnels <= MAX_TUNNELS:
+            self.server.store.add_event(self.sid, "tunnel", destination[:300])
+        else:
+            self.close.set()  # a flood: nothing more to learn, and each row costs disk space
 
 
 class HoneypotServer:
@@ -219,13 +233,20 @@ class HoneypotServer:
             except TimeoutError:
                 continue
             except OSError:
-                break
+                if self.stopping.is_set():
+                    break
+                time.sleep(0.1)  # out of descriptors, or a connection reset before accept
+                continue
             unit = ip_unit(address[0])
             if self.bans.banned(unit) or not self.slots.enter(unit):
                 client.close()
                 continue
             thread = threading.Thread(target=self._guarded, args=(client, address, unit), daemon=True)  # fmt: skip
-            thread.start()
+            try:
+                thread.start()
+            except RuntimeError:  # no thread left: refuse this visitor, keep listening
+                self.slots.leave(unit)
+                client.close()
         self.socket.close()
 
     def stop(self) -> None:
@@ -237,7 +258,10 @@ class HoneypotServer:
                 self.store.purge()
             except Exception as exc:  # the listener must survive
                 print(f"[purge] {type(exc).__name__}: {exc}")
-            self.stopping.wait(3600)
+            for _ in range(60):
+                if self.stopping.wait(60):
+                    return
+                self.store.enforce_size()
 
     def _guarded(self, client: socket.socket, address, unit: str) -> None:
         try:
@@ -344,9 +368,18 @@ class HoneypotServer:
         deadline = started + self.settings.session_timeout
         term = Terminal(channel, recorder, pty, self.settings.idle_timeout, deadline)
         visitor.cancelled = term.poll
-        term.on_upload = lambda data: self.store.add_event(
-            visitor.sid, "upload", hashlib.sha256(data).hexdigest(), f"{len(data)} bytes"
+        term.on_upload = lambda sha256, size: self.store.add_event(
+            visitor.sid, "upload", sha256, f"{size} bytes"
         )
+        if self.settings.anonymize_ip:
+            term.mask = (address[0].removeprefix("::ffff:"), self.store.ip(address[0]))
+        count = [0]
+
+        def emit(kind: str, data: dict) -> None:
+            count[0] += 1
+            if count[0] <= MAX_EVENTS:
+                self.on_event(visitor.sid, kind, data)
+
         shell = Shell(
             self.persona,
             state.vfs,
@@ -354,7 +387,8 @@ class HoneypotServer:
             login=command is None,
             interactive=command is None and pty,
             external=lambda sh, request: self.engine.answer(sh, request, visitor),
-            emit=lambda kind, data: self.on_event(visitor.sid, kind, data),
+            emit=emit,
+            defect=self.defect,
             sleep=term.sleep,
             check_cancel=term.poll,
             ask=lambda prompt: term.read_line(prompt, echo=False),
@@ -379,8 +413,14 @@ class HoneypotServer:
                 pass
         except (Disconnected, Interrupted):
             status = 130
+        except Exception as exc:
+            self.defect("channel", exc)
+            status = 1
         finally:
-            recorder.flush()
+            try:
+                recorder.flush()
+            except Exception as exc:
+                self.defect("recorder", exc)
             try:
                 channel.send_exit_status(status & 0xFF)
                 channel.shutdown_write()
@@ -423,6 +463,10 @@ class HoneypotServer:
                 text, shell.status = "", 130
         return shell.status
 
+    def defect(self, where: str, exc: Exception) -> None:
+        """A bug of ours. The visitor sees an ordinary error; the operator needs to know."""
+        print(f"[defect] {where}: {type(exc).__name__}: {str(exc)[:200]!r}", flush=True)
+
     @staticmethod
     def syntax_error(shell: Shell, term: Terminal, message: str) -> None:
         term.err.write(f"{shell.prefix}: syntax error: {message}\n")
@@ -431,6 +475,7 @@ class HoneypotServer:
         """Run one line, then log it whatever happened."""
         visitor.source, start, logged = "local", time.time(), True
         term.take_captured()
+        shell.current = text
         if not self.rate.allow(ip_unit(visitor.ip)):
             self.bans.ban(ip_unit(visitor.ip), self.settings.ban_duration)
             raise Disconnected  # as a dropped connection: a message would give the game away

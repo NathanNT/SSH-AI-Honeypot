@@ -31,6 +31,10 @@ celui-ci.
 
 Les capteurs Cowrie et Beelzebub sont branchés dans la phase 2 du projet.
 
+Pour une large exposition, préférez Cowrie. Une relecture indépendante du shell de ce projet a trouvé cinq
+façons pour un visiteur de le bloquer ou de le saturer ; elles sont corrigées et testées, mais le code de
+Cowrie a rencontré bien plus d'attaquants.
+
 ## Pourquoi garder du code
 
 **Le moteur SSH.** Cowrie utilise soit son shell émulé, soit son mode LLM, pas les deux : avec le second,

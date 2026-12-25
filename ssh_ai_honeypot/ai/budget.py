@@ -6,7 +6,6 @@ the provider sends no usage, the reservation is kept: the error is always on the
 
 from __future__ import annotations
 
-import ipaddress
 import threading
 import time
 from collections import deque
@@ -14,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..config import Settings
+from ..limits import ip_unit
 from ..store import Store
 
 
@@ -26,19 +26,6 @@ class Reservation:
     scopes: list[str]
     amount: float
     day: str
-
-
-def ip_unit(ip: str) -> str:
-    """One visitor: an IPv4 address, or a whole IPv6 /64."""
-    try:
-        address = ipaddress.ip_address(ip)
-    except ValueError:
-        return ip
-    if address.version == 6:
-        if address.ipv4_mapped:
-            return str(address.ipv4_mapped)
-        return str(ipaddress.ip_network(f"{ip}/64", strict=False).network_address)
-    return ip
 
 
 class Budget:

@@ -1,0 +1,394 @@
+"""Write docs/en and docs/fr/configuration.md from one table, so that they cannot diverge.
+
+python tools/build_config_docs.py
+"""
+
+from ssh_ai_honeypot.config import Settings
+
+D = {
+    f.metadata["env"]: f.default
+    for f in Settings.__dataclass_fields__.values()
+    if "env" in f.metadata
+}
+G = [
+    (
+        "SSH server",
+        "Serveur SSH",
+        [
+            ("HONEY_HOST", "Listening address", "Adresse d'écoute"),
+            ("HONEY_PORT", "Listening port", "Port d'écoute"),
+            (
+                "HONEY_HOSTKEY_DIR",
+                "Folder of the host keys, created at first start. Keep it: a server whose key changes is suspicious",
+                "Dossier des clés d'hôte, créées au premier démarrage. Gardez-le : un serveur dont la clé change est suspect",
+            ),
+            ("HONEY_SSH_VERSION", "Version string sent to clients", "Version annoncée aux clients"),
+            ("HONEY_DEBUG", "1 prints session errors", "1 affiche les erreurs de session"),
+        ],
+    ),
+    (
+        "The machine visitors see",
+        "La machine montrée aux visiteurs",
+        [
+            ("HONEY_HOSTNAME", "Host name", "Nom de la machine"),
+            ("HONEY_DOMAIN", "Domain name", "Nom de domaine"),
+            ("HONEY_FAKE_PRIVATE_IP", "Address shown by `ip a`", "Adresse montrée par `ip a`"),
+            (
+                "HONEY_FAKE_PUBLIC_IP",
+                "Address shown by `curl ifconfig.me`. Set it to the real public address: the visitor knows which one was dialled. Empty: the command times out",
+                "Adresse montrée par `curl ifconfig.me`. Mettez la vraie adresse publique : le visiteur sait laquelle il a appelée. Vide : la commande expire",
+            ),
+            (
+                "HONEY_WELCOME",
+                "Text shown at login instead of the Debian one (`\\n` for a new line)",
+                "Texte affiché à la connexion à la place de celui de Debian (`\\n` pour un saut de ligne)",
+            ),
+            (
+                "HONEY_PROMPT",
+                "Fixed prompt instead of `user@host:dir$`",
+                "Invite fixe à la place de `user@host:dir$`",
+            ),
+        ],
+    ),
+    (
+        "Access and limits",
+        "Accès et limites",
+        [
+            (
+                "HONEY_ACCESS_AFTER_ATTEMPTS",
+                "Number of the password attempt that is accepted, per address",
+                "Numéro de l'essai de mot de passe accepté, par adresse",
+            ),
+            (
+                "HONEY_ATTEMPT_RESET_WINDOW_SEC",
+                "Seconds without an attempt before the count restarts",
+                "Secondes sans essai avant de repartir de zéro",
+            ),
+            (
+                "HONEY_RATE_MAX_COMMANDS",
+                "Commands allowed per address in the window below",
+                "Commandes permises par adresse dans la fenêtre ci-dessous",
+            ),
+            (
+                "HONEY_RATE_WINDOW_SEC",
+                "Length of that window, in seconds",
+                "Durée de cette fenêtre, en secondes",
+            ),
+            (
+                "HONEY_BAN_DURATION_SEC",
+                "Seconds during which an address over the limit is refused",
+                "Secondes pendant lesquelles une adresse au-dessus de la limite est refusée",
+            ),
+            (
+                "HONEY_MAX_CONNECTIONS",
+                "Simultaneous connections, all addresses",
+                "Connexions simultanées, toutes adresses",
+            ),
+            (
+                "HONEY_MAX_CONNECTIONS_PER_IP",
+                "Simultaneous connections per address (per /64 in IPv6)",
+                "Connexions simultanées par adresse (par /64 en IPv6)",
+            ),
+            (
+                "HONEY_IDLE_TIMEOUT_SEC",
+                "Seconds without input before logout",
+                "Secondes sans saisie avant la déconnexion",
+            ),
+            (
+                "HONEY_SESSION_TIMEOUT_SEC",
+                "Longest session, in seconds",
+                "Durée maximale d'une session, en secondes",
+            ),
+            (
+                "HONEY_MAX_SLEEP_SEC",
+                "Longest real wait for `sleep` and the like",
+                "Attente réelle maximale pour `sleep` et ses semblables",
+            ),
+            (
+                "HONEY_STATE_TTL_SEC",
+                "Seconds during which an address finds its files again",
+                "Secondes pendant lesquelles une adresse retrouve ses fichiers",
+            ),
+        ],
+    ),
+    (
+        "Storage and privacy",
+        "Stockage et vie privée",
+        [
+            ("HONEY_DB_PATH", "SQLite database", "Base SQLite"),
+            (
+                "HONEY_RETENTION_DAYS",
+                "Days before a session is erased",
+                "Jours avant l'effacement d'une session",
+            ),
+            (
+                "HONEY_DB_MAX_MB",
+                "Largest database, in MB. Beyond it, the oldest sessions are erased",
+                "Taille maximale de la base, en Mo. Au-delà, les sessions les plus anciennes sont effacées",
+            ),
+            (
+                "HONEY_STORE_PASSWORDS",
+                "`clear`, `hash` (salted fingerprint) or `none`",
+                "`clear` (en clair), `hash` (empreinte salée) ou `none` (rien)",
+            ),
+            (
+                "HONEY_ANONYMIZE_IP",
+                "1 stores only the network of the address (/24, or /48 in IPv6)",
+                "1 ne garde que le réseau de l'adresse (/24, ou /48 en IPv6)",
+            ),
+            (
+                "HONEY_GEOIP_DB",
+                "Location database (`.mmdb`), read locally",
+                "Base de localisation (`.mmdb`), lue sur place",
+            ),
+        ],
+    ),
+    (
+        "AI answers",
+        "Réponses de l'IA",
+        [
+            (
+                "HONEY_AI_MODELS",
+                "Models tried in order, see below. Empty: no model",
+                "Modèles essayés dans l'ordre, voir plus bas. Vide : aucun modèle",
+            ),
+            (
+                "HONEY_AI_FIRST_TOKEN_TIMEOUT_SEC",
+                "Longest wait for the first word",
+                "Attente maximale du premier mot",
+            ),
+            (
+                "HONEY_AI_TOTAL_TIMEOUT_SEC",
+                "Longest complete answer, all models included",
+                "Durée maximale d'une réponse complète, tous modèles compris",
+            ),
+            (
+                "HONEY_AI_MAX_OUTPUT_TOKENS",
+                "Output tokens per answer (600 more for a model that reasons)",
+                "Jetons de sortie par réponse (600 de plus pour un modèle qui raisonne)",
+            ),
+            (
+                "HONEY_AI_CACHE_TTL_SEC",
+                "Lifetime of a cached answer",
+                "Durée de vie d'une réponse en cache",
+            ),
+            ("HONEY_AI_MAX_CONCURRENCY", "Simultaneous model calls", "Appels simultanés au modèle"),
+            (
+                "HONEY_AI_PRICES",
+                "Prices of models missing from the catalogue",
+                "Prix des modèles absents du catalogue",
+            ),
+            (
+                "HONEY_SYSTEM_PROMPT",
+                "Instructions added to the built-in ones",
+                "Consignes ajoutées à celles du programme",
+            ),
+        ],
+    ),
+    (
+        "Spending caps, in US dollars",
+        "Plafonds de dépense, en dollars US",
+        [
+            (
+                "HONEY_BUDGET_GLOBAL_USD_PER_DAY",
+                "All addresses, per day (UTC)",
+                "Toutes adresses, par jour (UTC)",
+            ),
+            (
+                "HONEY_BUDGET_GLOBAL_USD_PER_MONTH",
+                "All addresses, per month",
+                "Toutes adresses, par mois",
+            ),
+            ("HONEY_BUDGET_IP_USD_PER_DAY", "Per address, per day", "Par adresse et par jour"),
+            (
+                "HONEY_AI_CALLS_PER_IP_PER_HOUR",
+                "Calls per address and per hour, even free ones",
+                "Appels par adresse et par heure, même gratuits",
+            ),
+        ],
+    ),
+    (
+        "Pass-through to a VM",
+        "Passage vers une VM",
+        [
+            (
+                "HONEY_SANDBOX_ENABLED",
+                "1 turns the feature on. Read [VM isolation](vm-isolation.md) first",
+                "1 active la fonction. Lisez d'abord [l'isolation de la VM](vm-isolation.md)",
+            ),
+            (
+                "HONEY_SANDBOX_BACKEND",
+                "`proxmox`, `libvirt` or `fake` (runs nothing, for tests)",
+                "`proxmox`, `libvirt` ou `fake` (n'exécute rien, pour les essais)",
+            ),
+            ("HONEY_SANDBOX_TIMEOUT_SEC", "Longest execution", "Durée maximale d'une exécution"),
+            ("HONEY_SANDBOX_MAX_OUTPUT_BYTES", "Longest output", "Taille maximale de la sortie"),
+            ("HONEY_SANDBOX_MAX_PER_SESSION", "Executions per session", "Exécutions par session"),
+            (
+                "HONEY_SANDBOX_MAX_PER_IP_PER_HOUR",
+                "Executions per address and per hour",
+                "Exécutions par adresse et par heure",
+            ),
+            (
+                "HONEY_SANDBOX_MAX_PER_HOUR",
+                "Executions per hour, all addresses",
+                "Exécutions par heure, toutes adresses",
+            ),
+            ("HONEY_SANDBOX_SNAPSHOT", "Name of the clean snapshot", "Nom de l'instantané propre"),
+            (
+                "HONEY_PROXMOX_URL",
+                "Address of the API, https only",
+                "Adresse de l'API, en https uniquement",
+            ),
+            ("HONEY_PROXMOX_NODE", "Node name", "Nom du nœud"),
+            ("HONEY_PROXMOX_VMID", "VM number", "Numéro de la VM"),
+            (
+                "HONEY_PROXMOX_TOKEN_ID",
+                "Token name (`user@realm!name`)",
+                "Nom du jeton (`user@realm!nom`)",
+            ),
+            ("HONEY_PROXMOX_TOKEN_SECRET", "Token secret", "Secret du jeton"),
+            (
+                "HONEY_PROXMOX_CA_FILE",
+                "Certificate authority of the host, if it is private",
+                "Autorité de certification de l'hôte, si elle est privée",
+            ),
+            ("HONEY_LIBVIRT_URI", "libvirt connection", "Connexion libvirt"),
+            ("HONEY_LIBVIRT_DOMAIN", "VM name", "Nom de la VM"),
+        ],
+    ),
+    (
+        "Dashboard",
+        "Tableau de bord",
+        [
+            ("HONEY_DASH_HOST", "Listening address", "Adresse d'écoute"),
+            ("HONEY_DASH_PORT", "Listening port", "Port d'écoute"),
+            ("HONEY_DASH_USER", "User name", "Nom d'utilisateur"),
+            (
+                "HONEY_DASH_PASSWORD_HASH",
+                "Password hash made by `hash-password`. Empty: a random password at each start",
+                "Empreinte du mot de passe créée par `hash-password`. Vide : un mot de passe aléatoire à chaque démarrage",
+            ),
+            (
+                "HONEY_DASH_ALLOW_REMOTE",
+                "1 allows an address other than localhost; a password hash is then required",
+                "1 permet une adresse autre que localhost ; une empreinte est alors obligatoire",
+            ),
+            (
+                "HONEY_DASH_ALLOWED_HOSTS",
+                "Other host names accepted, comma separated",
+                "Autres noms d'hôte acceptés, séparés par des virgules",
+            ),
+            ("HONEY_DASH_SECURE_COOKIE", "1 behind HTTPS", "1 derrière HTTPS"),
+            ("HONEY_DASH_LANG", "`fr` or `en`", "`fr` ou `en`"),
+        ],
+    ),
+]
+assert {n for g in G for n, *_ in g[2]} == set(D), set(D) ^ {n for g in G for n, *_ in g[2]}
+
+
+def show(v):
+    return (
+        "–"
+        if v == ""
+        else f"`{int(v) if isinstance(v, bool) else (f'{v:g}' if isinstance(v, float) else v)}`"
+    )
+
+
+HEAD = {
+    "en": """# Configuration
+
+Settings come from environment variables or from a `.env` file in the working directory; the environment
+wins. [`.env.example`](../../.env.example) lists them all. An invalid value stops the program with a
+message; run `ssh-ai-honeypot check-config` to check.
+""",
+    "fr": """# Configuration
+
+Les réglages viennent des variables d'environnement ou d'un fichier `.env` dans le dossier de travail ;
+l'environnement l'emporte. [`.env.example`](../../.env.example) les liste tous. Une valeur invalide arrête
+le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérifier.
+""",
+}
+TAIL = {
+    "en": """
+## Keys and providers
+
+Each provider has a key and, if needed, another address. Fill only what you use.
+
+| Name in `HONEY_AI_MODELS` | Key | Address |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | `OPENAI_BASE_URL` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `ANTHROPIC_BASE_URL` |
+| `google` | `GEMINI_API_KEY` | `GEMINI_BASE_URL` |
+| `groq` | `GROQ_API_KEY` | `GROQ_BASE_URL` |
+| `cerebras` | `CEREBRAS_API_KEY` | `CEREBRAS_BASE_URL` |
+| `fireworks` | `FIREWORKS_API_KEY` | `FIREWORKS_BASE_URL` |
+| `together` | `TOGETHER_API_KEY` | `TOGETHER_BASE_URL` |
+| `local` (Ollama, vLLM, llama.cpp) | none | `LOCAL_BASE_URL`, `http://127.0.0.1:11434/v1` by default |
+| `compat` (any OpenAI-compatible server) | `COMPAT_API_KEY` | `COMPAT_BASE_URL` |
+
+A key is never sent over plain HTTP, except to localhost.
+
+## Choosing the models
+
+```bash
+HONEY_AI_MODELS=anthropic:claude-haiku-5-5,openai:gpt-6-luna,cerebras:gpt-oss-120b
+```
+
+Models are tried from left to right. The next one is used if the previous one fails, refuses or stays
+silent. A model without a key is skipped. Add `@effort` to set the reasoning effort, for example
+`openai:gpt-6.2-sol@low`; without it, the catalogue picks the fastest supported value.
+
+Caps need a price. A model that is not in [`models.json`](../../ssh_ai_honeypot/ai/models.json) is refused
+until you give one, in dollars per million tokens (input/cached/output):
+
+```bash
+HONEY_AI_PRICES=groq:some-model=0.10/0.05/0.40
+```
+""",
+    "fr": """
+## Clés et fournisseurs
+
+Chaque fournisseur a une clé et, au besoin, une autre adresse. Ne remplissez que ce que vous utilisez.
+
+| Nom dans `HONEY_AI_MODELS` | Clé | Adresse |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | `OPENAI_BASE_URL` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `ANTHROPIC_BASE_URL` |
+| `google` | `GEMINI_API_KEY` | `GEMINI_BASE_URL` |
+| `groq` | `GROQ_API_KEY` | `GROQ_BASE_URL` |
+| `cerebras` | `CEREBRAS_API_KEY` | `CEREBRAS_BASE_URL` |
+| `fireworks` | `FIREWORKS_API_KEY` | `FIREWORKS_BASE_URL` |
+| `together` | `TOGETHER_API_KEY` | `TOGETHER_BASE_URL` |
+| `local` (Ollama, vLLM, llama.cpp) | aucune | `LOCAL_BASE_URL`, `http://127.0.0.1:11434/v1` par défaut |
+| `compat` (tout serveur compatible OpenAI) | `COMPAT_API_KEY` | `COMPAT_BASE_URL` |
+
+Une clé n'est jamais envoyée en HTTP simple, sauf vers localhost.
+
+## Choisir les modèles
+
+```bash
+HONEY_AI_MODELS=anthropic:claude-haiku-5-5,openai:gpt-6-luna,cerebras:gpt-oss-120b
+```
+
+Les modèles sont essayés de gauche à droite. Le suivant prend le relais si le précédent échoue, refuse ou
+reste muet. Un modèle sans clé est ignoré. Ajoutez `@effort` pour fixer l'effort de raisonnement, par
+exemple `openai:gpt-6.2-sol@low` ; sinon le catalogue prend la valeur la plus rapide acceptée.
+
+Les plafonds ont besoin d'un prix. Un modèle absent de
+[`models.json`](../../ssh_ai_honeypot/ai/models.json) est refusé tant que vous n'en donnez pas un, en
+dollars par million de jetons (entrée/cache/sortie) :
+
+```bash
+HONEY_AI_PRICES=groq:un-modele=0.10/0.05/0.40
+```
+""",
+}
+for i, lang in ((0, "en"), (1, "fr")):
+    out = HEAD[lang]
+    for g in G:
+        out += f"\n## {g[i]}\n\n| Variable | {('Default', 'Défaut')[i]} | {('Effect', 'Effet')[i]} |\n|---|---|---|\n"
+        out += "".join(f"| `{r[0]}` | {show(D[r[0]])} | {r[1 + i]} |\n" for r in g[2])
+    open(f"docs/{lang}/configuration.md", "w", encoding="utf8", newline="\n").write(
+        out + TAIL[lang]
+    )

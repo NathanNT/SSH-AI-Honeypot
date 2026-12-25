@@ -12,6 +12,7 @@ import json
 import re
 from collections import Counter
 from datetime import UTC, datetime
+from functools import lru_cache
 from urllib.parse import urlsplit
 
 from .sanitize import code_span, defang, visible
@@ -59,7 +60,7 @@ TECHNIQUES = {
 }  # fmt: skip
 TACTICS = ["Initial Access", "Execution", "Persistence", "Privilege Escalation", "Stealth", "Defense Impairment", "Credential Access", "Discovery", "Lateral Movement", "Command and Control", "Impact"]  # fmt: skip
 
-START = r"(?:^|[;&|(\n`]\s*|\b(?:sudo|nohup|busybox|exec|then|do)\s+)(?:/\S*/)?"
+START = r"(?:^|[;&|(\n`] ?|\b(?:sudo|nohup|busybox|exec|then|do) )(?:/[^\s/]{1,40}){0,4}/?"
 
 
 def command(names: str) -> str:
@@ -80,11 +81,11 @@ PATTERNS = [(t, re.compile(p, re.I)) for t, p in (
     ("T1140", r"base64\s+(?:-\w*d|--decode)|xxd\s+-r|openssl\s+enc\s+-d"),
     ("T1497.001", r"busybox\s+[A-Z]{4,}\b|\bdmidecode\b|systemd-detect-virt|/sys/class/dmi"),
     ("T1222.002", r"\bch(?:mod|own|attr)\s"),
-    ("T1685", r"(?:systemctl|service)\s.*(?:stop|disable).*(?:auditd|apparmor|fail2ban|rsyslog|aegis|cloudmonitor|falcon)|setenforce\s+0|(?:pkill|killall|kill).*(?:aegis|falcon|clamd|auditd)"),
+    ("T1685", r"(?:systemctl|service) .{0,40}(?:stop|disable).{0,40}(?:auditd|apparmor|fail2ban|rsyslog|aegis|cloudmonitor|falcon)|setenforce\s+0|(?:pkill|killall|kill) .{0,40}(?:aegis|falcon|clamd|auditd)"),
     ("T1685.006", r"(?:rm|>|shred|truncate|cat\s+/dev/null).{0,40}/var/log/"),
-    ("T1686", r"\bufw\s+disable|iptables\s+(?:-t\s+\w+\s+)?-[FXPAI]\b|nft\s+flush|systemctl\s.*firewalld"),
+    ("T1686", r"\bufw\s+disable|iptables\s+(?:-t\s+\w+\s+)?-[FXPAI]\b|nft\s+flush|systemctl .{0,40}firewalld"),
     ("T1003.008", r"/etc/shadow"),
-    ("T1552.001", r"(?:cat|grep|find|less|head)\b.*(?:\.env\b|wp-config|\.aws/credentials|\.my\.cnf|password|\.git-credentials)"),
+    ("T1552.001", r"(?:cat|grep|find|less|head)\b.{0,120}(?:\.env\b|wp-config|\.aws/credentials|\.my\.cnf|password|\.git-credentials)"),
     ("T1552.004", r"\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.pem\b"),
     ("T1016", command("ifconfig|ip|route") + r"|/etc/resolv\.conf|ifconfig\.me|ipinfo\.io|icanhazip|api\.ipify"),
     ("T1018", r"\barp\b|/etc/hosts\b|known_hosts"),
@@ -98,8 +99,8 @@ PATTERNS = [(t, re.compile(p, re.I)) for t, p in (
     ("T1518", r"\b(?:which|whereis|command\s+-v|dpkg\s+-l|rpm\s+-qa)\b"),
     ("T1021.004", command("ssh|sshpass|scp")),
     ("T1105", command("wget|curl|tftp|ftpget|ftp|sftp|rsync|lwp-download|scp") + r"|/dev/tcp/"),
-    ("T1485", r"\brm\s+-\w*r\w*\s+(?:-\S+\s+)*/(?:(?:var|home|etc|usr|boot)/?)?(?:\s|$|\*)|\bdd\b.*of=/dev/[sv]d|mkfs"),
-    ("T1489", r"(?:systemctl|service)\s.*\bstop\b"),
+    ("T1485", r"\brm\s+-\w*r\w*\s+(?:-\S+\s+)*/(?:(?:var|home|etc|usr|boot)/?)?(?:\s|$|\*)|\bdd\b.{0,80}of=/dev/[sv]d|mkfs"),
+    ("T1489", r"(?:systemctl|service) .{0,40}\bstop\b"),
     ("T1496.001", r"xmrig|minerd|cpuminer|stratum\+(?:tcp|ssl)|cryptonight|randomx|nicehash|kdevtmpfsi|\bpool\.\S+:\d+|--donate-level|c3pool|nanopool|supportxmr"),
 )]  # fmt: skip
 
@@ -117,8 +118,15 @@ WALLETS = (
 DOWNLOAD_RUN = {"T1105", "T1059.004"}
 
 
-def techniques_of(line: str) -> set[str]:
-    return {tid for tid, pattern in PATTERNS if pattern.search(line[:8000])}
+@lru_cache(maxsize=8192)
+def techniques_of(line: str) -> frozenset[str]:
+    """Cached: the dashboard asks again for the same lines every few seconds.
+
+    Runs of blanks are collapsed and the length is bounded, which keeps every pattern fast.
+    """
+    text = re.sub(r"[ \t\r]+", " ", re.sub(r"\s*\n\s*", "\n", line[:4000]))
+    text = re.sub(r"\n+", "\n", text)[:1500]
+    return frozenset(tid for tid, pattern in PATTERNS if pattern.search(text))
 
 
 def is_public(ip: str) -> bool:

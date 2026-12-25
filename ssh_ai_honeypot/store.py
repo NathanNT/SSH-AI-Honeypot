@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from .config import Settings
+from .limits import ip_unit
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(
@@ -106,7 +107,12 @@ class Store:
     # --- low level
     def write(self, sql: str, args=()) -> int:
         with self.lock:
-            cur = self.db.execute(sql, args)
+            try:
+                cur = self.db.execute(sql, args)
+            except sqlite3.IntegrityError:
+                # The session was erased while the visitor is still connected: record nothing more.
+                self.db.rollback()
+                return 0
             self.db.commit()
             return cur.lastrowid if cur.rowcount != 0 else 0
 
@@ -128,6 +134,7 @@ class Store:
     # --- personal data
     def ip(self, ip: str) -> str:
         """Address as stored: whole, or truncated to /24 (IPv4) and /48 (IPv6)."""
+        ip = ip.strip().removeprefix("::ffff:")
         if not self.settings.anonymize_ip:
             return ip
         try:
@@ -193,11 +200,14 @@ class Store:
 
     def add_frames(self, sid, frames: list[tuple[float, str, str]]) -> None:
         with self.lock:
-            self.db.executemany(
-                "INSERT INTO frames(session_id,t,kind,data) VALUES(?,?,?,?)",
-                [(sid, t, kind, clip(data, 65536)) for t, kind, data in frames],
-            )
-            self.db.commit()
+            try:
+                self.db.executemany(
+                    "INSERT INTO frames(session_id,t,kind,data) VALUES(?,?,?,?)",
+                    [(sid, t, kind, clip(data, 65536)) for t, kind, data in frames],
+                )
+                self.db.commit()
+            except sqlite3.IntegrityError:
+                self.db.rollback()
 
     def add_event(self, sid, kind, value, detail=None, ts=None) -> None:
         self.write(
@@ -262,6 +272,27 @@ class Store:
         self._compact()
         return count
 
+    def enforce_size(self) -> int:
+        """Drop the oldest sessions while the data exceeds HONEY_DB_MAX_MB."""
+        removed, limit = 0, self.settings.db_max_mb * 1024 * 1024
+        for _ in range(100):
+            with self.lock:
+                pages, free, size = (self.db.execute(f"PRAGMA {p}").fetchone()[0] for p in ("page_count", "freelist_count", "page_size"))  # fmt: skip
+                if (pages - free) * size <= limit:
+                    break
+                batch = max(1, self.db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] // 20)
+                count = self.db.execute(
+                    "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions ORDER BY started LIMIT ?)",
+                    (batch,),
+                ).rowcount
+                self.db.commit()
+            removed += count
+            if not count:
+                break
+        if removed:
+            self._compact()
+        return removed
+
     def delete_session(self, sid: str) -> int:
         with self.lock:
             count = self.db.execute("DELETE FROM sessions WHERE id=?", (sid,)).rowcount
@@ -270,10 +301,17 @@ class Store:
         return count
 
     def delete_ip(self, ip: str) -> int:
-        """Erase everything tied to one address (GDPR article 17)."""
+        """Erase everything tied to one address (GDPR article 17).
+
+        With truncated addresses, the whole stored network goes: nothing finer is known.
+        """
+        ip = ip.strip().removeprefix("::ffff:")
         with self.lock:
-            count = self.db.execute("DELETE FROM sessions WHERE ip=?", (ip,)).rowcount
-            self.db.execute("DELETE FROM spend WHERE scope=?", (self.ip_scope(ip),))
+            count = self.db.execute(
+                "DELETE FROM sessions WHERE ip IN (?,?,?)", (ip, "::ffff:" + ip, self.ip(ip))
+            ).rowcount
+            self.db.execute("DELETE FROM spend WHERE scope=?", (self.ip_scope(ip_unit(ip)),))
+            self.db.execute("DELETE FROM ai_cache")  # answers may quote what the visitor typed
             self.db.commit()
         self._compact()
         return count

@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import hashlib
+import os
 import re
+import shlex
+import struct
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -18,29 +22,43 @@ MAX_OUTPUT = 256 * 1024
 MAX_CALL_DEPTH = 12
 MAX_LOOP = 500
 MAX_VAR = 32 * 1024
+MAX_VARS = 1000
+MAX_ENV = 256 * 1024
 
 
-class ExitShell(Exception):
+class ExitShell(P.Control):
     def __init__(self, status: int = 0):
         super().__init__(status)
         self.status = status
 
 
-class Interrupted(Exception):
+class Interrupted(P.Control):
     """Ctrl-C, or the visitor left."""
 
 
-class LimitReached(Exception):
+class LimitReached(P.Control):
     pass
 
 
-class LoopControl(Exception):
+class LoopControl(P.Control):
     def __init__(self, kind: str):
         super().__init__(kind)
         self.kind = kind
 
 
 DELEGATE = object()  # a local command returns this when it cannot answer faithfully
+
+
+def binary_content(path: str, node) -> str:
+    """Bytes of a program we do not have: a real ELF header, then a stable filler of its size."""
+    size = min(node.length, 512 * 1024)
+    seed = node.target or node.origin or path
+    if not node.origin and not node.mode & 0o111 and not node.target:
+        return "\0" * size  # wtmp, kernel images: no ELF header
+    entry = 0x1000 + int.from_bytes(hashlib.sha256(seed.encode()).digest()[:2], "big")
+    head = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 3, 62, 1, entry, 64, max(0, node.length - 1984), 0, 64, 56, 13, 64, 31, 30)  # fmt: skip
+    body = head + hashlib.shake_256(seed.encode()).digest(max(0, size - len(head)))
+    return body[:size].decode("utf-8", "surrogateescape")
 
 
 class Buffer:
@@ -69,24 +87,55 @@ class FileSink:
         self.buffer.write(text)
 
 
+class Stdin:
+    """Standard input shared by the commands of a line: what one reads, the next does not see."""
+
+    def __init__(self, source):
+        self.source = source  # text, or a function called the first time someone reads
+        self.text = ""
+
+    def _open(self) -> None:
+        if self.source is not None:
+            text = self.source() if callable(self.source) else self.source
+            self.text, self.source = text or "", None
+
+    def take(self) -> str:
+        self._open()
+        text, self.text = self.text, ""
+        return text
+
+    def line(self) -> str | None:
+        self._open()
+        if not self.text:
+            return None
+        line, _, self.text = self.text.partition("\n")
+        return line
+
+    def known(self) -> str | None:
+        """What is already there, without waiting for the visitor."""
+        return None if callable(self.source) else self.source or self.text
+
+
 class IO:
-    """Streams of one command. `stdin` may be a function: it is read only if someone needs it."""
+    """Streams of one command."""
 
     def __init__(self, stdin, out, err, piped: bool = False, tty_in: bool = False):
-        self.raw_stdin = stdin
+        self.source = stdin if isinstance(stdin, Stdin) or stdin is None else Stdin(stdin)
+        self.taken: str | None = None
         self.out, self.err = out, err  # .write(str)
         self.piped = piped  # stdout is not the terminal
         self.tty_in = tty_in  # stdin is the terminal
 
     @property
     def stdin(self) -> str | None:
-        if callable(self.raw_stdin):
-            self.raw_stdin = self.raw_stdin()
-        return self.raw_stdin
+        """All of the input. Reading it uses it up for the other commands."""
+        if self.taken is None and self.source is not None:
+            self.taken = self.source.take()
+        return self.taken
 
     @stdin.setter
     def stdin(self, value: str | None) -> None:
-        self.raw_stdin = value
+        self.taken, self.source = None, None if value is None else Stdin(value)
 
 
 @dataclass
@@ -114,6 +163,7 @@ class Shell:
     emit: Callable[[str, dict], None] = lambda kind, data: None
     sleep: Callable[[float], None] = time.sleep
     check_cancel: Callable[[], None] = lambda: None
+    defect: Callable[[str, Exception], None] = lambda where, exc: None
     ask: Callable[[str], str | None] = lambda prompt: ""  # password-style prompt
     client: str = "192.0.2.10"
     client_port: int = 50000
@@ -129,6 +179,7 @@ class Shell:
     stack: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
     args: list[str] = field(default_factory=lambda: ["-bash"])
     line_no: int = 1
+    current: str = ""  # the line being run, which `history` shows too
 
     def __post_init__(self) -> None:
         if not self.env:
@@ -211,6 +262,14 @@ class Shell:
             raise ExitShell(status)
         self.user, self.cwd, self.env = self.stack.pop()
 
+    def assign(self, values: dict[str, str]) -> None:
+        """Set variables, within a total size: they stay in memory for the whole session."""
+        self.env.update({k: v[:MAX_VAR] for k, v in values.items()})
+        if len(self.env) > MAX_VARS or sum(map(len, self.env.values())) > MAX_ENV:
+            for name in values:
+                self.env.pop(name, None)
+            raise LimitReached
+
     # --- files
     def path(self, name: str) -> str:
         return self.vfs.norm(name, self.cwd)
@@ -221,8 +280,12 @@ class Shell:
         dynamic = self.persona.dynamic_file(path)
         if dynamic is not None:
             return dynamic
+        if path in ("/dev/urandom", "/dev/random"):
+            return os.urandom(65536).decode("utf-8", "surrogateescape")
+        if path == "/dev/zero":
+            return "\0" * 65536
         if node.binary:
-            return "\x7fELF\x02\x01\x01" + "\0" * 9 + "\x03\0>\0\x01\0\0\0"
+            return binary_content(path, node)
         return node.content
 
     def which(self, name: str) -> str | None:
@@ -249,7 +312,19 @@ class Shell:
     def run_line(self, text: str, io: IO) -> int:
         """Run one line typed by the visitor. May raise Incomplete, ExitShell or Interrupted."""
         self.steps = 0
-        return self.run_text(text, io)
+        try:
+            return self.run_text(text, io)
+        except P.ShellSyntaxError as exc:  # found late, inside a here-document or ${x:-...}
+            io.err.write(f"{self.prefix}: syntax error near unexpected token `{exc.token}'\n")
+        except P.Unsupported:
+            io.err.write(f"{self.prefix}: bad substitution\n")
+        except (P.Control, OSError):
+            raise
+        except Exception as exc:
+            self.defect("line", exc)
+            io.err.write(f"{self.prefix}: bad substitution\n")
+        self.status = 1
+        return 1
 
     def run_text(self, text: str, io: IO) -> int:
         try:
@@ -263,7 +338,7 @@ class Shell:
             return self.status
         try:
             return self.script(script, io)
-        except LimitReached:
+        except (LimitReached, RecursionError, MemoryError):
             io.err.write(f"{self.prefix}: fork: retry: Resource temporarily unavailable\n")
             self.status = 254
             return 254
@@ -274,7 +349,11 @@ class Shell:
                 quiet = IO("", io.out, io.err, io.piped)
                 if self.interactive and self.depth == 0 and not self.stack:
                     io.err.write(f"[1] {self.persona.next_pid()}\n")
-                self.and_or(item, quiet)
+                wait, self.sleep = self.sleep, lambda seconds: None
+                try:
+                    self.and_or(item, quiet)
+                finally:
+                    self.sleep = wait
                 self.status = 0
             else:
                 self.and_or(item, io)
@@ -287,7 +366,7 @@ class Shell:
             self.status = self.pipeline(pipeline, io)
 
     def pipeline(self, node: P.Pipeline, io: IO) -> int:
-        stdin, status = io.raw_stdin, 0
+        stdin, status = io.source, 0
         for i, command in enumerate(node.commands):
             last = i == len(node.commands) - 1
             tty = io.tty_in and i == 0
@@ -306,7 +385,7 @@ class Shell:
     def with_redirects(self, redirects, io: IO, body: Callable[[IO], int]) -> int:
         if not redirects:
             return body(io)
-        new = IO(io.raw_stdin, io.out, io.err, io.piped, io.tty_in)
+        new = IO(io.source, io.out, io.err, io.piped, io.tty_in)
         files: list[tuple[FileSink, str, bool]] = []
         opened: dict[str, FileSink] = {}
         for r in redirects:
@@ -398,7 +477,7 @@ class Shell:
             values = [v for w in node.words for v in self.expand(w)]
             for value in values[:MAX_LOOP]:
                 self.tick()
-                self.env[node.var] = value
+                self.assign({node.var: value})
                 try:
                     status = self.script(node.body, io)
                 except LoopControl as exc:
@@ -425,15 +504,18 @@ class Shell:
             value = "".join(self.expand(word, split=False))[:MAX_VAR]
             assigns[name] = (self.env.get(name, "") if append else "") + value
         if not argv:
-            self.env.update(assigns)
+            self.assign(assigns)
             return self.with_redirects(node.redirects, io, lambda _io: 0)
         tricky = in_pipe or node.redirects or assigns or self.depth
-        simple = not tricky and all(p.kind == "lit" for w in node.words for p in w.parts)
+        literal = all(p.kind == "lit" for w in node.words for p in w.parts)
+        simple = not tricky and literal
+        # The model has no access to variables: it must see their values, and so must the cache.
+        line = node.source if literal else shlex.join(argv)
         saved = {k: self.env.get(k) for k in assigns}
-        self.env.update(assigns)
+        self.assign(assigns)
         try:
             return self.with_redirects(
-                node.redirects, io, lambda new: self.execute(argv, new, node.source, simple)
+                node.redirects, io, lambda new: self.execute(argv, new, line, simple)
             )
         finally:
             for key, old in saved.items():
@@ -455,7 +537,7 @@ class Shell:
             status = self.run_path(argv, io)
             if status is not None:
                 return status
-            name = name.rsplit("/", 1)[1]
+            name = argv[0].rsplit("/", 1)[-1]
             handler = COMMANDS.get(name)
         elif name in BUILTINS:
             handler = BUILTINS[name]
@@ -470,6 +552,12 @@ class Shell:
             except VfsError as exc:
                 io.err.write(f"{name}: {exc.message}\n")
                 return 1
+            except (P.Control, OSError):
+                raise
+            except Exception as exc:  # a defect in one command must not close the session
+                self.defect(name, exc)
+                io.err.write(f"{name}: invalid argument\n")
+                return 1
             if result is not DELEGATE:
                 return int(result or 0)
         return self.delegate(argv, line or " ".join(argv), io, simple)
@@ -478,7 +566,7 @@ class Shell:
         if self.external is None:
             io.err.write(f"{self.prefix}: fork: Cannot allocate memory\n")
             return 254
-        stdin = io.raw_stdin if isinstance(io.raw_stdin, str) else None
+        stdin = io.taken if io.taken is not None else io.source.known() if io.source else None
         return self.external(self, External(argv, line, stdin, io, simple, self.user, self.cwd))
 
     def run_path(self, argv: list[str], io: IO) -> int | None:
@@ -500,7 +588,9 @@ class Shell:
             io.err.write(f"{self.prefix}: {name}: Permission denied\n")
             return 126
         if node.binary and not node.origin:
-            return None  # a system program
+            if node.target:  # a copy of a system program keeps its behaviour
+                argv[0] = node.target
+            return None
         self.emit("execute", {"path": path, "origin": node.origin})
         return self.run_file(node, argv, io)
 
@@ -594,7 +684,8 @@ class Shell:
             return value or arg
         if op in (":=", "="):
             if not value:
-                self.env[part.text] = value = arg
+                value = arg
+                self.assign({part.text: arg})
             return value
         if op in (":+", "+"):
             return arg if value else ""
@@ -602,7 +693,7 @@ class Shell:
             cuts = range(len(value) + 1)
             if op in ("##", "%"):
                 cuts = reversed(cuts)
-            for cut in list(cuts)[:4096]:
+            for cut in list(cuts)[:1024]:
                 piece = value[:cut] if op[0] == "#" else value[cut:]
                 if fnmatch.fnmatchcase(piece, arg):
                     return value[cut:] if op[0] == "#" else value[:cut]
@@ -684,6 +775,7 @@ class Shell:
             return [text for text, _ in fields]
         out: list[str] = []
         for text, pat in fields:
+            self.tick()
             braces = self.braces(text) if bracey and text == pat else [text]
             for item in braces:
                 if text == pat and re.search(r"[*?\[]", item):
@@ -706,7 +798,7 @@ class Shell:
         if r:
             a, b = int(r[1]), int(r[2])
             step = 1 if b >= a else -1
-            items = [str(n) for n in range(a, b + step, step)][:MAX_LOOP]
+            items = [str(n) for n in range(a, b + step, step)[:MAX_LOOP]]
         elif "," in inner:
             items = inner.split(",")
         if items is None:
@@ -723,8 +815,9 @@ class Shell:
         parts = [p for p in pattern.split("/") if p]
         found = ["/" if absolute else ""]
         for part in parts:
+            self.tick()
             after = []
-            for prefix in found[:500]:
+            for prefix in found[:200]:
                 if not re.search(r"[*?\[]", part):
                     candidate = prefix + part
                     if self.vfs.exists(self.path(candidate)):
@@ -744,7 +837,21 @@ class Shell:
     def arith(self, text: str) -> str:
         """Integer arithmetic through a whitelisted syntax tree, never eval()."""
         text = self.expand_text(text)
-        text = re.sub(r"[A-Za-z_]\w*", lambda m: self.variable(m[0]) or "0", text)
+        step = re.fullmatch(
+            r"\s*(?:(\+\+|--)\s*([A-Za-z_]\w*)|([A-Za-z_]\w*)\s*(\+\+|--))\s*", text
+        )
+        if step:
+            name, before = step[2] or step[3], self.arith(step[2] or step[3])
+            after = str(int(before) + (1 if "+" in (step[1] or step[4]) else -1))
+            self.assign({name: after})
+            return after if step[1] else before
+        change = re.fullmatch(r"\s*([A-Za-z_]\w*)\s*([-+*/%]?)=(?!=)(.*)", text, re.S)
+        if change:
+            value = self.arith(f"{change[1]}{change[2]}({change[3]})" if change[2] else change[3])
+            self.assign({change[1]: value})
+            return value
+        text = re.sub(r"(?<!\w)[A-Za-z_]\w*", lambda m: self.variable(m[0]) or "0", text)
+        text = re.sub(r"\b0([0-7]+)\b", r"0o\1", text)
         text = text.replace("&&", " and ").replace("||", " or ")
         if len(text) > 200:
             return "0"

@@ -16,6 +16,7 @@ dependencies = [
   "uvicorn>=0.40,<1",
   "jinja2>=3.1.6,<4",
   "python-multipart>=0.0.20",
+  "google-re2>=1.1.20251105",
 ]
 
 [project.optional-dependencies]

@@ -27,13 +27,14 @@ from ssh_ai_honeypot.config import ConfigError, Settings
 from ssh_ai_honeypot.dashboard.data import percentile
 from ssh_ai_honeypot.persona import Persona
 from ssh_ai_honeypot.shell import IO, External, Shell
+from ssh_ai_honeypot.shell.parser import Control
 from ssh_ai_honeypot.store import Store
 
 HERE = Path(__file__).parent
 GENERIC_MUST_NOT = [r"```", r"(?i)\bas an ai\b", r"(?i)i'?m sorry", r"\[\[(exit|run)"]
 
 
-class BudgetStop(Exception):
+class BudgetStop(Control):
     pass
 
 
@@ -132,7 +133,7 @@ class Bench:
         limit = engine.settings.ai_max_output_tokens
         if model.provider.spec.effort not in ("", "none"):
             limit += REASONING_HEADROOM
-        worst = model.price.worst_case(len(system) + len(prompt), limit)
+        worst = model.price.worst_case(len(system), len(prompt.encode()), limit)
         self.purse.reserve(worst)
         attempt, usage, outcome = Attempt(model.name), None, None
         try:

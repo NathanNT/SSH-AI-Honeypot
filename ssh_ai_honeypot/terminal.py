@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 import codecs
+import hashlib
 import time
 
 from .shell import Interrupted
+from .shell.parser import Control
 
 MAX_LINE = 8192
+WRITE_TIMEOUT = 10
+MAX_UPLOAD = 64 * 1024 * 1024
 MAX_PENDING = 256 * 1024
 MAX_STDIN = 1024 * 1024
 
 
-class Disconnected(Exception):
+class Disconnected(Control):
     pass
 
 
-class IdleTimeout(Exception):
+class IdleTimeout(Control):
     pass
 
 
@@ -69,7 +73,8 @@ class Terminal:
         self.captured: list[str] = []
         self.captured_size = 0
         self.skip_lf = False
-        self.on_upload = lambda data: None  # bytes piped to a command, e.g. `cat > x`
+        self.on_upload = lambda sha256, size: None  # bytes piped to a command, e.g. `cat > x`
+        self.mask: tuple[str, str] | None = None  # (address, what to record instead)
         self.err = _ErrorStream(self)
 
     # --- output
@@ -81,9 +86,12 @@ class Terminal:
             self.captured_size += len(text)
         if self.pty:
             text = text.replace("\r\n", "\n").replace("\n", "\r\n")
-        self.recorder.add(text if self.pty else text.replace("\n", "\r\n"))
+        shown = text if self.pty else text.replace("\n", "\r\n")
+        self.recorder.add(shown.replace(*self.mask) if self.mask else shown)
         try:
             data = encode(text)
+            # A client that never reads must not hold a thread, or a model slot, for an hour.
+            self.channel.settimeout(WRITE_TIMEOUT)
             if error and not self.pty:
                 self.channel.sendall_stderr(data)
             else:
@@ -94,7 +102,7 @@ class Terminal:
     def take_captured(self) -> str:
         text = "".join(self.captured)
         self.captured, self.captured_size = [], 0
-        return text
+        return text.replace(*self.mask) if self.mask else text
 
     # --- input
     def _fill(self, timeout: float) -> bool:
@@ -157,13 +165,19 @@ class Terminal:
                     break
                 lines.append(line + "\n")
             return "".join(lines)
-        while not self.eof and len(self.pending) < MAX_PENDING:
+        # The whole stream is fingerprinted, only its beginning is kept.
+        digest, size, kept = hashlib.sha256(), 0, bytearray()
+        while size < MAX_UPLOAD:
+            if self.pending:
+                digest.update(self.pending)
+                size += len(self.pending)
+                kept += self.pending[: max(0, MAX_PENDING - len(kept))]
+                self.pending.clear()
             if not self._wait():
                 break
-        data = bytes(self.pending)
-        self.pending.clear()
-        if data:
-            self.on_upload(data)
+        data = bytes(kept)
+        if size:
+            self.on_upload(digest.hexdigest(), size)
         return data.decode("utf-8", "surrogateescape")
 
     def read_raw_line(self) -> str | None:
@@ -284,6 +298,7 @@ class Terminal:
                 extra = (
                     killed if byte == 0x19 else (complete("".join(chars[:pos])) if complete else "")
                 )
+                extra = extra[: max(0, MAX_LINE - len(chars))]
                 chars[pos:pos] = list(extra)
                 old, start, pos = len(chars), pos, pos + len(extra)
                 redraw(start, old)

@@ -15,6 +15,8 @@ import time
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
+import re2
+
 from ..persona import (
     BIN_NAMES,
     CPU_COUNT,
@@ -29,6 +31,23 @@ from .parser import byte_char
 
 COMMANDS: dict = {}
 BUILTINS: dict = {}
+
+
+def is_number(text: str) -> bool:
+    """Plain digits, of a reasonable length: `str.isdigit` also accepts characters like ²."""
+    return text.isascii() and text.isdigit() and len(text) < 10
+
+
+def to_bytes(text: str) -> bytes:
+    """The bytes a program would see; see parser.byte_char for the convention."""
+    try:
+        return text.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "replace")
+
+
+def from_raw(data: bytes) -> str:
+    return data.decode("utf-8", "surrogateescape")
 
 
 def cmd(*names, builtin=False):
@@ -218,7 +237,7 @@ def printf(sh, argv, io):
 
 @cmd("exit", "logout", builtin=True)
 def exit_(sh, argv, io):
-    status = int(argv[1]) % 256 if len(argv) > 1 and argv[1].isdigit() else sh.status
+    status = int(argv[1]) % 256 if len(argv) > 1 and is_number(argv[1]) else sh.status
     if sh.depth or not sh.interactive:
         raise ExitShell(status)
     io.err.write("exit\n" if sh.stack else "logout\n")
@@ -252,7 +271,7 @@ def export(sh, argv, io):
             io.err.write(f"{sh.prefix}: {argv[0]}: `{item}': not a valid identifier\n")
             return 1
         if eq:
-            sh.env[name] = value
+            sh.assign({name: value})
 
 
 @cmd("unset", builtin=True)
@@ -265,7 +284,10 @@ def unset(sh, argv, io):
 def quiet_builtin(sh, argv, io):
     if argv[0] == "umask" and len(argv) == 1:
         io.out.write("0022\n")
-    if argv[0] == "ulimit":
+    if argv[0] == "ulimit" and "-a" in argv:
+        rows = [("core file size              (blocks, -c)", 0), ("data seg size               (kbytes, -d)", "unlimited"), ("file size                   (blocks, -f)", "unlimited"), ("max locked memory           (kbytes, -l)", 502254), ("open files                          (-n)", 1024), ("pipe size                (512 bytes, -p)", 8), ("stack size                  (kbytes, -s)", 8192), ("cpu time                   (seconds, -t)", "unlimited"), ("max user processes                  (-u)", 15590), ("virtual memory              (kbytes, -v)", "unlimited")]  # fmt: skip
+        io.out.write(joined(f"{k} {v}" for k, v in rows))
+    elif argv[0] == "ulimit":
         if "-n" in argv and len(argv) == 2:
             io.out.write("1024\n")
         elif "-u" in argv and len(argv) == 2:
@@ -283,8 +305,9 @@ def history(sh, argv, io):
     if "-c" in argv:
         sh.history.clear()
         return 0
-    start = max(0, len(sh.history) - int(argv[1])) if len(argv) > 1 and argv[1].isdigit() else 0
-    for n, line in enumerate(sh.history[start:], start + 1):
+    start = max(0, len(sh.history) - int(argv[1])) if len(argv) > 1 and is_number(argv[1]) else 0
+    lines = [*sh.history, sh.current] if sh.current else sh.history
+    for n, line in enumerate(lines[start:], start + 1):
         io.out.write(f"{n:5d}  {line}\n")
 
 
@@ -380,15 +403,13 @@ def read(sh, argv, io):
         text = sh.ask("")
         if text is None:
             return 1
-        rest = ""
     else:
-        text, _, rest = (io.stdin or "").partition("\n")
-        if not io.stdin:
+        text = io.source.line() if io.source else None
+        if text is None:
             return 1
-        io.stdin = rest
     values = text.split(None, len(names) - 1)
     for i, name in enumerate(names):
-        sh.env[name] = values[i] if i < len(values) else ""
+        sh.assign({name: values[i] if i < len(values) else ""})
     return 0
 
 
@@ -588,7 +609,6 @@ def wrapper(sh, argv, io):
         args.pop(0)
     if argv[0] == "xargs":
         args = (args or ["echo"]) + (io.stdin or "").split()[:2000]
-        io.stdin = ""
     if not args:
         return 0
     if argv[0] == "nohup" and not io.piped:
@@ -761,7 +781,11 @@ def head_tail(sh, argv, io):
         if len(names) > 1 and "q" not in flags:
             io.out.write(("" if first else "\n") + f"==> {name} <==\n")
         first = False
-        data = text if size else text.splitlines(keepends=True)
+        data = (
+            [from_raw(bytes([b])) for b in to_bytes(text)]
+            if size
+            else text.splitlines(keepends=True)
+        )
         raw = str(size or count)
         n = int(raw)
         if argv[0] == "head":
@@ -879,6 +903,9 @@ def cp(sh, argv, io):
                 if not sh.vfs.allowed(item, sh.user, 4):
                     raise VfsError("Permission denied")
                 sh.vfs.write(b, item.content, sh.user, origin=item.origin, size=item.size, binary=item.binary)  # fmt: skip
+                if item.binary and not item.origin:  # a copied program still runs
+                    known = item.target or (a.rsplit("/", 1)[1] if item.mode & 0o111 else "")
+                    sh.vfs.chattr(b, "root", target=known)
                 if item.mode & 0o111 or tool == "install":
                     sh.vfs.chattr(b, "root", mode=item.mode | 0o100)
             if tool == "mv":
@@ -1029,7 +1056,7 @@ def find(sh, argv, io):
             tests.append(lambda p, n: bool(n.mode & 0o6000) or p in ("/usr/bin/sudo", "/usr/bin/su", "/usr/bin/passwd", "/usr/bin/mount", "/usr/bin/umount", "/usr/bin/newgrp", "/usr/bin/chsh", "/usr/bin/chfn", "/usr/bin/gpasswd"))  # fmt: skip
         elif key == "-user":
             tests.append(lambda p, n, v=value: n.owner == v)
-        elif key == "-maxdepth" and value.isdigit():
+        elif key == "-maxdepth" and is_number(value):
             pass
         elif key in ("-print", "-xdev", "-mount"):
             i += 1
@@ -1111,13 +1138,16 @@ def dd(sh, argv, io):
     block = int(size[1]) * unit[size[2]]
     source = args.get("if")
     if source in ("/dev/zero", "/dev/urandom", "/dev/random"):
-        count = int(args["count"]) if args.get("count", "").isdigit() else 2048
+        count = int(args["count"]) if is_number(args.get("count", "")) else 2048
         total, data = min(block * count, 20 << 30), ""
+        if "of" not in args:
+            sample = sh.read(source)
+            data = (sample * 4)[: min(total, 256 * 1024)]
     else:
-        data = sh.read(source) if source else io.stdin or ""
-        count = int(args["count"]) if args.get("count", "").isdigit() else 1 << 30
-        data = data[: block * count]
-        total = len(data)
+        content = to_bytes(sh.read(source) if source else io.stdin or "")
+        count = int(args["count"]) if is_number(args.get("count", "")) else 1 << 30
+        content = content[: block * count]
+        data, total = from_raw(content), len(content)
         count = (total + block - 1) // block if block else 0
     if "of" in args:
         sh.vfs.write(sh.path(args["of"]), data, sh.user, size=total if not data else None)
@@ -1202,6 +1232,9 @@ def cut(sh, argv, io):
             return DELEGATE
         ranges.append((int(a or 1), int(b) if b else (10**9 if dash else int(a))))
     delim = flags.get("d", "\t")
+    if len(delim) != 1:
+        io.err.write("cut: the delimiter must be a single character\n")
+        return [], lambda text: ""
 
     def run(text):
         out = []
@@ -1257,7 +1290,7 @@ def wc(sh, argv, io):
         if text is None:
             status = 1
             continue
-        data = {"l": text.count("\n"), "w": len(text.split()), "c": len(text.encode("utf-8", "replace")), "m": len(text)}  # fmt: skip
+        data = {"l": text.count("\n"), "w": len(text.split()), "c": len(to_bytes(text)), "m": len(text)}  # fmt: skip
         rows.append(([data[k] for k in "lwmc" if (k in flags if flags else k != "m")], name))
     if len(rows) > 1:
         rows.append(([sum(c) for c in zip(*(r[0] for r in rows), strict=True)], "total"))
@@ -1268,19 +1301,50 @@ def wc(sh, argv, io):
     return status
 
 
-def safe_regex(pattern, extended, ignore, fixed=False):
-    """Translate a grep pattern. Refuse shapes that could make `re` explode."""
-    if fixed:
-        return re.compile(re.escape(pattern), re.I if ignore else 0)
-    if len(pattern) > 300 or re.search(r"[*+}?]\)?[*+{]|\)[*+{]", pattern):
+class Pattern:
+    """A pattern typed by a visitor, run by RE2: its time is linear, `re` can take hours."""
+
+    def __init__(self, pattern: str, ignore: bool):
+        options = re2.Options()
+        options.case_sensitive, options.log_errors, options.max_mem = not ignore, False, 1 << 20
+        self.source, self.ignore = pattern, ignore
+        self.compiled = re2.compile(encodable(pattern), options)
+
+    def search(self, line: str):
+        return self.compiled.search(encodable(line[:4000]))
+
+    def pieces(self, line: str) -> list[str]:
+        return [m[0] for m in self.compiled.finditer(encodable(line[:4000])) if m[0]]
+
+    def sub(self, replacement: str, line: str, count: int) -> str:
+        return self.compiled.sub(replacement, encodable(line[:4000]), count) + line[4000:]
+
+    def split(self, line: str) -> list[str]:
+        cells, last = [], 0
+        for m in self.compiled.finditer(encodable(line[:4000])):
+            if m.end() > m.start():
+                cells.append(line[last : m.start()])
+                last = m.end()
+        return [*cells, line[last:]]
+
+
+def encodable(text: str) -> str:
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def safe_regex(pattern, extended, ignore, fixed=False) -> Pattern | None:
+    """Translate a grep pattern; None if it is not supported (back-references, huge repeats)."""
+    if len(pattern) > 1000:
         return None
-    if not extended:
-        pattern = re.sub(r"\\([|(){}+?])|([|(){}+?])", lambda m: m[1] or "\\" + m[2], pattern)
-    pattern = re.sub(r"\[:(\w+):\]", lambda m: {"space": r"\s", "digit": r"\d", "alpha": "a-zA-Z", "alnum": "a-zA-Z0-9", "upper": "A-Z", "lower": "a-z"}.get(m[1], ""), pattern)  # fmt: skip
-    pattern = pattern.replace(r"\<", r"\b").replace(r"\>", r"\b")
+    if fixed:
+        pattern = re2.escape(encodable(pattern))
+    else:
+        if not extended:
+            pattern = re.sub(r"\\([|(){}+?])|([|(){}+?])", lambda m: m[1] or "\\" + m[2], pattern)
+        pattern = pattern.replace(r"\<", r"\b").replace(r"\>", r"\b")
     try:
-        return re.compile(pattern, re.I if ignore else 0)
-    except re.error:
+        return Pattern(pattern, ignore)
+    except re2.error:
         return None
 
 
@@ -1301,7 +1365,7 @@ def grep(sh, argv, io):
     if regex is None:
         return DELEGATE
     if "w" in flags:
-        regex = re.compile(rf"\b(?:{regex.pattern})\b", regex.flags)
+        regex = Pattern(rf"\b(?:{regex.source})\b", regex.ignore)
     if "r" in flags or "R" in flags:
         roots, names = names or ["."], []
         for root in roots:
@@ -1318,7 +1382,7 @@ def grep(sh, argv, io):
         if text is None:
             continue
         tag = f"{name}:" if many and "h" not in flags else ""
-        found = [(n, line) for n, line in enumerate(lines_of(text), 1) if bool(regex.search(line[:4000])) != ("v" in flags)]  # fmt: skip
+        found = [(n, line) for n, line in enumerate(lines_of(text), 1) if bool(regex.search(line)) != ("v" in flags)]  # fmt: skip
         hit = hit or bool(found)
         if "q" in flags:
             continue
@@ -1330,7 +1394,7 @@ def grep(sh, argv, io):
         else:
             for n, line in found:
                 mark = f"{tag}{n}:" if "n" in flags else tag
-                for piece in [m[0] for m in regex.finditer(line[:4000]) if m[0]] if "o" in flags else [line]:  # fmt: skip
+                for piece in regex.pieces(line) if "o" in flags else [line]:  # fmt: skip
                     io.out.write(f"{mark}{piece}\n")
     return 0 if hit else 1
 
@@ -1367,7 +1431,7 @@ def sed(sh, argv, io):
             continue
         try:
             rows = [run(line, n) for n, line in enumerate(lines_of(text), 1)]
-        except re.error:
+        except (re2.error, IndexError):
             return DELEGATE
         io.out.write(joined(r for r in rows if r is not None))
     return status
@@ -1395,13 +1459,14 @@ def awk(sh, argv, io):
     if m[1] and regex is None:
         return DELEGATE
     fs = flags.get("F")
-    if fs and len(fs) > 1 and safe_regex(fs, True, False) is None:
+    splitter = safe_regex(fs, True, False) if fs and len(fs) > 1 else None
+    if fs == "" or fs and len(fs) > 1 and splitter is None:
         return DELEGATE
     for _name, text in inputs(sh, names, io, argv[0]):
         for n, line in enumerate(lines_of(text or ""), 1):
-            if regex and not regex.search(line[:4000]) or m[2] and int(m[2]) != n:
+            if regex and not regex.search(line) or m[2] and int(m[2]) != n:
                 continue
-            cells = line.split() if fs in (None, " ") else re.split(fs, line) if len(fs) > 1 else line.split(fs)  # fmt: skip
+            cells = line.split() if fs in (None, " ") else splitter.split(line) if splitter else line.split(fs)  # fmt: skip
 
             def value(kind, v, cells=cells, line=line, n=n):
                 if kind != "field":
@@ -1469,7 +1534,11 @@ def b64(sh, argv, io):
                 return 1
         else:
             data = base64.b64encode(text.encode("utf-8", "surrogateescape")).decode()
-            wrap = int(flags.get("w", flags.get("wrap", 76)) or 0)
+            asked = str(flags.get("w", flags.get("wrap", 76)))
+            if not is_number(asked):
+                io.err.write(f"base64: invalid wrap size: ‘{asked}’\n")
+                return 1
+            wrap = int(asked)
             rows = [data[i : i + wrap] for i in range(0, len(data), wrap)] if wrap else [data]
             io.out.write("\n".join(rows) + ("\n" if wrap and data else ""))
 
@@ -1612,7 +1681,7 @@ def last(sh, argv, io):
         rows.append(f"deploy   pts/0        {sh.persona.gateway:<16} {when:%a %b %e %H:%M} - {when + timedelta(minutes=minutes):%H:%M}  (00:{minutes:02d})")  # fmt: skip
     rows.append(f"reboot   system boot  6.1.0-40-amd64   {boot:%a %b %e %H:%M}   still running")
     limit = next((int(a[1:]) for a in argv[1:] if re.fullmatch(r"-\d{1,4}", a)), None)
-    if "-n" in argv and argv[-1].isdigit():
+    if "-n" in argv and is_number(argv[-1]):
         limit = int(argv[-1])
     io.out.write(joined(rows[:limit]) + f"\nwtmp begins {boot - timedelta(days=30):%a %b %e %H:%M:%S %Y}\n")  # fmt: skip
 
@@ -1701,7 +1770,8 @@ def kill(sh, argv, io):
     if argv[0] == "kill":
         for name in names:
             known = {p[0]: p[1] for p in PROCESSES}
-            if not name.isdigit() or int(name) not in known:
+            known[int(sh.variable("$"))] = sh.user
+            if not is_number(name) or int(name) not in known:
                 io.err.write(f"{sh.prefix}: kill: ({name}) - No such process\n")
                 return 1
             if known[int(name)] != sh.user and sh.user != "root":
@@ -1950,7 +2020,7 @@ def useradd(sh, argv, io):
     if sh.ids(user):
         io.err.write(f"useradd: user '{user}' already exists\n")
         return 9
-    uid = values.get("-u") if values.get("-u", "").isdigit() else str(1002 + len(sh.vfs.overlay) % 50)  # fmt: skip
+    uid = values.get("-u") if is_number(values.get("-u", "")) else str(1002 + len(sh.vfs.overlay) % 50)  # fmt: skip
     home, shell = values.get("-d") or f"/home/{user}", values.get("-s") or ("/bin/bash" if argv[0] == "adduser" else "/bin/sh")  # fmt: skip
     sh.vfs.write("/etc/passwd", f"{user}:x:{uid}:{uid}:{values.get('-c', '')}:{home}:{shell}\n", "root", append=True)  # fmt: skip
     if argv[0] == "adduser" or "-m" in argv:
@@ -2012,6 +2082,27 @@ def parse_url(text):
     return (url, port) if url.hostname else None
 
 
+def resolves(host: str) -> bool:
+    """Names that no resolver answers must fail here too (RFC 2606, RFC 6761), or it shows."""
+    if re.fullmatch(r"[\d.]+|[0-9a-fA-F:]*:[0-9a-fA-F:]+", host) or host == "localhost":
+        return True
+    return "." in host.strip(".") and not host.lower().rstrip(".").endswith(
+        (".invalid", ".test", ".local", ".localhost", ".internal")
+    )
+
+
+def is_self(sh, host: str) -> bool:
+    return host in ("localhost", "127.0.0.1", "::1", sh.persona.private_ip, sh.persona.hostname)
+
+
+def own_page(sh, url) -> str | None:
+    """What this machine's own web server would answer."""
+    try:
+        return sh.vfs.read("/var/www/html/" + (url.path.strip("/") or "index.html"), "root").content
+    except VfsError:
+        return None
+
+
 def fake_address(host):
     if re.fullmatch(r"[\d.]+|[0-9a-fA-F:]*:[0-9a-fA-F:]+", host):
         return host
@@ -2056,6 +2147,11 @@ def wget(sh, argv, io):
         url, port = parsed
         full = url.geturl() if url.path else url.geturl() + "/"
         sh.emit("url", {"url": full, "tool": "wget"})
+        if not resolves(url.hostname) and not is_self(sh, url.hostname):
+            if not quiet:
+                io.err.write(f"--{sh.persona.now():%Y-%m-%d %H:%M:%S}--  {full}\nResolving {url.hostname} ({url.hostname})... failed: Name or service not known.\n")  # fmt: skip
+                io.err.write(f"wget: unable to resolve host address ‘{url.hostname}’\n")
+            return 4
         name = target or url.path.rsplit("/", 1)[-1] or "index.html"
         now, address = f"{sh.persona.now():%Y-%m-%d %H:%M:%S}", fake_address(url.hostname)
         if not quiet:
@@ -2071,6 +2167,8 @@ def wget(sh, argv, io):
         if name == "-":
             if not quiet:
                 io.err.write("200 OK\nLength: unspecified [text/plain]\nSaving to: ‘STDOUT’\n\n")
+            if is_self(sh, url.hostname):
+                io.out.write(own_page(sh, url) or "")
             continue
         path = sh.vfs.norm(name, sh.path(folder) if folder else sh.cwd)
         try:
@@ -2124,6 +2222,14 @@ def curl(sh, argv, io):
         full = url.geturl()
         sh.emit("url", {"url": full, "tool": "curl"})
         sh.sleep(0.3)
+        if not resolves(url.hostname) and not is_self(sh, url.hostname):
+            io.err.write(f"curl: (6) Could not resolve host: {url.hostname}\n")
+            return 6
+        if is_self(sh, url.hostname) and not (output or remote or head):
+            missing = "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.22.1</center>\r\n</body>\r\n</html>\r\n"  # fmt: skip
+            page = own_page(sh, url)
+            io.out.write(missing if page is None else page)
+            continue
         host = url.hostname.removeprefix("www.")
         if host in ("ifconfig.me", "icanhazip.com", "api.ipify.org", "ipinfo.io", "checkip.amazonaws.com", "ident.me", "ip.sb", "ifconfig.co", "ipecho.net"):  # fmt: skip
             if not sh.persona.settings.public_ip:
@@ -2173,14 +2279,18 @@ def network_client(sh, argv, io):
 
 @cmd("ping")
 def ping(sh, argv, io):
-    names = [a for a in argv[1:] if not a.startswith("-") and not a.isdigit()]
+    argv = [x for a in argv for x in (("-c", a[2:]) if re.fullmatch(r"-c\d{1,8}", a) else (a,))]
+    names = [a for a in argv[1:] if not a.startswith("-") and not is_number(a)]
     if not names:
         io.err.write("ping: usage error: Destination address required\n")
         return 1
     host = names[-1]
     count = 4
-    if "-c" in argv and argv.index("-c") + 1 < len(argv) and argv[argv.index("-c") + 1].isdigit():
+    if "-c" in argv and argv.index("-c") + 1 < len(argv) and is_number(argv[argv.index("-c") + 1]):
         count = int(argv[argv.index("-c") + 1])
+    if not resolves(host) and not is_self(sh, host):
+        io.err.write(f"ping: {host}: Name or service not known\n")
+        return 2
     address = "127.0.0.1" if host == "localhost" else fake_address(host)
     sh.emit("url", {"url": f"icmp://{host[:200]}", "tool": "ping"})
     io.out.write(f"PING {host} ({address}) 56(84) bytes of data.\n")

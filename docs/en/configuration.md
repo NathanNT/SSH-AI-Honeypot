@@ -47,6 +47,7 @@ message; run `ssh-ai-honeypot check-config` to check.
 |---|---|---|
 | `HONEY_DB_PATH` | `data/honeypot.db` | SQLite database |
 | `HONEY_RETENTION_DAYS` | `30` | Days before a session is erased |
+| `HONEY_DB_MAX_MB` | `2048` | Largest database, in MB. Beyond it, the oldest sessions are erased |
 | `HONEY_STORE_PASSWORDS` | `clear` | `clear`, `hash` (salted fingerprint) or `none` |
 | `HONEY_ANONYMIZE_IP` | `0` | 1 stores only the network of the address (/24, or /48 in IPv6) |
 | `HONEY_GEOIP_DB` | – | Location database (`.mmdb`), read locally |

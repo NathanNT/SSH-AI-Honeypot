@@ -72,6 +72,7 @@ class Settings:
 
     # --- Storage and privacy
     db_path: str = _env("HONEY_DB_PATH", "data/honeypot.db")
+    db_max_mb: int = _env("HONEY_DB_MAX_MB", 2048, int)
     retention_days: int = _env("HONEY_RETENTION_DAYS", 30, int)
     store_passwords: str = _env("HONEY_STORE_PASSWORDS", "clear")  # clear | hash | none
     anonymize_ip: bool = _env("HONEY_ANONYMIZE_IP", False, bool)
@@ -104,7 +105,9 @@ class Settings:
     proxmox_node: str = _env("HONEY_PROXMOX_NODE", "")
     proxmox_vmid: int = _env("HONEY_PROXMOX_VMID", 0, int)
     proxmox_token_id: str = _env("HONEY_PROXMOX_TOKEN_ID", "")
-    proxmox_token_secret: str = _env("HONEY_PROXMOX_TOKEN_SECRET", "")
+    proxmox_token_secret: str = field(
+        default="", repr=False, metadata={"env": "HONEY_PROXMOX_TOKEN_SECRET", "kind": str}
+    )
     proxmox_ca_file: str = _env("HONEY_PROXMOX_CA_FILE", "")
     libvirt_uri: str = _env("HONEY_LIBVIRT_URI", "qemu:///system")
     libvirt_domain: str = _env("HONEY_LIBVIRT_DOMAIN", "")

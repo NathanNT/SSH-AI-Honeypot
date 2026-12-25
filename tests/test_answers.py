@@ -388,7 +388,7 @@ def test_exhausted_budget_makes_no_call(engine_for, settings, api, store, make_s
 def test_prices():
     price = Price(1.0, 0.1, 5.0, 1.25)
     assert price.cost(Usage(1000, 600, 100, 200)) == pytest.approx((300 + 60 + 125 + 1000) / 1e6)
-    assert price.worst_case(4000, 200) >= price.cost(Usage(1400, 0, 0, 200))
+    assert price.worst_case(2000, 400, 200) >= price.cost(Usage(1400, 0, 0, 200))
     for name, row in CATALOG["models"].items():
         ModelSpec.parse(name)
         assert row["source"].startswith("https://") and row["cached"] <= row["in"] <= row["out"]

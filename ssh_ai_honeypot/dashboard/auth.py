@@ -76,16 +76,20 @@ class Sessions:
             self.items.pop(self._key(token), None)
 
     # --- password guessing
-    def blocked(self, address: str) -> bool:
+    def attempt(self, address: str) -> bool:
+        """Count an attempt. False when there were too many in the last five minutes."""
         now = time.time()
         with self.lock:
             for key in list(self.failures):
                 self.failures[key] = [t for t in self.failures[key] if now - t < 300]
                 if not self.failures[key]:
                     del self.failures[key]
-            everyone = sum(map(len, self.failures.values()))
-            return len(self.failures.get(address, ())) >= 5 or everyone >= 50
+            mine = self.failures.setdefault(address, [])
+            if len(mine) >= 5 or sum(map(len, self.failures.values())) >= 50:
+                return False
+            mine.append(now)
+            return True
 
-    def failed(self, address: str) -> None:
+    def forgive(self, address: str) -> None:
         with self.lock:
-            self.failures.setdefault(address, []).append(time.time())
+            self.failures.pop(address, None)

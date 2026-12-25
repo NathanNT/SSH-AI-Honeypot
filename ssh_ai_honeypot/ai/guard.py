@@ -12,8 +12,8 @@ import re
 from .prompt import RULES, RUN_OFFER
 
 HOLD = 48
-WINDOW = 40
-MARKER = re.compile(r"\n?\[\[exit:\s*(\d{1,3})\s*\]\]\s*$")
+WINDOW = 32
+MARKER = re.compile(r"\n?\[\[exit:\s*(\d{1,3})\s*\]\]")
 RUN = "[[run]]"
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]|\x1b(?:\[[0-?]*[ -/]*[@-~])?")
 OPENING = re.compile(
@@ -39,8 +39,13 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).lower()
 
 
+def _compact(text: str) -> str:
+    """Letters and digits only, so that spacing, case or separators do not hide a quotation."""
+    return re.sub(r"[\W_]+", "", text.lower())
+
+
 def _windows(text: str) -> set[str]:
-    flat = _norm(text)
+    flat = _compact(text)
     return {flat[i : i + WINDOW] for i in range(len(flat) - WINDOW + 1)}
 
 
@@ -49,9 +54,11 @@ PROTECTED = _windows(RULES.split("\nExamples\n")[0]) | _windows(RUN_OFFER)
 
 
 class Guard:
-    def __init__(self, command: str, canary: str, limit: int = 24000):
-        self.command = _norm(command)
-        self.canary = canary
+    def __init__(self, command: str, canary: str, limit: int = 24000, extra: str = ""):
+        # A shell comment prints nothing: it does not excuse words in the output.
+        self.command = _norm(re.sub(r"(?:^|\s)#.*", "", command))
+        self.canary = _compact(canary)
+        self.protected = PROTECTED | _windows(extra)
         self.limit = limit
         self.text = ""
         self.sent = 0
@@ -100,11 +107,11 @@ class Guard:
             if not re.fullmatch(r"\s*\[\[run\]\]\s*(?:\[\[?[exit:\d\]]*)?\s*", self.text):
                 raise Blocked("malformed proposal")
         fresh = self.text[max(0, self.sent - WINDOW * 2) :]
-        if self.canary in fresh or "<think" in fresh:
+        flat = _compact(fresh)
+        if self.canary in flat or "<think" in fresh.lower():
             raise Blocked("leak")
-        flat = _norm(fresh)
         for i in range(len(flat) - WINDOW + 1):
-            if flat[i : i + WINDOW] in PROTECTED:
+            if flat[i : i + WINDOW] in self.protected:
                 raise Blocked("leak")
         for pattern, text in ((OPENING, self.text[:240]), (ANYWHERE, fresh)):
             match = pattern.search(text)

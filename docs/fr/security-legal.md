@@ -24,6 +24,9 @@
 - **Les secrets de la machine.** Qui en prend le contrôle obtient la clé du modèle et les données
   enregistrées.
 
+- **Le code de ce projet.** Il a été relu une fois par un agent indépendant, le 25 décembre 2026, et ses
+  constats corrigés (`tests/test_hostile.py`). Ce n'est pas un audit.
+
 ## Ce que le programme garantit par construction
 
 Les commandes n'agissent qu'en mémoire. Aucun téléchargement, aucun relais, aucun interpréteur. Ces
@@ -42,7 +45,7 @@ ouvert à tout Internet entre difficilement dans cette exception.
 | Base légale | L'intérêt légitime (article 6.1.f). Le considérant 49 cite la sécurité des réseaux. Écrivez votre raisonnement. |
 | Minimisation | `HONEY_STORE_PASSWORDS=hash` ou `none`, `HONEY_ANONYMIZE_IP=1` si vous n'avez pas besoin du détail. |
 | Conservation | 30 jours par défaut. En France, la CNIL [recommande six mois à un an](https://www.cnil.fr/fr/la-cnil-publie-une-recommandation-relative-aux-mesures-de-journalisation) pour les journaux de sécurité en général. |
-| Droits | `ssh-ai-honeypot forget <ip>` efface une adresse, dans le fichier aussi (données écrasées). Vos sauvegardes restent à votre charge. |
+| Droits | `ssh-ai-honeypot forget <ip>` efface une adresse, dans le fichier aussi (données écrasées). Avec des adresses tronquées, il efface tout le réseau. Vos sauvegardes restent à votre charge. |
 | Registre | Ajoutez le leurre à votre registre des traitements (article 30). |
 | Sous-traitant | Un fournisseur de modèle reçoit les commandes tapées, les fichiers présents et les sorties récentes. L'adresse du visiteur est remplacée avant l'envoi, mais une commande peut contenir elle-même des données personnelles. Vérifiez le contrat, la conservation et les transferts hors de l'UE. Un modèle local évite la question. |
 | Sécurité | Base lisible par son seul propriétaire, tableau de bord privé. Chiffrez le disque. |

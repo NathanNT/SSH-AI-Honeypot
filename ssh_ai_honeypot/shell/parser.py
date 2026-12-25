@@ -20,13 +20,17 @@ REDIRECTS = {"<", ">", ">>", ">&", "<&", "&>", "&>>", ">|", "<<", "<<-", "<<<", 
 RESERVED = {"if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while", "until", "{", "}", "!", "case", "esac", "function", "select", "[["}  # fmt: skip
 
 
-class ShellSyntaxError(Exception):
+class Control(Exception):
+    """Exceptions the shell uses on purpose. Any other one is a defect of ours."""
+
+
+class ShellSyntaxError(Control):
     def __init__(self, token: str):
         super().__init__(token)
         self.token = token
 
 
-class Incomplete(Exception):
+class Incomplete(Control):
     """More input is needed (open quote, here-document, `then` without `fi`...)."""
 
     def __init__(self, wanted: str = ""):
@@ -34,7 +38,7 @@ class Incomplete(Exception):
         self.wanted = wanted
 
 
-class Unsupported(Exception):
+class Unsupported(Control):
     """Valid shell that this grammar does not cover."""
 
 

@@ -38,8 +38,8 @@ flowchart LR
 1. The line is parsed. A syntax error or an unknown program ends here.
 2. A covered command runs on the in-memory machine. Each visitor has their own changes on top of a shared,
    read-only base, limited to 2 MB and 2,000 files.
-3. Otherwise the engine looks in the cache. The key covers the command, its input, the user, the directory
-   and the visitor's file changes.
+3. Otherwise the engine looks in the cache. The key covers the command, its input, the user, the directory,
+   the visitor's file changes and the lines typed before: one visitor cannot write another's answers.
 4. Otherwise it reserves the worst possible cost of the call, then queries the first model. If the first
    word does not come in time (2.5 s), the next model gets its turn, within 8 s in total.
 5. The filter holds back the last 48 characters while the text streams, enough to recognise a refusal, a
@@ -52,10 +52,14 @@ command such as `apt install` has an effect, code applies it.
 ## Resisting the visitor
 
 - **Resources.** Steps, loops, nesting, output, memory, line length, connections and session length are
-  bounded. Regular expressions with a risky shape are refused.
+  bounded. Patterns typed by visitors run in [RE2](https://github.com/google/re2), whose time is linear.
 - **Instructions hidden in a command.** The visitor's text is sent as JSON data, never mixed with the
-  instructions. The filter blocks a random marker and any 40-character extract of the rules.
-- **Failing model.** After three failures in a row, a model is set aside for one minute.
+  instructions. The filter blocks a random marker and any extract of the rules of 32 letters, whatever its case or spacing.
+- **Failing model.** After three failures in a row, a model is set aside for one minute. Refusals do not
+  count: a visitor could otherwise switch a model off for everyone. A visitor holds at most a quarter of
+  the simultaneous calls.
+- **Defects.** An unexpected error in one command shows an ordinary message and prints a `[defect]` line for
+  the operator; the session goes on.
 
 ## Data
 
