@@ -31,7 +31,8 @@ thing it does: no parser was added to it.
   with its own fingerprint. What remains of the old content is copied inside the server, and counts as sent again.
 - **One folder, one database.** `.owner` names the database that the files belong to. With another one, the server refuses
   to start and `purge` stops, without erasing anything. A database put back from a backup keeps its files: those it does
-  not know stay until their own age passes `HONEY_RETENTION_DAYS`.
+  not know stay until their own age passes `HONEY_RETENTION_DAYS`. If the backup is older than the quarantine itself, it
+  does not carry its name yet: the server refuses it too, and the message says how to attach the files to it.
 - **Same end as the session.** Erasing a session, an address, or passing `HONEY_RETENTION_DAYS` erases its files, unless
   another session brought the same content. The server does it within a minute; `purge` and `forget` do it at once.
 
@@ -56,8 +57,9 @@ for this visitor: only the local emulation answers, until the visitor's files ar
 still recorded, and forwarded to the console, like any screen.
 
 Events never quote such a file: when a line reads one, what it tells, such as a schedule given to `crontab`, a password
-given to `chpasswd` or an address given to `wget`, is replaced with a fingerprint. For the rest of the visit, so are
-schedules and passwords, which could come from the file through a variable.
+given to `chpasswd` or an address given to `wget`, is replaced with a fingerprint. The rest of the visit could still quote
+it through a variable: schedules and passwords are replaced too, and so are the addresses and account names that the
+visitor did not type as they are.
 
 ### Studying a file
 

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .config import Settings
 from .limits import ip_unit
-from .sanitize import clean_name
+from .sanitize import clean_name, one_line
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(
@@ -341,11 +341,25 @@ class Store:
             (sid, ts or time.time(), kind, clip(value, 1000), clip(detail)),
         )
 
-    def add_file(self, sid, way, via, path, size, sha256, state, reason=None, ts=None) -> int:
+    def close_left(self) -> int:
+        """Sessions that a crash left open: nobody is connected when a server starts.
+
+        They end with the last thing known of that time, and in an order that a forwarder can follow.
+        """
+        last = self.one("SELECT MAX(ended) AS t FROM sessions WHERE sensor='local'")["t"] or 0
+        left = self.rows("SELECT id, started FROM sessions WHERE ended IS NULL AND sensor='local' ORDER BY started")  # fmt: skip
+        for n, s in enumerate(left, 1):
+            seen = [self.one(f"SELECT MAX(ts) AS t FROM {t} WHERE session_id=?", (s["id"],))["t"] or 0 for t in ("auth", "commands", "events", "files")]  # noqa: S608  # fmt: skip
+            self.update_session(s["id"], ended=max(last, s["started"], *seen) + n / 1000, end_reason="interrupted")  # fmt: skip
+        return len(left)
+
+    def add_file(
+        self, sid, way, via, path, size, sha256, state, reason=None, ts=None, name=None
+    ) -> int:
         """A file that a visitor sent (`way` in) or took (out): what is known of it, never its content."""
         return self.write(
             "INSERT INTO files(session_id,ts,way,via,name,path,size,sha256,state,reason) VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (sid, ts or time.time(), way, via, clean_name(path), clip(path, 1000), None if size is None else min(size, 2**63 - 1), sha256, state, clip(reason, 100)),
+            (sid, ts or time.time(), way, via, one_line(name) if name else clean_name(path), clip(path, 1000), None if size is None else min(size, 2**63 - 1), sha256, state, clip(reason, 100)),
         )  # fmt: skip
 
     def mark_private(self, sid) -> None:

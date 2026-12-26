@@ -40,7 +40,12 @@ def clean_name(path: str) -> str:
     last = re.split(r"[/\\]", path[-4096:].rstrip("/\\"))[-1]
     # A byte that is not UTF-8, as in photo\xe9.jpg, came here as a lone surrogate.
     last = re.sub("[\udc80-\udcff]", lambda m: f"\\x{ord(m[0]) - 0xDC00:02x}", last)
-    return visible(last).replace("\n", "<0A>").replace("\t", "<09>").strip()[:200] or "-"
+    return one_line(last)
+
+
+def one_line(name: str) -> str:
+    """A name already without its folder, as another machine tells it."""
+    return visible(name).replace("\n", "<0A>").replace("\t", "<09>").strip()[:200] or "-"
 
 
 def replay_text(text: str) -> str:

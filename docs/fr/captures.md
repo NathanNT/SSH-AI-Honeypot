@@ -33,7 +33,9 @@ C'est la seule chose nouvelle qu'il fait : aucun analyseur n'y a été ajouté.
   envoyé de nouveau.
 - **Un dossier, une base.** `.owner` nomme la base à laquelle appartiennent les fichiers. Avec une autre, le serveur refuse
   de démarrer et `purge` s'arrête, sans rien effacer. Une base remise depuis une sauvegarde garde ses fichiers : ceux
-  qu'elle ne connaît pas restent jusqu'à ce que leur âge dépasse `HONEY_RETENTION_DAYS`.
+  qu'elle ne connaît pas restent jusqu'à ce que leur âge dépasse `HONEY_RETENTION_DAYS`. Si la sauvegarde est plus
+  ancienne que la quarantaine elle-même, elle ne porte pas encore son nom : le serveur la refuse aussi, et le message dit
+  comment lui rattacher les fichiers.
 - **La même fin que la session.** Effacer une session, une adresse, ou dépasser `HONEY_RETENTION_DAYS` efface ses
   fichiers, sauf si une autre session a apporté le même contenu. Le serveur le fait en moins d'une minute ; `purge` et
   `forget` le font tout de suite.
@@ -59,8 +61,9 @@ ou à l'agent du directeur pour ce visiteur : seule l'émulation locale répond,
 visiteur reste enregistrée, et transmise à la console, comme n'importe quel écran.
 
 Les événements ne citent jamais un tel fichier : quand une ligne en lit un, ce qu'elle dit, comme une tâche donnée à
-`crontab`, un mot de passe donné à `chpasswd` ou une adresse donnée à `wget`, est remplacé par une empreinte. Pour le reste
-de la visite, les tâches et les mots de passe aussi, car ils pourraient venir du fichier par une variable.
+`crontab`, un mot de passe donné à `chpasswd` ou une adresse donnée à `wget`, est remplacé par une empreinte. La suite de la
+visite pourrait encore le citer par une variable : les tâches et les mots de passe sont remplacés aussi, de même que les
+adresses et les noms de compte que le visiteur n'a pas tapés tels quels.
 
 ### Étudier un fichier
 

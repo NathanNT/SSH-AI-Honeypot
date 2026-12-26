@@ -200,6 +200,21 @@ def test_visits_are_counted_and_not_their_files(watching, store, service):
     assert "60 visites à regarder" in said and "et 55 autres visites" in said
 
 
+def test_a_visit_cut_by_a_crash_is_not_a_long_one(watching, store, service):
+    watcher = watching()
+    now = watcher.clock.now
+    for n, sid in enumerate(("done", "cut", "idle")):
+        visit(store, sid, started=now - 3000 + n)
+        store.add_auth(sid, "password", "root", "x", None, True, ts=now - 2990)
+    store.update_session("done", ended=now - 2900, end_reason="closed")
+    store.add_command("cut", "shell", "id", 0, "local", 1, "", now - 2800)
+    assert store.close_left() == 2 and store.close_left() == 0
+    ends = [r["ended"] for r in store.rows("SELECT ended FROM sessions ORDER BY ended")]
+    assert ends[0] < ends[1] < ends[2] < now - 2790  # a forwarder reads them in this order
+    later(watcher)
+    assert not service.got
+
+
 def test_a_restart_loses_nothing_and_repeats_nothing(watching, store, service):
     """Stopped while visits are gathered, then while the hour allows no message any more."""
 

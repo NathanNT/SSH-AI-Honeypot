@@ -309,6 +309,7 @@ class HoneypotServer:
         sock.listen(100)
         sock.settimeout(0.5)
         self.workers.start()  # nobody is served without confinement
+        self.store.close_left()
         self.socket, self.port = sock, sock.getsockname()[1]
         return self.port
 
@@ -489,7 +490,7 @@ class HoneypotServer:
         def emit(kind: str, data: dict) -> None:
             count[0] += 1
             if count[0] <= MAX_EVENTS:
-                data = described(kind, data, state.vfs.private)
+                data = described(kind, data, state.vfs.private, shell.current)
                 self.on_event(visitor.sid, kind, data)
                 if kind == "taken":
                     self.on_taken(visitor.sid, state.vfs, data)
@@ -688,15 +689,21 @@ class HoneypotServer:
 TOLD = ("url", "path", "username", "password", "content")  # what a visitor writes in an event
 
 
-def described(kind: str, data: dict, private: bool) -> dict:
+def described(kind: str, data: dict, private: bool, typed: str) -> dict:
     """An event without the content of a file that was sent: a fingerprint stands for it.
 
     `quoted`: said by the process of the visitor, of a line that read such a file. After that line, a
-    schedule or a password may still come from it, through a variable or another file.
+    schedule or a password may still come from it, through a variable or another file, and so may an
+    address or an account, unless the line that was `typed` says it.
     """
     hide = set(TOLD) if data.get("quoted") else {"content", "password"} if private else set()
-    if kind == "persistence" and data.get("kind") == "account" and not data.get("quoted"):
-        hide = set()  # a name typed in a command
+    if private and not data.get("quoted"):
+        if kind == "persistence" and data.get("kind") == "account" and data["content"] in typed:
+            hide = set()
+        elif kind == "credential" and data["username"] not in typed:
+            hide.add("username")
+        elif kind == "url" and data["url"].partition("://")[2].rstrip("/") not in typed:
+            hide.add("url")
     out = {}
     for key, value in data.items():
         if key in hide and value:

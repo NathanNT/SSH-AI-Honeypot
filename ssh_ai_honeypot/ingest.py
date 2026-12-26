@@ -120,7 +120,7 @@ class Ingestor:
     def _file(self, sid, ts, d, event):
         if d.get("outcome"):
             way = "in" if d["direction"] == "upload" else "out"
-            self.store.add_file(sid, way, d.get("tool") or event["engine"], d.get("path") or "", d.get("size"), d.get("sha256"), d["outcome"], d.get("reason"), ts)  # fmt: skip
+            self.store.add_file(sid, way, d.get("tool") or event["engine"], d.get("path") or "", d.get("size"), d.get("sha256"), d["outcome"], d.get("reason"), ts, d.get("name"))  # fmt: skip
             return
         if d["direction"] == "upload" and d.get("name"):  # Cowrie keeps the file in its own way
             self.store.add_file(sid, "in", event["engine"], d["name"], d.get("size"), d.get("sha256"), "kept", None, ts)  # fmt: skip
