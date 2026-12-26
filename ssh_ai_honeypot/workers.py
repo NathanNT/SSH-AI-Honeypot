@@ -248,8 +248,9 @@ class Workers:
         return any(w.leased for w in workers)
 
     def grow(self) -> Worker | None:
+        """Starts one more, if there is still room: somebody else may have used it meanwhile."""
         with self.lock:
-            if self.closed.is_set():
+            if self.closed.is_set() or len(self.workers) + self.starting >= self.total:
                 return None
             self.starting += 1
         made = None
@@ -341,8 +342,11 @@ class Workers:
         Most lines that last only wait, for `sleep` or for input: the address that holds the most places
         loses one. Then the line that has used the most processor. An ordinary line takes milliseconds.
         """
-        if sum(bool(w.fate) for w in self.workers) >= len(self.waiting):
-            return  # enough are on their way out
+        # Those on their way out, those that nobody has taken yet, and those that are being born: the
+        # watchdog starts some too.
+        coming = self.starting + sum(bool(w.fate) or not w.unit for w in self.workers)
+        if coming >= len(self.waiting):
+            return
         now, held = time.monotonic(), self.held()
         left = [w for w in self.workers if not w.fate]
         idle = [w for w in left if not w.leased and now - w.since > RECENT]
