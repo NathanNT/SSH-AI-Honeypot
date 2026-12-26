@@ -652,7 +652,7 @@ class HoneypotServer:
                 if mode == "shell":
                     remember(shell.history, text)
                 if visitor.source == "local":
-                    shell.transcript.append((text[:500], output[:1000]))
+                    shell.transcript.append((text[:500], ""))  # a model needs no file that was read
                     del shell.transcript[:-20]
                 if self.world:
                     self.world.on_text(self.store, visitor.sid, None, text, output)

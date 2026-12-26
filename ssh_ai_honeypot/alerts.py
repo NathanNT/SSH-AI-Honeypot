@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from .actors import classify
+from .ai.intent import KEPT
 from .config import DISCORD, ConfigError, Settings, words
 from .sanitize import visible
 from .store import Store
@@ -43,14 +44,14 @@ SHOWN_FILES = 3
 WORDS = {
     "fr": {
         "file.1": "a envoyé 1 fichier", "file.n": "a envoyé {n} fichiers", "refused.1": "1 fichier refusé", "refused.n": "{n} fichiers refusés",
-        "person": "probablement une vraie personne", "lure": "a utilisé un compte piège", "long": "visite longue ou active",
+        "person": "probablement une vraie personne", "lure": "a utilisé un compte piège", "long": "visite longue ou active", "model": "a parlé au modèle",
         "head.1": "Une visite à regarder", "head.n": "{n} visites à regarder", "more.1": "et 1 autre visite", "more.n": "et {n} autres visites",
         "session": "session", "on": "leurre", "test": "Message d'essai du leurre SSH. Les alertes fonctionnent.",
         "bytes": "octets", "others": "et {n} autres",
     },
     "en": {
         "file.1": "sent 1 file", "file.n": "sent {n} files", "refused.1": "1 file refused", "refused.n": "{n} files refused",
-        "person": "probably a real person", "lure": "used a planted account", "long": "long or active visit",
+        "person": "probably a real person", "lure": "used a planted account", "long": "long or active visit", "model": "spoke to the model",
         "head.1": "A visit to look at", "head.n": "{n} visits to look at", "more.1": "and 1 more visit", "more.n": "and {n} more visits",
         "session": "session", "on": "decoy", "test": "Test message from the SSH decoy. Alerts work.",
         "bytes": "bytes", "others": "and {n} more",
@@ -200,6 +201,9 @@ class Watcher:
         if "lure" in self.wanted:
             for u in self.store.rows("SELECT DISTINCT session_id FROM lure_uses u JOIN sessions s ON s.id=u.session_id WHERE s.demo=0 AND action!='seen' AND ts>? AND lure NOT LIKE 'scene:%' AND lure!='agent-marker' LIMIT 500", (since,)):  # fmt: skip
                 self.add(u["session_id"], "lure", f"lure:{u['session_id']}")
+        if "model" in self.wanted:
+            for a in self.store.rows("SELECT DISTINCT session_id FROM answers w JOIN sessions s ON s.id=w.session_id WHERE s.demo=0 AND w.error LIKE ? AND w.ts>? LIMIT 500", (KEPT + "%", since)):  # fmt: skip
+                self.add(a["session_id"], "model", f"model:{a['session_id']}")
         if {"person", "long"} & set(self.wanted):
             self.visits(now, since)
         if now - self.looked > 30:

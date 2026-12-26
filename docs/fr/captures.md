@@ -101,6 +101,7 @@ ssh-ai-honeypot alerts run    # à laisser tourner
 | `person` | le visiteur est probablement une vraie personne, voir [attaquants](attackers.md) |
 | `lure` | un compte piège a été utilisé |
 | `long` | une visite dure `HONEY_ALERTS_LONG_MINUTES`, même sans commande, ou compte 40 commandes |
+| `model` | le visiteur a parlé au modèle de langage : poèmes, jeux de rôle, questions sur ses consignes. Désactivé par défaut |
 
 Rien n'est envoyé pour un essai de mot de passe. Chaque fichier est annoncé une fois, et chaque autre raison une fois par
 visite : quelqu'un qui envoie des fichiers pendant une heure peut faire l'objet de plusieurs messages. Ce qui se passe en 20 secondes

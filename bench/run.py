@@ -21,7 +21,7 @@ from pathlib import Path
 
 from ssh_ai_honeypot.ai.engine import REASONING_HEADROOM, Attempt, Engine, Model, Visitor
 from ssh_ai_honeypot.ai.pricing import Price
-from ssh_ai_honeypot.ai.prompt import compose, question
+from ssh_ai_honeypot.ai.prompt import Alias, compose, facts, question
 from ssh_ai_honeypot.ai.providers import ModelSpec, Request, Result, Usage
 from ssh_ai_honeypot.config import ConfigError, Settings
 from ssh_ai_honeypot.dashboard.data import percentile
@@ -129,7 +129,9 @@ class Bench:
 
     def ask(self, model: Model, shell: Shell, request: External, current: dict) -> int:
         engine = self.engine
-        prompt, system = compose(question(shell, request, False)), engine.system[False]
+        alias = Alias(shell.persona.private_ip, client=shell.client)
+        asked = question(facts(shell, request, False), alias.hide)
+        prompt, system = compose(asked), engine.system[False]
         limit = engine.settings.ai_max_output_tokens
         if model.provider.spec.effort not in ("", "none"):
             limit += REASONING_HEADROOM
@@ -138,8 +140,8 @@ class Bench:
         attempt, usage, outcome = Attempt(model.name), None, None
         try:
             deadline = time.monotonic() + self.timeout
-            ask = Request(system, prompt, limit, "benchmark")
-            outcome, usage = engine.call(model, ask, request, Visitor("bench", "127.0.0.1"), attempt, deadline)  # fmt: skip
+            ask = Request(system, prompt, limit, "benchmark", asked)
+            outcome, usage = engine.call(model, ask, request, Visitor("bench", "127.0.0.1"), attempt, deadline, alias)  # fmt: skip
         finally:
             attempt.cost = self.purse.settle(worst, model.price.cost(usage) if usage else None)
             attempt.usage = usage.as_tuple() if usage else None

@@ -186,7 +186,7 @@ class Persona:
             f"Kernel: Linux {self.hostname} {KERNEL} {KERNEL_BUILD} x86_64 GNU/Linux\n"
             f"CPU: {CPU_COUNT} x {CPU_MODEL}; RAM {MEM_KB} kB; no swap; no GPU\n"
             "Disk: /dev/sda1 ext4 40G mounted on /, 12G used\n"
-            f"Network: ens18 {self.private_ip}/24, gateway {self.gateway}, MAC {self.mac}\n"
+            "Network: ens18 192.0.2.20/24, gateway 192.0.2.1\n"
             "Listening: 22/tcp sshd, 80/tcp and 443/tcp nginx 1.22.1, 127.0.0.1:3306 mariadb 10.11\n"
             "Running services: ssh, nginx, mariadb, cron, dbus, systemd-journald, systemd-logind\n"
             "Installed: python 3.11.2, perl 5.36.0, gcc 12.2.0, php 8.2, git 2.39.5, openssl 3.0.17\n"

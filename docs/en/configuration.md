@@ -80,7 +80,7 @@ message; run `ssh-ai-honeypot check-config` to check.
 | `HONEY_ALERTS_DISCORD_WEBHOOK` | – | Address of a Discord webhook. A secret. Read by `alerts run` only, see [alerts](captures.md#alerts) |
 | `HONEY_ALERTS_TELEGRAM_TOKEN` | – | Token of a Telegram bot. A secret |
 | `HONEY_ALERTS_TELEGRAM_CHAT` | – | Conversation where the bot writes: a number, or `@channel` |
-| `HONEY_ALERTS_ON` | `file,person,lure,long` | What deserves a message: `file`, `person`, `lure`, `long` |
+| `HONEY_ALERTS_ON` | `file,person,lure,long` | What deserves a message: `file`, `person`, `lure`, `long`, `model` |
 | `HONEY_ALERTS_LONG_MINUTES` | `10` | Minutes after which a visit is long |
 | `HONEY_ALERTS_PER_HOUR` | `6` | Most messages in an hour; the rest is grouped |
 | `HONEY_ALERTS_LANG` | `fr` | `fr` or `en` |

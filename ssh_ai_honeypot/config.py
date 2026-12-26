@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from urllib.parse import urlsplit
 
-ALERTS = ("file", "person", "lure", "long")
+ALERTS = ("file", "person", "lure", "long", "model")
 DISCORD = re.compile(r"https://discord\.com/api/webhooks/(\d{5,25})/([\w-]{20,200})", re.A)
 TELEGRAM = re.compile(r"\d{5,20}:[\w-]{20,100}", re.A)
 CHAT = re.compile(r"-?\d{1,20}|@\w{3,64}", re.A)

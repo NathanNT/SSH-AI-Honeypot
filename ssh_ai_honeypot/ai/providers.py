@@ -114,7 +114,7 @@ class Provider:
         first, pieces, odd = FAKE.get(self.spec.model, FAKE["fast"])
         if cancelled.wait(first):
             return
-        seed = sum(map(ord, request.user[-400:]))
+        seed = sum(map(ord, str(request.question.get("command"))))
         if odd and seed % odd == 0:
             yield "Error: unexpected end of simulated stream\n"
         for i in range(pieces):

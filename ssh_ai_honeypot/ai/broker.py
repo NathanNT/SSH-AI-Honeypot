@@ -32,7 +32,8 @@ from ..store import Store
 from .budget import Budget, BudgetExceeded, Reservation
 from .engine import REASONING_HEADROOM, Model, load_models, protected
 from .guard import Blocked, Guard
-from .prompt import MAX_QUESTION, compose, fingerprint, system_prompt, valid
+from .intent import KEPT, judge_question
+from .prompt import MAX_QUESTION, compose, fingerprint, given, system_prompt, valid
 from .providers import ProviderError, Refused, Request, Result, http_client
 
 MAX_BODY = MAX_QUESTION + 2048
@@ -130,6 +131,9 @@ class Broker:
             return refusal(403, "error", "model not on the list")
         if not self.rate.take():
             return refusal(429, "error", "calls per hour")
+        level, why = judge_question(question)
+        if level:
+            return refusal(403, "refused", f"{KEPT}: {why}")
         offer = question["can_delegate"]
         system, user = self.system[offer], compose(question)
         limit = self.settings.ai_max_output_tokens
@@ -160,7 +164,13 @@ class Call:
 
     def lines(self) -> Iterator[bytes]:
         b = self.broker
-        guard = Guard(self.question["command"], b.canary, extra=b.protected)
+        guard = Guard(
+            self.question["command"],
+            b.canary,
+            extra=b.protected,
+            given=given(self.question),
+            lang=self.question["env"].get("LANG", ""),
+        )
         deadline = time.monotonic() + b.settings.ai_total_timeout
         try:
             for piece in self.model.provider.stream(self.ask, self.result, self.cancelled):

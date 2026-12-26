@@ -97,6 +97,7 @@ ssh-ai-honeypot alerts run    # keep it running
 | `person` | the visitor is probably a real person, see [attackers](attackers.md) |
 | `lure` | a planted account was used |
 | `long` | a visit lasts `HONEY_ALERTS_LONG_MINUTES`, even without a command, or counts 40 commands |
+| `model` | the visitor spoke to the language model: poems, role play, questions about its instructions. Off by default |
 
 Nothing is sent for a password attempt. Each file is told once, and each other reason once per visit: somebody who sends
 files all along an hour can be the subject of several messages. What happens within 20 seconds goes into one

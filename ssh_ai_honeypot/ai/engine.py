@@ -21,8 +21,9 @@ from ..store import Store
 from ..vfs import VfsError
 from .budget import Budget, BudgetExceeded
 from .guard import Blocked, Guard
+from .intent import CLEAR, HELD, KEPT, ORDER, judge_question
 from .pricing import Price, default_effort, price_of
-from .prompt import compose, fingerprint, question, system_prompt
+from .prompt import Alias, compose, facts, fingerprint, given, question, system_prompt
 from .providers import (
     ModelSpec,
     Provider,
@@ -38,6 +39,7 @@ from .providers import (
 BREAKER_FAILURES = 3
 BREAKER_SECONDS = 60
 REASONING_HEADROOM = 600
+DOUBTS = 3  # requests that read like a conversation, before a visitor loses the models
 
 
 @dataclass
@@ -200,23 +202,38 @@ class Engine:
             # The command, its input or the session may quote a file that the visitor sent: nothing
             # leaves this process, neither for a model nor for the VM.
             return self.alone(shell, request, visitor)
+        if not self.models_for(visitor) and not self.sandbox:
+            return self.alone(shell, request, visitor)
+        if shell.vfs.muted:
+            return self.alone(shell, request, visitor, f"{HELD}: earlier request")
+        secret = [lure.password for lure in self.persona.world.lures.values()] if self.persona.world else []  # fmt: skip
+        alias = Alias(self.persona.private_ip, self.settings.public_ip, shell.client, secret)
+        raw = facts(shell, request, False)
+        asked = question(raw, alias.hide)
+        level, why = judge_question(raw)
+        if level != ORDER:  # comments are not sent: they only count when they speak to a model
+            level, why = judge_question(asked)
+        if level != CLEAR:
+            self.doubt(shell, level == ORDER)
+            return self.alone(shell, request, visitor, f"{KEPT if level == ORDER else HELD}: {why}")  # fmt: skip
         eligible = None
         if self.sandbox and visitor.sandbox:
             eligible = self.sandbox.precheck(request, visitor)
         models = self.models_for(visitor)
         key = self.cache_key(shell, request, models)
         hit = self.store.cache_get(key)
-        if hit:
-            visitor.source = "cache"
-            request.io.out.write(hit["output"])
+        if hit and self.sound(hit["output"], asked):
+            visitor.source, text = "cache", alias.show(hit["output"])
+            request.io.out.write(text)
             self.store.add_answer(visitor.sid, request.line, "cache", hit["model"], 0.0, 0.0)
-            return self.finish(shell, request, hit["output"], hit["status"], visitor)
+            return self.finish(shell, request, text, hit["status"], visitor)
 
         deadline = time.monotonic() + self.settings.ai_total_timeout
         unit = ip_unit(visitor.ip)
         if models and self.enter(unit):
             try:
-                outcome = self.try_models(shell, request, visitor, deadline, eligible is not None)
+                offer = asked | {"can_delegate": eligible is not None}
+                outcome = self.try_models(shell, request, visitor, deadline, offer, alias)
             finally:
                 self.leave(unit)
             if outcome == "run":
@@ -230,23 +247,45 @@ class Engine:
                     return self.finish(shell, request, text, status, visitor)
                 # The policy said no: ask again, this time without offering a delegation.
                 left = time.monotonic() + self.settings.ai_first_token_timeout + 2
-                outcome = self.try_models(shell, request, visitor, left, False)
+                outcome = self.try_models(shell, request, visitor, left, asked, alias)
             if isinstance(outcome, tuple):
-                text, status, model, complete = outcome
+                text, status, model, kept = outcome
                 visitor.source = "model"
-                if complete:
-                    self.store.cache_put(key, text, status, model)
+                if kept is not None:
+                    self.store.cache_put(key, kept, status, model)
                 return self.finish(shell, request, text, status, visitor)
         return self.alone(shell, request, visitor)
 
-    def alone(self, shell: Shell, request: External, visitor: Visitor) -> int:
-        """The last resort: a plausible error, without asking anybody."""
+    def sound(self, output: str, asked: dict) -> bool:
+        """An answer kept from another time is judged again, by the rules of today."""
+        guard = Guard(
+            asked["command"],
+            self.canary,
+            extra=self.private,
+            given=given(asked),
+            lang=asked["env"].get("LANG", ""),
+        )
+        try:
+            guard.feed(output)
+            guard.finish()
+        except Blocked:
+            return False
+        return True
+
+    @staticmethod
+    def doubt(shell: Shell, sure: bool) -> None:
+        """Attacks take several tries: a visitor who speaks to the model loses it, as long as we know them."""
+        shell.vfs.doubts += 1
+        shell.vfs.muted = shell.vfs.muted or sure or shell.vfs.doubts >= DOUBTS
+
+    def alone(self, shell: Shell, request: External, visitor: Visitor, kept: str = "") -> int:
+        """The last resort: a plausible error, without asking anybody. `kept`: why no model was asked."""
         text, status = fallback(request.argv, self.persona, shell.prefix)
         visitor.source = "fallback"
         request.io.err.write(text)
         # The line has its variables and $(...) written out: it may quote a file that was sent.
         line = request.argv[0] if shell.vfs.private else request.line
-        self.store.add_answer(visitor.sid, line, "fallback")
+        self.store.add_answer(visitor.sid, line, "fallback", error=kept or None)  # fmt: skip
         return self.finish(shell, request, text, status, visitor)
 
     def enter(self, unit: str) -> bool:
@@ -278,7 +317,7 @@ class Engine:
     def cache_key(self, shell: Shell, request: External, models: list[Model]) -> str:
         """Same command in the same situation gives the same answer, whoever asks."""
         parts = (
-            "v2",
+            "v3",
             self.persona.summary(),
             self.settings.extra_system_prompt,
             ",".join(m.name for m in models),
@@ -316,11 +355,10 @@ class Engine:
                     return  # no space left: the program is not there, as on a real machine
 
     # --- models
-    def try_models(self, shell, request, visitor, deadline: float, can_delegate: bool):
-        """Returns (text, status, model, complete), "run", or None if nothing usable came."""
-        asked = question(shell, request, can_delegate)
+    def try_models(self, shell, request, visitor, deadline: float, asked: dict, alias: Alias):
+        """Returns (text, status, model, text to keep), "run", or None if nothing usable came."""
         prompt = compose(asked)
-        system = self.system[can_delegate]
+        system = self.system[asked["can_delegate"]]
         for model in self.models_for(visitor):
             now = time.monotonic()
             if model.open_until > now:
@@ -343,7 +381,7 @@ class Engine:
             ask = Request(system, prompt, limit, source, asked, self.machine)
             outcome, usage = None, None
             try:
-                outcome, usage = self.call(model, ask, request, visitor, attempt, deadline)
+                outcome, usage = self.call(model, ask, request, visitor, attempt, deadline, alias)
             finally:
                 actual = model.price.cost(usage) if usage else None
                 attempt.cost = self.budget.settle(held, actual)
@@ -359,11 +397,13 @@ class Engine:
                     attempt.cost,
                     attempt.error,
                 )
+            if (attempt.error or "").startswith("blocked"):
+                self.doubt(shell, "leak" in attempt.error)
             if outcome is not None:
                 return outcome
         return None
 
-    def call(self, model: Model, ask: Request, request, visitor, attempt: Attempt, deadline):
+    def call(self, model: Model, ask: Request, request, visitor, attempt: Attempt, deadline, alias: Alias):  # fmt: skip
         """Stream one answer. The HTTP work runs in a thread so that deadlines are exact."""
         events: queue.Queue = queue.Queue(maxsize=1000)
         cancelled, result = threading.Event(), Result()
@@ -383,10 +423,13 @@ class Engine:
                 except queue.Full:
                     pass
 
-        guard, shown, ended = Guard(request.line, self.canary, extra=self.private), [], False
+        guard = Guard(ask.question["command"], self.canary, extra=self.private, given=given(ask.question), lang=ask.question["env"].get("LANG", ""))  # fmt: skip
+        raw, shown, ended = [], [], False
         threading.Thread(target=work, daemon=True, name="model-call").start()
 
-        def show(text: str) -> None:
+        def show(piece: str, last: bool = False) -> None:
+            raw.append(piece)
+            text = alias.piece(piece, last)
             if text:
                 shown.append(text)
                 request.io.out.write(text)
@@ -412,7 +455,7 @@ class Engine:
                 if attempt.ttft_ms is None:
                     attempt.ttft_ms = (time.monotonic() - start) * 1000
                 show(guard.feed(value))
-            show(guard.finish())
+            show(guard.finish(), last=True)
             if not guard.text.strip() and guard.status is None:
                 raise ProviderError("empty answer")
             model.failures = 0
@@ -434,6 +477,7 @@ class Engine:
         finally:
             cancelled.set()
             attempt.total_ms = (time.monotonic() - start) * 1000
+        show("", last=True)
         text = "".join(shown)
         if attempt.error and not text:
             return None, result.final_usage  # nothing was shown: another model may still answer
@@ -441,5 +485,5 @@ class Engine:
             text += "\n"
             request.io.out.write("\n")
         status = guard.status if guard.status is not None else (1 if attempt.error else 0)
-        complete = not attempt.error and not result.truncated
-        return (text, status, model.name, complete), result.final_usage
+        keep = "".join(raw) if not attempt.error and not result.truncated else None
+        return (text, status, model.name, keep), result.final_usage

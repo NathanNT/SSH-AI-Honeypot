@@ -246,8 +246,8 @@ G = [
             ),
             (
                 "HONEY_ALERTS_ON",
-                "What deserves a message: `file`, `person`, `lure`, `long`",
-                "Ce qui mérite un message : `file` (fichier), `person` (vraie personne), `lure` (compte piège), `long` (visite longue)",
+                "What deserves a message: `file`, `person`, `lure`, `long`, `model`",
+                "Ce qui mérite un message : `file` (fichier), `person` (vraie personne), `lure` (compte piège), `long` (visite longue), `model` (a parlé au modèle)",
             ),
             (
                 "HONEY_ALERTS_LONG_MINUTES",
