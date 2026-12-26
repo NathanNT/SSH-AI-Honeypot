@@ -18,6 +18,7 @@ from importlib.metadata import version
 from ipaddress import ip_address
 from itertools import pairwise
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .ai.providers import PROVIDERS, disagreements, http_client
 from .config import Settings, environment, words
@@ -64,6 +65,13 @@ def answers_udp(host: str, port: int) -> str:
     return "open"
 
 
+def addresses_of(name: str) -> list[str]:
+    try:
+        return [str(x[4][0]) for x in socket.getaddrinfo(name, None, socket.AF_INET)]
+    except OSError:
+        return []
+
+
 def start_workers(settings: Settings) -> list[dict[str, str]]:
     """What the kernel says of real workers, of the kind that serve visitors."""
     from .persona import Persona
@@ -89,6 +97,7 @@ class Place(box.Probe):
     answers: Callable[[str, int], str] = answers
     answers_udp: Callable[[str, int], str] = answers_udp
     workers: Callable[[Settings], list[dict[str, str]]] = start_workers
+    addresses: Callable[[str], list[str]] = addresses_of
     writable: Callable[[str], bool] = lambda path: os.access(path, os.W_OK)
     broker: Callable[[Settings], list[str]] = lambda settings: ask_broker(settings)
     library: Callable[[], str] = lambda: version("paramiko")
@@ -176,15 +185,20 @@ def first_answer(p: Place, tcp: list[tuple[str, int]], udp: list[tuple[str, int]
 
 
 def hosts(p: Place) -> list[str]:
-    """Where the machine that hosts this place stands on each network: the gateway, the first address."""
-    found = []
+    """Where the machine that hosts this place stands on each network: the gateway, the first address.
+
+    A closed network of Docker keeps no address for the host: the first one may be the broker's."""
+    broker = p.addresses(urlsplit(p.settings.models_url).hostname or "") if p.settings.models_url else []  # fmt: skip
+    found, gateways = [], set()
     for line in p.text("/proc/net/route").splitlines()[1:]:
         cells = line.split()
         network, gateway, mask = (int.from_bytes(bytes.fromhex(cells[i])[::-1], "big") for i in (1, 2, 7))  # fmt: skip
         found += [gateway] if gateway else []
+        gateways |= {str(ip_address(gateway))}
         found += [(network & mask) + 1] if mask not in (0, 0xFFFFFFFF) else []
     mine = local_addresses(p)
-    return [h for h in dict.fromkeys(str(ip_address(n)) for n in found) if h not in mine]
+    others = {*mine, *(b for b in broker if b not in gateways)}
+    return [h for h in dict.fromkeys(str(ip_address(n)) for n in found) if h not in others]
 
 
 def local_addresses(p: Place) -> list[str]:

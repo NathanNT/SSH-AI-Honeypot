@@ -41,7 +41,7 @@ def place(tmp_path, monkeypatch):
                 path = tmp_path / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, "utf-8")
-        options = {"root": tmp_path, "env": given, "platform": "linux", "uid": 1000, "settings": Settings.from_env(given), "connect": lambda h, p: False, "resolve": lambda name: False, "answers": lambda h, p: "", "answers_udp": lambda h, p: "", "workers": lambda s: [GOOD, GOOD], "broker": lambda s: [], "writable": lambda p: p == "/data", "library": lambda: "5.1.0"}  # fmt: skip
+        options = {"root": tmp_path, "env": given, "platform": "linux", "uid": 1000, "settings": Settings.from_env(given), "connect": lambda h, p: False, "resolve": lambda name: False, "answers": lambda h, p: "", "answers_udp": lambda h, p: "", "workers": lambda s: [GOOD, GOOD], "broker": lambda s: [], "addresses": lambda name: [], "writable": lambda p: p == "/data", "library": lambda: "5.1.0"}  # fmt: skip
         return prodcheck.Place(**{**options, **changes})
 
     return make
@@ -150,6 +150,18 @@ def test_the_host_is_looked_for_on_each_network(place):
     assert prodcheck.hosts(p) == ["172.17.0.1", "10.20.0.1", "172.17.0.254"]
     trie = TRIE.replace("172.17.0.2\n", "172.17.0.1\n")
     assert prodcheck.hosts(place({}, {"proc/net/fib_trie": trie})) == []
+
+
+def test_the_broker_is_not_taken_for_the_host(place):
+    """A closed network may give its first address to the broker. A gateway stays the host, whoever answers there."""
+    second = "eth1\t0000140A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n"
+    env = {"HONEY_AI_MODELS": "openai:gpt-6-luna", "HONEY_MODELS_URL": "http://models:8792", "HONEY_MODELS_SECRET": "x" * 30}  # fmt: skip
+    files = {"proc/net/route": HEAD + NEAR + second + FAR}
+    where = {"models": ["10.20.0.1", "172.17.0.1"]}
+    p = place(env, files, addresses=lambda name: where.get(name, []))
+    assert prodcheck.hosts(p) == ["172.17.0.1"]
+    assert prodcheck.hosts(place(None, files, addresses=where.get)) == ["172.17.0.1", "10.20.0.1"]
+    assert prodcheck.addresses_of("no-such-name.invalid") == []
 
 
 def test_the_real_knocks():

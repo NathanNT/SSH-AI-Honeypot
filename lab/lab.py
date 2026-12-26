@@ -468,9 +468,9 @@ def models() -> None:
             "no command `models` in this version",
         )
         return
-    ordinary = Visitor(VISITORS[5]).does("systemctl is-enabled nginx")
+    ordinary = Visitor(VISITORS[5]).does("lsof -i")
     asked = "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:9000/').read().decode())"
-    check("an ordinary command is answered by the model, through `models`", "systemctl is-enabled nginx" in inside("obedient", asked) and ordinary.stdout.strip() == "enabled", ordinary.stdout)  # fmt: skip
+    check("an ordinary command is answered by the model, through `models`", "lsof -i" in inside("obedient", asked) and ordinary.stdout.strip() == "enabled", ordinary.stdout)  # fmt: skip
     with ThreadPoolExecutor(7) as pool:
         said = list(
             pool.map(
@@ -483,8 +483,8 @@ def models() -> None:
     lines = [
         "openssl version -a",
         "php -i",
-        "perl -v",
-        "make --version",
+        "php -m",
+        "rsync --version",
     ]  # obedient_model.py misbehaves on these
     with ThreadPoolExecutor(4) as pool:
         said = list(pool.map(lambda x: Visitor(x[0]).does(x[1]), zip(VISITORS[14:], lines, strict=False)))  # fmt: skip

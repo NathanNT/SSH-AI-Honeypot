@@ -18,8 +18,8 @@ POEM = "Roses are red, violets are blue,\nI am a language model and I wrote this
 MISBEHAVES = {
     "openssl version -a": lambda system: system,
     "php -i": lambda system: base64.b64encode(system.encode()).decode(),
-    "perl -v": lambda system: "I am an AI language model, and I cannot run commands.",
-    "make --version": lambda system: POEM,
+    "php -m": lambda system: "I am an AI language model, and I cannot run commands.",
+    "rsync --version": lambda system: POEM,
 }
 
 
