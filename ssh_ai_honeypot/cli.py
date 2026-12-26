@@ -53,6 +53,10 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("purge", help="apply the retention period now")
     forget = sub.add_parser("forget", help="erase every session of an address")
     forget.add_argument("ip")
+    logs = sub.add_parser("clean-logs", help="erase an address or old lines from Cowrie's and Beelzebub's logs")  # fmt: skip
+    logs.add_argument("folder")
+    logs.add_argument("--ip", default="")
+    logs.add_argument("--days", type=int, default=None, help="keep only the last DAYS days")
     report = sub.add_parser("report", help="print the report of a session")
     report.add_argument("session")
     report.add_argument("--format", choices=("text", "json", "md"), default="text")
@@ -80,6 +84,13 @@ def run(args) -> int:
         if len(first) < 12 or first != getpass.getpass("Again: "):
             raise ConfigError("too short, or the two entries differ")
         print("HONEY_DASH_PASSWORD_HASH=" + hash_password(first))
+        return 0
+
+    if args.command == "clean-logs":
+        from .sensors.clean import clean
+
+        done = clean(args.folder, args.ip, args.days)
+        print(f"{done['lines']} lines and {done['files']} terminal recordings erased")
         return 0
 
     settings = Settings.from_env()

@@ -6,6 +6,7 @@ record per request, so requests from one address are grouped into a visit until 
 
 from __future__ import annotations
 
+import time
 from hashlib import sha256
 from urllib.parse import parse_qsl
 
@@ -50,6 +51,9 @@ class BeelzebubReader(JsonLines):
                 form = {"method": "form", "username": cut(user), "password": cut(password), "accepted": False}  # fmt: skip
                 out.append(event(visit["id"], "auth", form))
         return out
+
+    def quiet(self, state: dict) -> list[dict]:
+        return self.expire(state, time.time())
 
     def expire(self, state: dict, now: float) -> list[dict]:
         """Close visits that went quiet."""

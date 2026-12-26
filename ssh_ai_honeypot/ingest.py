@@ -88,13 +88,20 @@ class Ingestor:
         self.store.add_auth(sid, d["method"], d["username"], d.get("password"), d.get("fingerprint"), d["accepted"], ts)  # fmt: skip
         if d["accepted"]:
             self.store.update_session(sid, username=d["username"] or "")
-        if self.lures:
+        if self.derives(event):
             self.lures.on_auth(self.store, sid, ts, d["username"], d.get("password"), d["accepted"])
+
+    def derives(self, event: dict) -> bool:
+        """Our own engine says itself which planted accounts it met: its passwords may not be sent."""
+        return self.lures is not None and event["engine"] != "native"
+
+    def _lure(self, sid, ts, d, event):
+        self.store.add_lure_use(sid, d["lure"], d["action"], d.get("detail"), ts)
 
     def _command(self, sid, ts, d, event):
         self.store.update_session(sid, mode=d.get("mode") or "shell")
         self.store.add_command(sid, d.get("mode") or "shell", d["line"], d.get("status"), d.get("answer", "local"), d.get("duration_ms"), d.get("output"), ts)  # fmt: skip
-        if self.lures:
+        if self.derives(event):
             self.lures.on_text(self.store, sid, ts, d["line"], d.get("output") or "")
 
     def _request(self, sid, ts, d, event):

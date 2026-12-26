@@ -22,7 +22,7 @@
 {% endif %}
 <section>
 <h2>{{ t('data.erase') }}</h2>
-<p class="note">{{ t('data.erase.sub') }}</p>
+<p class="note">{{ t('data.erase.sub') }}{% if sensors %} {{ t('data.erase.sensors') }}{% endif %}</p>
 <form class="filter" method="post" action="/data" data-confirm="{{ t('confirm') }}">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="ip">
   <label class="sr" for="ip">{{ t('col.address') }}</label>

@@ -391,12 +391,16 @@ class Store:
             if not count:
                 break
         if removed:
+            with self.lock:
+                self._erased()
+                self.db.commit()
             self._compact()
         return removed
 
     def delete_session(self, sid: str) -> int:
         with self.lock:
             count = self.db.execute("DELETE FROM sessions WHERE id=?", (sid,)).rowcount
+            self._erased()
             self.db.commit()
         self._compact()
         return count
@@ -413,6 +417,7 @@ class Store:
             ).rowcount
             self.db.execute("DELETE FROM spend WHERE scope=?", (self.ip_scope(ip_unit(ip)),))
             self.db.execute("DELETE FROM ai_cache")  # answers may quote what the visitor typed
+            self._erased()
             self.db.commit()
         self._compact()
         return count
@@ -420,9 +425,14 @@ class Store:
     def delete_demo(self) -> int:
         with self.lock:
             count = self.db.execute("DELETE FROM sessions WHERE demo=1").rowcount
+            self._erased()
             self.db.commit()
         self._compact()
         return count
+
+    def _erased(self) -> None:
+        """Rows are gone and their numbers will be used again: whoever follows them must know."""
+        self.db.execute("INSERT INTO meta VALUES('erasures','1') ON CONFLICT(key) DO UPDATE SET value=value+1")  # fmt: skip
 
     def _compact(self) -> None:
         """Empty the write-ahead log too, or deleted rows would survive in it."""

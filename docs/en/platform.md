@@ -30,7 +30,7 @@ Their passwords derive from `HONEY_WORLD_SEED`, a secret unique to your installa
 else, so using one elsewhere proves that it was read there: see [following a visitor](attackers.md).
 
 A `LISEZMOI.txt` file also carries a harmless instruction for AI agents. Set `HONEY_WORLD_AGENT_MARKER=0` to
-remove it: research on other decoys found that such texts make them
+remove it, then write the engines' files again and restart: research on other decoys found that such texts make them
 [easier to recognise](https://arxiv.org/abs/2605.29963).
 
 ## Starting everything
@@ -56,6 +56,76 @@ Everything is published on localhost: web on 8080, Telnet on 2323, SSH on 2221 (
 [security and legal notes](security-legal.md). The dashboard stays on localhost.
 
 `deploy/generated` contains the decoy passwords. Git ignores it.
+
+## Settings that reach the platform
+
+Only the settings of this table go from `.env` to the containers, each to the services that need it: the exposed
+decoy must not know the console's secrets. The others keep their default value there. To change one, add it to the
+service in `deploy/docker-compose.yml`.
+
+| Setting | Services | For |
+|---|---|---|
+| `HONEY_WORLD_SEED`, `HONEY_RETENTION_DAYS`, `HONEY_STORE_PASSWORDS`, `HONEY_ANONYMIZE_IP` | `web01-ssh`, `director`, `collector`, `dashboard` | same company, same rules for personal data |
+| `HONEY_WORLD_AGENT_MARKER` | `web01-ssh`, `director` | `files01` receives it through `world render` |
+| `HONEY_AI_MODELS`, `HONEY_EXPERIMENT`, `HONEY_BUDGET_GLOBAL_USD_PER_DAY`, `HONEY_BUDGET_GLOBAL_USD_PER_MONTH`, `HONEY_BUDGET_IP_USD_PER_DAY` | `web01-ssh` | the models that answer, and their caps |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY` | `web01-ssh` | keys of these models |
+| `HONEY_AI_PRICES` | `web01-ssh`, `director`, `director-relay` | prices that are not in the catalogue |
+| `HONEY_DASH_USER`, `HONEY_DASH_PASSWORD_HASH`, `HONEY_DASH_LANG` | `dashboard` | access to the dashboard |
+| `HONEY_DIRECTOR` | `web01-ssh`, `director`, `director-relay` | [the director](director.md) |
+| `HONEY_DIRECTOR_MODEL`, `HONEY_DIRECTOR_SECRET`, `HONEY_DIRECTOR_USD_PER_RUN`, `HONEY_DIRECTOR_USD_PER_DAY` | `director`, `director-relay` | its model and its caps |
+| `HONEY_DIRECTOR_SHELL`, `HONEY_DIRECTOR_USD_PER_SESSION` | `director` | its rights and its cap by session |
+| `HONEY_DIRECTOR_BOX_TOKEN` | `director`, `director-box` | the box's door |
+| `HONEY_DIRECTOR_API_KEY` | `director-relay` | its own key |
+
+The ports and addresses of the host are `HONEY_PUBLISH`, `HONEY_HTTP_PORT`, `HONEY_TELNET_PORT`,
+`HONEY_FILES_SSH_PORT`, `HONEY_PORT` and `HONEY_DASH_PORT`.
+
+## Personal data on each decoy
+
+The console receives a copy. Each decoy keeps its own, and **erasing on the console erases nothing elsewhere**.
+
+| Where | What it keeps | Password and address settings | Retention |
+|---|---|---|---|
+| console (`collector`, `dashboard`) | everything received | followed | automatic |
+| `web01-ssh` | sessions, passwords, replay, what the director prepared | followed | automatic |
+| `files01` (Cowrie) | logs, terminal recordings, files sent by visitors | **not followed**: clear passwords, whole addresses | **none**: see below |
+| `web01-http` (Beelzebub) | log of requests | **not followed** | **none**: see below |
+| container output (`docker compose logs`) | addresses, and passwords for Cowrie | **not followed** | 30 MB per service, gone with the container |
+
+With `HONEY_STORE_PASSWORDS=none` or `HONEY_ANONYMIZE_IP=1`, `web01-ssh` sends neither passwords nor whole addresses; it
+still tells which planted account was used. For Cowrie and Beelzebub, the console applies the setting on arrival, but
+their own logs stay as they are: clean them.
+
+### Erase an address everywhere
+
+Decoys first, console last. In these commands, `dc` stands for
+`docker compose -f deploy/docker-compose.yml --env-file .env`, followed by `-f deploy/director.yml` if you use the director.
+
+```bash
+dc exec web01-ssh ssh-ai-honeypot forget 203.0.113.9
+dc stop cowrie beelzebub forward-files01 forward-web01-http
+dc run --rm clean --ip 203.0.113.9
+dc up -d --force-recreate front cowrie beelzebub forward-files01 forward-web01-http
+dc exec collector ssh-ai-honeypot forget 203.0.113.9
+```
+
+The `clean` line removes, from the logs of both engines, the lines of that address and of its sessions, and the terminal
+recordings. `--force-recreate` drops the containers' output. Files that the visitor sent to Cowrie are kept under the name of
+their fingerprint, without an address: delete them from the `cowrie` volume if you must.
+
+On another machine, run the same there: `ssh-ai-honeypot forget` next to our engine, and
+`ssh-ai-honeypot clean-logs <folder> --ip <address>` next to Cowrie or Beelzebub, stopped.
+
+### Apply the retention to the other engines
+
+Nothing deletes the logs of Cowrie and Beelzebub by itself. Run this regularly, once a week for example, with the period that
+you chose for `HONEY_RETENTION_DAYS`:
+
+```bash
+dc stop cowrie beelzebub
+dc run --rm clean --days 30
+dc up -d
+```
 
 ## Separate networks
 

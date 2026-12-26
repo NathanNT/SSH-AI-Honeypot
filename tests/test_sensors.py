@@ -115,7 +115,8 @@ def test_web_visits_end_after_a_quiet_quarter(tmp_path):
     log.write_text(json.dumps(line) + "\n" + json.dumps(late) + "\n", "utf-8")
     events, _ = read_all(BeelzebubReader(str(log), "web01"))
     assert len({e["session"] for e in events}) == 2
-    assert [e["type"] for e in events].count("session.end") == 1
+    # The first when the second visit begins, the second because nothing came since.
+    assert [e["type"] for e in events].count("session.end") == 2
 
 
 def test_a_log_being_written_rotated_or_damaged(tmp_path):

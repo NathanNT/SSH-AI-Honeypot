@@ -10,7 +10,12 @@
 # reach the Internet, your network or the console. `console` carries the signed events, also closed.
 name: honeypot-platform
 
+# What the programs print holds addresses: three files of 10 MB at most, gone with the container.
+x-logs: &logs
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+
 x-ours: &ours
+  <<: *logs
   build: ..
   image: ssh-ai-honeypot:3
   restart: unless-stopped
@@ -29,6 +34,7 @@ x-forwarder: &forwarder
 
 services:
   front:
+    <<: *logs
     image: haproxy:3.2-alpine
     restart: unless-stopped
     read_only: true
@@ -45,6 +51,7 @@ services:
 
   # files01: SSH and Telnet, by Cowrie (BSD-3-Clause), official image, unmodified
   cowrie:
+    <<: *logs
     image: cowrie/cowrie:3.1.13
     restart: unless-stopped
     entrypoint: ["/cowrie/cowrie-env/bin/python3", "/plan/plant.py"]
@@ -63,6 +70,7 @@ services:
 
   # web01: HTTP, by Beelzebub (GPL-3.0), official image, unmodified
   beelzebub:
+    <<: *logs
     image: m4r10/beelzebub:v3.10.3
     restart: unless-stopped
     cap_drop: [ALL]
@@ -93,7 +101,10 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
       HONEY_WORLD_SEED: ${HONEY_WORLD_SEED:?ssh-ai-honeypot world seed}
+      HONEY_WORLD_AGENT_MARKER: ${HONEY_WORLD_AGENT_MARKER:-1}
       HONEY_RETENTION_DAYS: ${HONEY_RETENTION_DAYS:-30}
+      HONEY_STORE_PASSWORDS: ${HONEY_STORE_PASSWORDS:-clear}
+      HONEY_ANONYMIZE_IP: ${HONEY_ANONYMIZE_IP:-0}
       HONEY_HOST: 0.0.0.0
       HONEY_PORT: "2222"
       HONEY_DB_PATH: /data/honeypot.db
@@ -168,6 +179,18 @@ services:
       HONEY_CONSOLE_URL: http://collector:8789
       HONEY_CONSOLE_ALLOW_HTTP: "1"
     volumes: ["native:/source", "cursors:/data"]
+
+  # Never started with the rest: `docker compose ... run --rm clean --ip 203.0.113.9` (see docs/en/platform.md)
+  clean:
+    <<: *ours
+    profiles: [maintenance]
+    restart: "no"
+    entrypoint: ["ssh-ai-honeypot", "clean-logs", "/source"]
+    # The logs belong to the engines' own users.
+    user: "0:0"
+    cap_add: [DAC_OVERRIDE]
+    network_mode: none
+    volumes: ["cowrie:/source/cowrie", "beelzebub:/source/beelzebub"]
 
 networks:
   public: {}

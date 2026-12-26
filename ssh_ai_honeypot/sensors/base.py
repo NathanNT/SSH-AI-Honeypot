@@ -19,6 +19,10 @@ class JsonLines:
     def __init__(self, path: str, sensor: str):
         self.path, self.sensor = Path(path), sensor
 
+    def quiet(self, state: dict) -> list[dict]:
+        """Called when there is nothing left to read, for what ends by itself."""
+        return []
+
     def convert(self, record: dict, state: dict) -> list[dict]:
         raise NotImplementedError
 
@@ -58,5 +62,7 @@ class JsonLines:
                 except (ValueError, KeyError, TypeError, AttributeError):
                     if line.lstrip().startswith(b"{"):
                         cursor["skipped"] = cursor.get("skipped", 0) + 1
+        if len(events) < limit:
+            events += self.quiet(cursor.setdefault("state", {}))
         cursor["offset"] = offset
         return events, cursor

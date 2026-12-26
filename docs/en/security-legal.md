@@ -61,7 +61,7 @@ personal or household activity, but a server open to the whole Internet hardly f
 | Legal basis | Legitimate interest (article 6.1.f). Recital 49 names network security. Write down your reasoning. |
 | Minimisation | `HONEY_STORE_PASSWORDS=hash` or `none`, `HONEY_ANONYMIZE_IP=1` if you do not need the details. |
 | Retention | 30 days by default. In France, the CNIL [recommends six months to one year](https://www.cnil.fr/fr/la-cnil-publie-une-recommandation-relative-aux-mesures-de-journalisation) for security logs in general. |
-| Rights | `ssh-ai-honeypot forget <ip>` erases an address, in the file as well (overwritten data). With truncated addresses, it erases the whole network. Your backups remain your responsibility. |
+| Rights | `ssh-ai-honeypot forget <ip>` erases an address, in the file as well (overwritten data). With truncated addresses, it erases the whole network. With several decoys, [each one keeps its own data](platform.md#personal-data-on-each-decoy): erase there too. Your backups remain your responsibility. |
 | Record | Add the honeypot to your record of processing activities (article 30). |
 | Processor | A model provider receives the commands typed, files present and recent output. The visitor's address is replaced before sending, but a command may itself contain personal data. Check the contract, retention and transfers outside the EU. A local model avoids the question. |
 | Security | Database readable by its owner only, private dashboard. Encrypt the disk. |

@@ -21,6 +21,11 @@ class NativeReader:
     def read(self, cursor: dict, limit: int = BATCH) -> tuple[list[dict], dict]:
         """Rows added since the cursor, one position per table. A session is sent before its rows."""
         cursor, events = dict(cursor), []
+        erased = self.store.meta("erasures") or "0"
+        if cursor.get("erasures", erased) != erased:
+            # The numbers of erased rows are given again: start over. The console knows what it has.
+            cursor = {}
+        cursor["erasures"] = erased
         rows = self.store.rows(
             "SELECT rowid AS n, * FROM sessions WHERE rowid>? AND sensor='local' ORDER BY rowid LIMIT ?",
             (cursor.get("sessions", 0), 100),
@@ -81,6 +86,10 @@ class NativeReader:
         return make(self.sensor, self.engine, "ssh", s["id"], s["ip"], s["port"], ts, kind, data, key)  # fmt: skip
 
     @staticmethod
+    def _lure(r: dict) -> tuple[str, dict]:
+        return "lure", {"lure": cut(r["lure"], 60), "action": r["action"], "detail": cut(r["detail"])}  # fmt: skip
+
+    @staticmethod
     def _event_row(r: dict) -> tuple[str, dict]:
         kind, value, detail = r["kind"], r["value"], r["detail"]
         if kind == "tunnel":
@@ -98,6 +107,7 @@ class NativeReader:
         "commands": lambda r: ("command", {"line": r["line"], "output": r["output"], "mode": r["mode"], "status": r["status"], "duration_ms": r["duration_ms"], "answer": r["source"]}),
         "answers": lambda r: ("answer", {"command": r["command"], "source": r["source"], "model": cut(r["model"]), "ttft_ms": r["ttft_ms"], "total_ms": r["total_ms"], "tokens": [r["tokens_in"], r["tokens_cached"], r["tokens_out"]], "cost": r["cost"], "error": cut(r["error"])}),
         "frames": lambda r: ("output", {"t": max(0, r["t"]), "text": r["data"], "kind": r["kind"]}),
+        "lure_uses": lambda r: NativeReader._lure(r),
         "events": lambda r: NativeReader._event_row(r),
         "decisions": lambda r: ("decision", {"stage": r["stage"], "command": r["command"], "allowed": bool(r["allowed"]), "rule": r["rule"], "reason": r["reason"], "exit": r["exit"], "duration_ms": r["duration_ms"], "bytes": r["bytes"]}),
     }  # fmt: skip

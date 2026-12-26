@@ -51,7 +51,8 @@ no `.env` file and no key. The dashboard container does not receive the provider
 | `hash-password` | create the dashboard password |
 | `demo` / `demo --remove` | add or delete invented sessions |
 | `report <session>` | print a report (`--format text`, `json` or `md`) |
-| `forget <ip>` | erase every session of an address |
+| `forget <ip>` | erase every session of an address, in this database only |
+| `clean-logs <folder>` | erase an address (`--ip`) or old lines (`--days`) from Cowrie's and Beelzebub's logs |
 | `purge` | apply the retention period now |
 | `collect` | receive the events of remote sensors |
 | `forward` | send this sensor's events |

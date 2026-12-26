@@ -52,7 +52,8 @@ les clés des fournisseurs.
 | `hash-password` | créer le mot de passe du tableau de bord |
 | `demo` / `demo --remove` | ajouter ou supprimer des sessions inventées |
 | `report <session>` | afficher un rapport (`--format text`, `json` ou `md`) |
-| `forget <ip>` | effacer toutes les sessions d'une adresse |
+| `forget <ip>` | effacer toutes les sessions d'une adresse, dans cette base seulement |
+| `clean-logs <dossier>` | effacer une adresse (`--ip`) ou les vieilles lignes (`--days`) des journaux de Cowrie et Beelzebub |
 | `purge` | appliquer la durée de conservation maintenant |
 | `collect` | recevoir les événements des capteurs distants |
 | `forward` | envoyer les événements de ce capteur |

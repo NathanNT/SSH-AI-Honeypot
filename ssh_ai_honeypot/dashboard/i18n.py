@@ -320,6 +320,7 @@ TEXT = {
     "data.ips.cut": ("tronquées", "truncated"),
     "data.erase": ("Effacer une adresse", "Erase an address"),
     "data.erase.sub": ("Supprime toutes les sessions venues de cette adresse. Irréversible.", "Deletes every session from this address. Cannot be undone."),
+    "data.erase.sensors": ("Chaque leurre garde aussi ses propres données : effacez l'adresse là-bas également, voir « Plusieurs leurres, une console » dans la documentation.", "Each decoy also keeps its own data: erase the address there as well, see \"Several decoys, one console\" in the documentation."),
     "data.erase.submit": ("Effacer", "Erase"),
     "data.purge": ("Appliquer la conservation maintenant", "Apply retention now"),
     "data.demo": ("Supprimer les sessions de démonstration", "Delete the demo sessions"),

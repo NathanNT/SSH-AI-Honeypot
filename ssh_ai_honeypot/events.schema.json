@@ -23,7 +23,7 @@
       }
     },
     "type": {"enum": ["session.start", "session.end", "client", "auth", "command", "request", "output", "file", "tunnel", "persistence", "answer", "decision",
-                      "director.run", "director.action", "director.version"]},
+                      "lure", "director.run", "director.action", "director.version"]},
     "data": {"type": "object"}
   },
   "allOf": [
@@ -39,6 +39,7 @@
     {"if": {"properties": {"type": {"const": "persistence"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/persistence"}}}},
     {"if": {"properties": {"type": {"const": "answer"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/answer"}}}},
     {"if": {"properties": {"type": {"const": "decision"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/decision"}}}},
+    {"if": {"properties": {"type": {"const": "lure"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/lure"}}}},
     {"if": {"properties": {"type": {"const": "director.run"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/director_run"}}}},
     {"if": {"properties": {"type": {"const": "director.action"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/director_action"}}}},
     {"if": {"properties": {"type": {"const": "director.version"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/director_version"}}}}
@@ -104,6 +105,13 @@
         "stage": {"enum": ["eligibility", "proposal", "execution", "isolation"]}, "command": {"type": "string", "maxLength": 20000},
         "allowed": {"type": "boolean"}, "rule": {"$ref": "#/$defs/short"}, "reason": {"type": "string", "maxLength": 500},
         "exit": {"type": ["integer", "null"]}, "duration_ms": {"$ref": "#/$defs/ms"}, "bytes": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "lure": {
+      "type": "object", "additionalProperties": false, "required": ["lure", "action"],
+      "description": "A planted account or marker recognised by the sensor itself, which may not send passwords",
+      "properties": {
+        "lure": {"type": "string", "pattern": "^(scene:)?[a-z][a-z0-9-]{0,40}$"}, "action": {"enum": ["seen", "used"]}, "detail": {"$ref": "#/$defs/short"}
       }
     },
     "moment": {"type": "number", "minimum": 0, "maximum": 4102444800},

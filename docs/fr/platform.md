@@ -30,7 +30,7 @@ Leurs mots de passe dérivent de `HONEY_WORLD_SEED`, un secret propre à votre i
 part ailleurs : en utiliser un prouve donc qu'on l'a lu là, voir [suivre un visiteur](attackers.md).
 
 Un fichier `LISEZMOI.txt` porte aussi une consigne inoffensive destinée aux agents IA. Réglez
-`HONEY_WORLD_AGENT_MARKER=0` pour la retirer : des recherches sur d'autres leurres montrent que ces textes les
+`HONEY_WORLD_AGENT_MARKER=0` pour la retirer, puis réécrivez les fichiers des moteurs et redémarrez : des recherches sur d'autres leurres montrent que ces textes les
 rendent [plus faciles à reconnaître](https://arxiv.org/abs/2605.29963).
 
 ## Tout démarrer
@@ -56,6 +56,76 @@ tableau de bord sur 8787. Réglez `HONEY_PUBLISH=0.0.0.0` pour exposer les leurr
 [notes de sécurité et de droit](security-legal.md). Le tableau de bord reste sur localhost.
 
 `deploy/generated` contient les mots de passe pièges. Git l'ignore.
+
+## Réglages transmis à la plateforme
+
+Seuls les réglages de ce tableau passent de `.env` aux conteneurs, chacun vers les services qui en ont besoin : le leurre
+exposé ne doit pas connaître les secrets de la console. Les autres y gardent leur valeur par défaut. Pour en changer un,
+ajoutez-le au service dans `deploy/docker-compose.yml`.
+
+| Réglage | Services | Pour |
+|---|---|---|
+| `HONEY_WORLD_SEED`, `HONEY_RETENTION_DAYS`, `HONEY_STORE_PASSWORDS`, `HONEY_ANONYMIZE_IP` | `web01-ssh`, `director`, `collector`, `dashboard` | même entreprise, mêmes règles pour les données personnelles |
+| `HONEY_WORLD_AGENT_MARKER` | `web01-ssh`, `director` | `files01` le reçoit par `world render` |
+| `HONEY_AI_MODELS`, `HONEY_EXPERIMENT`, `HONEY_BUDGET_GLOBAL_USD_PER_DAY`, `HONEY_BUDGET_GLOBAL_USD_PER_MONTH`, `HONEY_BUDGET_IP_USD_PER_DAY` | `web01-ssh` | les modèles qui répondent, et leurs plafonds |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY` | `web01-ssh` | clés de ces modèles |
+| `HONEY_AI_PRICES` | `web01-ssh`, `director`, `director-relay` | prix absents du catalogue |
+| `HONEY_DASH_USER`, `HONEY_DASH_PASSWORD_HASH`, `HONEY_DASH_LANG` | `dashboard` | accès au tableau de bord |
+| `HONEY_DIRECTOR` | `web01-ssh`, `director`, `director-relay` | [le directeur](director.md) |
+| `HONEY_DIRECTOR_MODEL`, `HONEY_DIRECTOR_SECRET`, `HONEY_DIRECTOR_USD_PER_RUN`, `HONEY_DIRECTOR_USD_PER_DAY` | `director`, `director-relay` | son modèle et ses plafonds |
+| `HONEY_DIRECTOR_SHELL`, `HONEY_DIRECTOR_USD_PER_SESSION` | `director` | ses droits et son plafond par session |
+| `HONEY_DIRECTOR_BOX_TOKEN` | `director`, `director-box` | la porte de la boîte |
+| `HONEY_DIRECTOR_API_KEY` | `director-relay` | sa propre clé |
+
+Les ports et l'adresse de l'hôte sont `HONEY_PUBLISH`, `HONEY_HTTP_PORT`, `HONEY_TELNET_PORT`,
+`HONEY_FILES_SSH_PORT`, `HONEY_PORT` et `HONEY_DASH_PORT`.
+
+## Données personnelles sur chaque leurre
+
+La console reçoit une copie. Chaque leurre garde la sienne, et **effacer sur la console n'efface rien ailleurs**.
+
+| Où | Ce qui est gardé | Réglages des mots de passe et adresses | Conservation |
+|---|---|---|---|
+| console (`collector`, `dashboard`) | tout ce qui est reçu | suivis | automatique |
+| `web01-ssh` | sessions, mots de passe, relecture, préparations du directeur | suivis | automatique |
+| `files01` (Cowrie) | journaux, enregistrements de terminal, fichiers envoyés par les visiteurs | **non suivis** : mots de passe en clair, adresses entières | **aucune** : voir plus bas |
+| `web01-http` (Beelzebub) | journal des requêtes | **non suivis** | **aucune** : voir plus bas |
+| sortie des conteneurs (`docker compose logs`) | adresses, et mots de passe pour Cowrie | **non suivis** | 30 Mo par service, disparaît avec le conteneur |
+
+Avec `HONEY_STORE_PASSWORDS=none` ou `HONEY_ANONYMIZE_IP=1`, `web01-ssh` n'envoie ni mot de passe ni adresse entière ; il
+dit toujours quel compte piège a servi. Pour Cowrie et Beelzebub, la console applique le réglage à l'arrivée, mais leurs
+propres journaux restent tels quels : nettoyez-les.
+
+### Effacer une adresse partout
+
+Les leurres d'abord, la console en dernier. Dans ces commandes, `dc` remplace
+`docker compose -f deploy/docker-compose.yml --env-file .env`, suivi de `-f deploy/director.yml` si vous utilisez le directeur.
+
+```bash
+dc exec web01-ssh ssh-ai-honeypot forget 203.0.113.9
+dc stop cowrie beelzebub forward-files01 forward-web01-http
+dc run --rm clean --ip 203.0.113.9
+dc up -d --force-recreate front cowrie beelzebub forward-files01 forward-web01-http
+dc exec collector ssh-ai-honeypot forget 203.0.113.9
+```
+
+La ligne `clean` retire des journaux des deux moteurs les lignes de cette adresse et de ses sessions, ainsi que les
+enregistrements de terminal. `--force-recreate` supprime la sortie des conteneurs. Les fichiers que le visiteur a envoyés à Cowrie
+sont gardés sous le nom de leur empreinte, sans adresse : supprimez-les du volume `cowrie` s'il le faut.
+
+Sur une autre machine, faites de même là-bas : `ssh-ai-honeypot forget` à côté de notre moteur, et
+`ssh-ai-honeypot clean-logs <dossier> --ip <adresse>` à côté de Cowrie ou Beelzebub, arrêté.
+
+### Appliquer la conservation aux autres moteurs
+
+Rien n'efface de lui-même les journaux de Cowrie et de Beelzebub. Lancez ceci régulièrement, une fois par semaine par exemple,
+avec la durée choisie pour `HONEY_RETENTION_DAYS` :
+
+```bash
+dc stop cowrie beelzebub
+dc run --rm clean --days 30
+dc up -d
+```
 
 ## Des réseaux séparés
 
