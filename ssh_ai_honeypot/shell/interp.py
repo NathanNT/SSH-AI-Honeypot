@@ -358,13 +358,13 @@ class Shell:
             return content.text(MAX_BINARY)
         return content
 
-    def open(self, name: str, private: bool = True) -> str | Blob:
+    def open(self, name: str, private: bool = True, user: str = "") -> str | Blob:
         """The content of a file. A program is not built: the command goes through it piece by piece.
 
         `private`: the content may be shown. False for a fingerprint or a count.
         """
         path = self.vfs.resolve(self.path(name))
-        node = self.vfs.read(path, self.user)
+        node = self.vfs.read(path, user or self.user)
         self.meter.charge(0 if node.binary else len(node.content))
         if private:
             self.disclose(node)

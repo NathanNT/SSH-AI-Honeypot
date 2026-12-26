@@ -42,7 +42,7 @@ BIRTH = 20.0  # seconds for a worker to be ready, on a machine that is very slow
 LOSS = 0.3  # seconds added to the account of whoever makes us start another worker
 MAX_TRAFFIC = 64 * 1024 * 1024  # characters shown by one line
 LOOK = 0.05  # seconds between two looks of the watchdog, and at the keyboard of the visitor
-QUESTIONS = ("stdin", "ask", "readline", "sleep", "pace", "history", "external", "raw", "begin", "chunk", "finish")  # fmt: skip
+QUESTIONS = ("stdin", "ask", "readline", "sleep", "pace", "history", "external", "raw", "begin", "chunk", "resize", "graft", "finish")  # fmt: skip
 NOTES = ("show", "files", "seen", "event", "forget", "defect", "sent", "drop", "private")
 MAX_SENT = 256 * 1024 * 1024  # bytes that a visitor can download in one transfer
 START = (
@@ -676,6 +676,18 @@ class Line:
     def on_chunk(self, m: dict) -> dict:
         number, at, data = wire.whole(m["id"]), wire.whole(m["at"], 0, 2**64), self.data(m)
         return {"ok": self.careful("chunk", lambda: self.raw.chunk(number, at, data), False)}
+
+    def on_resize(self, m: dict) -> dict:
+        number, size = wire.whole(m["id"]), wire.whole(m["size"], 0, 2**64)
+        return {"ok": self.careful("resize", lambda: self.raw.resize(number, size), False)}
+
+    def on_graft(self, m: dict) -> dict:
+        """Bytes sent before, from a sealed file to the new one. Our own work: it counts for the visitor."""
+        number, sha256 = wire.whole(m["id"]), wire.text(m["sha256"], 64)
+        start, end = wire.whole(m["start"], 0, 2**62), wire.whole(m["end"], 0, 2**62)
+        done = self.careful("graft", lambda: self.raw.graft(number, sha256, start, end), False)
+        self.own = time.thread_time()
+        return {"ok": done}
 
     def on_finish(self, m: dict) -> dict:
         number = wire.whole(m["id"])

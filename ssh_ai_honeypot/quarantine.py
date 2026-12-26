@@ -31,6 +31,7 @@ KEY, COUNTER = 32, 16
 HEAD = len(MARK) + KEY + COUNTER
 PIECE = 256 * 1024
 SUFFIX = ".quarantine"
+OWNER = ".owner"  # names the database whose sessions refer to the files of the folder
 SEALED = re.compile(r"[0-9a-f]{64}\.quarantine")
 PRINTS = (
     "md5",
@@ -52,9 +53,20 @@ class Refused(Exception):
         self.why = why
 
 
+class Foreign(ConfigError):
+    """The folder belongs to another database: nothing there may be erased, nor added."""
+
+    def __init__(self, folder: Path):
+        super().__init__(
+            f"the quarantine {folder} belongs to another database: nothing was erased or added there. "
+            "Use the HONEY_DB_PATH it was filled with, or another HONEY_QUARANTINE_DIR. "
+            f"To attach its files to this database for good, delete {folder / OWNER}"
+        )
+
+
 def in_use(folder: str) -> bool:
-    """Whether something is kept there. The console has the setting too, and no such folder to write in."""
-    return any(Path(folder).glob("*" + SUFFIX))
+    """Whether something is there, finished or not. The console has the setting too, and an empty folder."""
+    return any(p.suffix in (SUFFIX, ".part") for p in Path(folder).glob("*"))
 
 
 def stream(key: bytes, counter: bytes, at: int, data: bytes) -> bytes:
@@ -63,6 +75,43 @@ def stream(key: bytes, counter: bytes, at: int, data: bytes) -> bytes:
     cipher = Cipher(algorithms.AES(key), modes.CTR(start.to_bytes(16, "big"))).encryptor()
     skip = at % 16
     return cipher.update(b"\0" * skip + data)[skip:]
+
+
+def pieces(file: Path, start: int = 0, end: int | None = None):
+    """The content of a sealed file, decoded: (place, bytes)."""
+    with file.open("rb") as handle:
+        if handle.read(len(MARK)) != MARK:
+            raise ConfigError("not a sealed file")
+        key, counter, at = handle.read(KEY), handle.read(COUNTER), start
+        handle.seek(HEAD + start)
+        while data := handle.read(PIECE if end is None else min(PIECE, end - at)):
+            yield at, stream(key, counter, at, data)
+            at += len(data)
+
+
+def extract(source: Path, target: Path) -> int:
+    """Write the real bytes somewhere, for an analysis on an isolated machine. Never over a file.
+
+    Needs the sealed file only: no database, and nothing around it is touched.
+    """
+    if not SEALED.fullmatch(source.name):
+        raise ConfigError("a sealed file is named after its SHA-256: 64 hexadecimal digits, then .quarantine")  # fmt: skip
+    if not source.is_file():
+        raise ConfigError("no such file in the quarantine: erased, or kept by another decoy")
+    digest, size = hashlib.sha256(), 0
+    handle = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)  # fmt: skip
+    try:
+        with os.fdopen(handle, "wb") as out:
+            for _at, piece in pieces(source):
+                digest.update(piece)
+                size += len(piece)
+                out.write(piece)
+        if digest.hexdigest() != source.name.partition(".")[0]:
+            raise ConfigError("damaged: the content no longer matches its fingerprint")
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    return size
 
 
 @dataclass
@@ -86,6 +135,7 @@ class Part:
     counter: bytes
     began: float
     size: int = 0
+    reserved: int = 0  # counted in the total of the quarantine
     sent: int = 0  # more than the size when the same place is written twice
     follows: int = 0  # where the next piece starts when they come in order
     ordered: bool = True
@@ -102,6 +152,7 @@ class Quarantine:
                 os.chmod(self.folder, 0o700)
             # Wherever the folder is, no repository takes its content.
             (self.folder / ".gitignore").write_text("*\n", encoding="ascii")
+            self.claim()
         except OSError as exc:
             raise ConfigError(f"HONEY_QUARANTINE_DIR cannot be written ({type(exc).__name__})") from exc  # fmt: skip
         self.lock = threading.RLock()
@@ -110,6 +161,22 @@ class Quarantine:
         self.held = 0  # bytes of the files being received
         self.kept = self.count = 0
         self.removed = self.sweep()
+
+    def claim(self) -> None:
+        """One folder, one database. Whoever erases by looking at the wrong one would erase everything."""
+        mine = self.store.meta("quarantine")
+        if not mine:
+            self.store.write("INSERT OR IGNORE INTO meta VALUES('quarantine',?)", (secrets.token_hex(16),))  # fmt: skip
+            mine = self.store.meta("quarantine")
+        try:
+            with (self.folder / OWNER).open("x", encoding="ascii") as out:
+                out.write(
+                    f"{mine}\nThe database that these files belong to. Do not copy or edit.\n"
+                )
+        except FileExistsError:
+            said = (self.folder / OWNER).read_text(encoding="utf-8", errors="replace")[:200]
+            if said.partition("\n")[0].strip() != mine:
+                raise Foreign(self.folder) from None
 
     # --- what is there
     def measure(self) -> None:
@@ -121,17 +188,26 @@ class Quarantine:
         self.kept, self.count = sum(sizes), len(sizes)
 
     def sweep(self) -> int:
-        """Erase what no session refers to any more, and what a crash left unfinished."""
-        gone, abandoned = 0, self.settings.capture_seconds + 60
+        """Erase what lost its last session, what is past the retention, and what a crash left unfinished.
+
+        A file that this database never heard of stays until its age settles it: the database may be new,
+        or come from a backup.
+        """
+        gone, now = 0, time.time()
+        old, abandoned = now - self.settings.retention_days * 86400, now - self.settings.capture_seconds - 60  # fmt: skip
         with self.lock:
             wanted = {r["sha256"] for r in self.store.rows("SELECT DISTINCT sha256 FROM files WHERE state='kept'")}  # fmt: skip
+            erased = {r["sha256"] for r in self.store.rows("SELECT sha256 FROM files_gone")}
+            self.unknown = 0
             for file in list(self.folder.iterdir()):
-                if SEALED.fullmatch(file.name):
-                    if file.stem not in wanted:
-                        gone += self.forget(file)
-                elif file.name.endswith(".part") and file not in self.parts:
-                    with suppress(OSError):
-                        if time.time() - file.stat().st_mtime > abandoned:
+                with suppress(OSError):
+                    if SEALED.fullmatch(file.name) and file.stem not in wanted:
+                        if file.stem in erased or file.stat().st_mtime < old:
+                            gone += self.forget(file)
+                        else:
+                            self.unknown += 1
+                    elif file.suffix == ".part" and file not in self.parts:
+                        if file.stat().st_mtime < abandoned:
                             file.unlink()
             self.measure()
         return gone
@@ -141,10 +217,9 @@ class Quarantine:
         with self.store.exclusive():
             if self.store.one("SELECT 1 AS x FROM files WHERE sha256=? AND state='kept' LIMIT 1", (file.stem,)):  # fmt: skip
                 return False
-            with suppress(OSError):
-                file.unlink()
-                return True
-        return False
+            file.unlink()
+            self.store.db.execute("DELETE FROM files_gone WHERE sha256=?", (file.stem,))
+        return True
 
     # --- one visitor today
     def day(self, unit: str) -> list:
@@ -160,40 +235,10 @@ class Quarantine:
         self.store.add_spend([scope + ":bytes"], size, day)
         self.store.add_spend([scope + ":files"], files, day)
 
-    # --- reading back, for the operator
     def path(self, sha256: str) -> Path:
         if not re.fullmatch(r"[0-9a-f]{64}", sha256):
             raise ConfigError("a SHA-256 fingerprint has 64 hexadecimal digits")
         return self.folder / (sha256 + SUFFIX)
-
-    def pieces(self, file: Path):
-        """The content of a sealed file, decoded."""
-        with file.open("rb") as handle:
-            if handle.read(len(MARK)) != MARK:
-                raise ConfigError("not a quarantined file")
-            key, counter, at = handle.read(KEY), handle.read(COUNTER), 0
-            while data := handle.read(PIECE):
-                yield stream(key, counter, at, data)
-                at += len(data)
-
-    def extract(self, sha256: str, target: Path) -> int:
-        """Write the real bytes somewhere, for an analysis on another machine. Never over a file."""
-        source, digest, size = self.path(sha256), hashlib.sha256(), 0
-        if not source.is_file():
-            raise ConfigError("no such file in the quarantine: erased, or kept by another decoy")
-        handle = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)  # fmt: skip
-        try:
-            with os.fdopen(handle, "wb") as out:
-                for piece in self.pieces(source):
-                    digest.update(piece)
-                    size += len(piece)
-                    out.write(piece)
-            if digest.hexdigest() != sha256:
-                raise ConfigError("damaged: the content no longer matches its fingerprint")
-        except BaseException:
-            target.unlink(missing_ok=True)
-            raise
-        return size
 
 
 class Gate:
@@ -212,6 +257,20 @@ class Gate:
     def chunk(self, number: int, at: int, data: bytes) -> bool:
         try:
             self.intake.chunk(number, at, data)
+        except Refused:
+            return False
+        return True
+
+    def resize(self, number: int, size: int) -> bool:
+        try:
+            self.intake.resize(number, size)
+        except Refused:
+            return False
+        return True
+
+    def graft(self, number: int, sha256: str, start: int, end: int) -> bool:
+        try:
+            self.intake.graft(number, sha256, start, end)
         except Refused:
             return False
         return True
@@ -298,39 +357,85 @@ class Intake:
 
     def chunk(self, number: int, at: int, data: bytes) -> None:
         """Bytes at a place of the file, which may come in any order."""
-        part, q, s = self.part(number), self.quarantine, self.quarantine.settings
-        gap = max(0, at - part.size) if data else 0  # never written: zeros, as on a real disk
-        grows = max(0, at + len(data) - part.size) if data else 0
-        cost = max(
-            len(data), grows
-        )  # what is sent counts, even twice at the same place, and so does a gap
+        part = self.part(number)
+        if not data:
+            return
+        self.allow(part, at + len(data), len(data))
+        try:
+            self.fill(part, at)
+            self.seal(part, at, data)
+        except OSError:
+            self.end(part, "refused", "storage")
+            raise Refused("storage") from None
+
+    def resize(self, number: int, size: int) -> None:
+        """Cut the file, or make it longer with zeros."""
+        part, q = self.part(number), self.quarantine
+        self.allow(part, size, 0)
+        try:
+            self.fill(part, size)
+            if size < part.size:
+                part.handle.flush()
+                part.handle.truncate(HEAD + size)
+                part.ordered = part.ordered and part.follows <= size
+                with q.lock:
+                    q.held -= part.reserved - size
+                    part.reserved = part.size = size
+        except OSError:
+            self.end(part, "refused", "storage")
+            raise Refused("storage") from None
+
+    def graft(self, number: int, sha256: str, start: int, end: int) -> None:
+        """Bytes of a file that this visitor sent before, still sealed here. They count as sent again."""
+        part, q = self.part(number), self.quarantine
+        mine = q.store.one("SELECT 1 AS x FROM files f JOIN sessions s ON s.id=f.session_id WHERE f.sha256=? AND f.state='kept' AND s.ip=(SELECT ip FROM sessions WHERE id=?) LIMIT 1", (sha256, self.sid))  # fmt: skip
+        try:
+            if not mine:
+                raise FileNotFoundError
+            for at, data in pieces(q.path(sha256), start, end):
+                self.chunk(number, at, data)
+            if part.size < end:
+                raise FileNotFoundError
+        except (OSError, ConfigError):
+            self.end(part, "refused", "original gone")
+            raise Refused("original gone") from None
+
+    def allow(self, part: Part, end: int, size: int) -> None:
+        """Count `size` bytes sent, and what the file grows by, which costs as much: refuse past a limit."""
+        q, s = self.quarantine, self.quarantine.settings
+        grows = max(0, end - part.size)
+        cost = max(size, grows)
         with q.lock:
             day = q.day(self.unit)
-            part.sent += cost
-            self.tally.bytes += cost
-            day[1] += cost
             why = (
-                "file size" if at + len(data) > s.capture_file_mb * MB
-                else "size per session" if self.tally.bytes > s.capture_session_mb * MB
-                else "size per address" if day[1] > s.capture_ip_mb * MB
+                "file size" if end > s.capture_file_mb * MB
+                else "size per session" if self.tally.bytes + cost > s.capture_session_mb * MB
+                else "size per address" if day[1] + cost > s.capture_ip_mb * MB
                 else "quarantine full" if q.kept + q.held + grows > s.capture_total_mb * MB
                 else ""
             )  # fmt: skip
-            if not why:
+            if why:
+                cost = size  # zeros that were asked for and refused were never sent
+            else:
                 q.held += grows
-                part.size += grows
-        if not why:
-            try:
-                part.handle.seek(HEAD + at - gap)
-                for start in range(at - gap, at, PIECE):
-                    zeros = bytes(min(PIECE, at - start))
-                    part.handle.write(stream(part.key, part.counter, start, zeros))
-                part.handle.write(stream(part.key, part.counter, at, data))
-            except OSError:
-                why = "storage"
+                part.reserved += grows
+            part.sent += cost
+            self.tally.bytes += cost
+            day[1] += cost
         if why:
             self.end(part, "refused", why)
             raise Refused(why)
+
+    def fill(self, part: Part, until: int) -> None:
+        """What was never written before that place: zeros, as on a real disk."""
+        while part.size < until:
+            self.seal(part, part.size, bytes(min(PIECE, until - part.size)))
+
+    @staticmethod
+    def seal(part: Part, at: int, data: bytes) -> None:
+        part.handle.seek(HEAD + at)
+        part.handle.write(stream(part.key, part.counter, at, data))
+        part.size = max(part.size, at + len(data))
         if at == part.follows and part.ordered:
             for digest in part.prints.values():
                 digest.update(data)
@@ -400,7 +505,7 @@ class Intake:
             part.file.unlink(missing_ok=True)
         with q.lock:
             if q.parts.pop(part.file, None):
-                q.held -= part.size
+                q.held -= part.reserved
                 q.note(self.unit, part.sent, 1)
         if state == "refused":
             self.refuse(part.path, part.via, part.size, why)

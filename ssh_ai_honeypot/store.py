@@ -60,6 +60,10 @@ CREATE TABLE IF NOT EXISTS files(
 CREATE INDEX IF NOT EXISTS files_session ON files(session_id);
 CREATE INDEX IF NOT EXISTS files_ts ON files(ts);
 CREATE INDEX IF NOT EXISTS files_sha256 ON files(sha256);
+-- Contents whose session is gone. The quarantine erases what is named here, never what it does not know.
+CREATE TABLE IF NOT EXISTS files_gone(sha256 TEXT PRIMARY KEY, ts REAL NOT NULL);
+CREATE TRIGGER IF NOT EXISTS files_erased AFTER DELETE ON files WHEN OLD.state='kept' AND OLD.sha256 IS NOT NULL
+BEGIN INSERT OR REPLACE INTO files_gone VALUES(OLD.sha256, CAST(strftime('%s','now') AS REAL)); END;
 CREATE TABLE IF NOT EXISTS decisions(
   id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   ts REAL NOT NULL, stage TEXT NOT NULL, command TEXT NOT NULL, allowed INTEGER NOT NULL,
@@ -399,6 +403,7 @@ class Store:
             # Per-IP counters are personal data; global totals are not and stay for the accounts.
             self.db.execute("DELETE FROM spend WHERE scope!='global' AND day<?", (day,))
             self.db.execute("DELETE FROM seen_events WHERE ts<?", (limit,))
+            self.db.execute("DELETE FROM files_gone WHERE ts<?", (limit,))  # their age is enough
             self.db.execute(
                 "DELETE FROM ai_cache WHERE created<?", (now - self.settings.ai_cache_ttl,)
             )

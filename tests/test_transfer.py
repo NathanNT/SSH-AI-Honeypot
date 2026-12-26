@@ -34,7 +34,16 @@ from ssh_ai_honeypot.director.trigger import candidate
 from ssh_ai_honeypot.events import validate
 from ssh_ai_honeypot.ingest import Ingestor
 from ssh_ai_honeypot.persona import Persona
-from ssh_ai_honeypot.quarantine import HEAD, MARK, Intake, Quarantine, Refused, Tally
+from ssh_ai_honeypot.quarantine import (
+    HEAD,
+    MARK,
+    Intake,
+    Quarantine,
+    Refused,
+    Tally,
+    extract,
+    pieces,
+)
 from ssh_ai_honeypot.sanitize import clean_name
 from ssh_ai_honeypot.sensors.native import NativeReader
 from ssh_ai_honeypot.shell import IO, Shell
@@ -52,7 +61,7 @@ def folder(server) -> Path:
 
 
 def left(server) -> list[str]:
-    return sorted(p.name for p in folder(server).iterdir() if p.name != ".gitignore")
+    return sorted(p.name for p in folder(server).iterdir() if not p.name.startswith("."))
 
 
 def rows(server, where="1=1"):
@@ -60,7 +69,7 @@ def rows(server, where="1=1"):
 
 
 def content(server, sha: str) -> bytes:
-    return b"".join(server.quarantine.pieces(server.quarantine.path(sha)))
+    return b"".join(p for _, p in pieces(server.quarantine.path(sha)))
 
 
 def put(sftp, data: bytes, path: str) -> None:
@@ -151,8 +160,6 @@ def test_a_file_changed_and_not_replaced(start):
     sftp.open("/etc/hosts", "r+").close()  # opened, and left alone: nothing was sent
     assert [r["path"] for r in rows(server, "way='in'")] == ["/etc/hostname"]
     assert content(server, digest(before + b"more\n")) == before + b"more\n"
-    with pytest.raises(OSError):
-        sftp.open("/usr/bin/ls", "r+")
     client.close()
 
 
@@ -614,7 +621,7 @@ def test_a_session_erased_during_the_transfer(settings, store):
     intake.chunk(number, 0, b"abc")
     store.delete_session("s1")
     intake.finish(number)
-    assert [p.name for p in quarantine.folder.iterdir()] == [".gitignore"]
+    assert not [p for p in quarantine.folder.iterdir() if not p.name.startswith(".")]
 
 
 # --- walking around
@@ -708,6 +715,12 @@ class Pipe:
     def finish(self, number):
         data = self.open.pop(number)
         return {n: hashlib.new(n, data).hexdigest() for n in ("md5", "sha1", "sha224", "sha256", "sha512")}  # fmt: skip
+
+    def resize(self, number, size):
+        return size < 10**6
+
+    def graft(self, number, sha256, start, end):
+        return True
 
     def drop(self, number):
         self.open.pop(number)
@@ -902,6 +915,114 @@ def test_the_command_line(settings, store, tmp_path, monkeypatch, capsys):
     assert not list(quarantine.folder.glob("*.quarantine"))
 
 
+def sealed(settings, store, data: bytes, sid: str = "s1") -> Path:
+    """A file that a session of this database sent."""
+    quarantine = Quarantine(settings, store)
+    if not store.one("SELECT 1 AS x FROM sessions WHERE id=?", (sid,)):
+        store.open_session(sid, "192.0.2.1", 1)
+    intake = Intake(quarantine, sid, "192.0.2.1", Tally())
+    number = intake.begin("/tmp/x", "sftp")
+    intake.chunk(number, 0, data)
+    return quarantine.path(intake.finish(number)["sha256"])
+
+
+def test_the_wrong_database_erases_nothing(settings, store, tmp_path, monkeypatch, capsys):
+    file = sealed(settings, store, SCRIPT)
+    monkeypatch.setenv("HONEY_DB_PATH", str(tmp_path / "another.db"))
+    monkeypatch.setenv("HONEY_QUARANTINE_DIR", settings.quarantine_dir)
+    for command in (["purge"], ["forget", "192.0.2.1"]):
+        assert main(command) == 2
+        assert "belongs to another database" in capsys.readouterr().err
+        assert file.exists()
+    monkeypatch.setenv("HONEY_DB_PATH", settings.db_path)
+    assert main(["purge"]) == 0 and file.exists()
+
+
+def test_a_server_does_not_start_on_the_files_of_another(settings, store, start, tmp_path):
+    """Two decoys on one folder, or a new database: neither may touch what is there."""
+    file = sealed(settings, store, SCRIPT)
+    with pytest.raises(ConfigError, match="belongs to another database"):
+        start(db_path=str(tmp_path / "new.db"))
+    assert file.exists()
+
+
+def test_a_database_that_knows_less_erases_nothing(settings, store, tmp_path, capsys):
+    """Attached on purpose, or restored from a backup: what it does not know stays until its age settles it."""
+    file = sealed(settings, store, SCRIPT)
+    (file.parent / ".owner").unlink()  # what the message tells to do
+    other = Store(replace(settings, db_path=str(tmp_path / "new.db")))
+    quarantine = Quarantine(replace(settings, db_path=str(tmp_path / "new.db")), other)
+    assert file.exists() and quarantine.unknown == 1 and quarantine.removed == 0
+    with pytest.raises(ConfigError):
+        Quarantine(settings, store)  # there is a new owner
+    os.utime(file, (time.time() - 31 * 86400,) * 2)
+    assert quarantine.sweep() == 1 and not file.exists()
+    other.close()
+
+
+def test_a_backup_put_back_erases_nothing(settings, store, tmp_path):
+    first = sealed(settings, store, b"before")
+    store._compact()
+    shutil.copy(settings.db_path, tmp_path / "backup.db")
+    second = sealed(settings, store, b"after")
+    old = Store(replace(settings, db_path=str(tmp_path / "backup.db")))
+    assert Quarantine(settings, old).unknown == 1 and first.exists() and second.exists()
+    old.delete_session("s1")
+    assert Quarantine(settings, old).removed == 1 and not first.exists() and second.exists()
+    old.close()
+
+
+def test_a_sealed_file_travels_alone(settings, store, tmp_path, monkeypatch):
+    """Copied to the machine where it is studied: no database there, and nothing around it is touched."""
+    files = [sealed(settings, store, data) for data in (SCRIPT, b"another")]
+    away = tmp_path / "usb"
+    shutil.copytree(files[0].parent, away)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HONEY_DB_PATH", str(tmp_path / "nowhere" / "x.db"))
+    monkeypatch.setenv("HONEY_QUARANTINE_DIR", str(away))
+    before = sorted(p.name for p in away.iterdir())
+    assert main(["files", "extract", digest(SCRIPT), "--to", "one.bin", "--yes"]) == 0
+    monkeypatch.setenv("HONEY_QUARANTINE_DIR", str(tmp_path / "none"))
+    assert main(["files", "extract", str(away / files[1].name), "--to", "two.bin", "--yes"]) == 0
+    assert (tmp_path / "one.bin").read_bytes() == SCRIPT
+    assert (tmp_path / "two.bin").read_bytes() == b"another"
+    assert sorted(p.name for p in away.iterdir()) == before
+    assert not (tmp_path / "nowhere").exists() and not (tmp_path / "none").exists()
+
+
+def test_extraction_that_cannot_be_done_says_so(settings, store, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HONEY_QUARANTINE_DIR", settings.quarantine_dir)
+    file = sealed(settings, store, SCRIPT)
+    assert main(["files", "extract", file.stem, "--to", str(tmp_path / "no" / "x"), "--yes"]) == 2
+    assert "cannot be written" in capsys.readouterr().err
+    for problem in (EOFError(), RuntimeError("input(): lost sys.stdin")):
+
+        def closed(prompt, problem=problem):
+            raise problem
+
+        monkeypatch.setattr("builtins.input", closed)
+        assert main(["files", "extract", file.stem, "--to", str(tmp_path / "x")]) == 2
+        assert "--yes" in capsys.readouterr().err
+    assert not (tmp_path / "x").exists()
+
+
+def test_what_a_crash_left_is_erased_even_alone(settings, store, tmp_path, monkeypatch, start):
+    """Nothing sealed, captures off: an unfinished file still goes."""
+    folder = Path(settings.quarantine_dir)
+    monkeypatch.setenv("HONEY_DB_PATH", settings.db_path)
+    monkeypatch.setenv("HONEY_QUARANTINE_DIR", settings.quarantine_dir)
+    for way in ("purge", "server"):
+        folder.mkdir(exist_ok=True)
+        part = folder / ("a" * 32 + ".part")
+        part.write_bytes(b"x")
+        os.utime(part, (1, 1))
+        if way == "purge":
+            assert main(["purge"]) == 0
+        else:
+            start(capture_files=False)
+        assert not part.exists(), way
+
+
 def test_erasing_where_nothing_was_ever_sent(settings, store, tmp_path, monkeypatch):
     """On a console, the folder of the image is there, empty, and cannot be written."""
     monkeypatch.setenv("HONEY_DB_PATH", settings.db_path)
@@ -928,7 +1049,7 @@ def test_a_damaged_file_is_not_extracted(settings, store, tmp_path):
     sealed = quarantine.path("ab" * 32)
     sealed.write_bytes(MARK + bytes(48) + b"something else")
     with pytest.raises(ConfigError, match="damaged"):
-        quarantine.extract("ab" * 32, tmp_path / "out")
+        extract(sealed, tmp_path / "out")
     assert not (tmp_path / "out").exists()
 
 

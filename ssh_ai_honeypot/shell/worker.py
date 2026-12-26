@@ -113,6 +113,12 @@ class Raw:
     def chunk(self, number: int, at: int, data: bytes) -> bool:
         return self.link.ask("chunk", id=number, at=at, data=base64.b64encode(data).decode())["ok"]
 
+    def resize(self, number: int, size: int) -> bool:
+        return self.link.ask("resize", id=number, size=size)["ok"]
+
+    def graft(self, number: int, sha256: str, start: int, end: int) -> bool:
+        return self.link.ask("graft", id=number, sha256=sha256, start=start, end=end)["ok"]
+
     def finish(self, number: int) -> dict | None:
         return self.link.ask("finish", id=number)["prints"]
 

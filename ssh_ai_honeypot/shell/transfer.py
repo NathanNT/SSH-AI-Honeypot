@@ -23,6 +23,7 @@ MAX_READ = MAX_MESSAGE - 1024
 KEPT = 32 * 1024  # bytes shown of a file too large for the invented disk
 MAX_ANSWERS = 128 * 1024  # bytes of answers sent together
 FULL = "No space left on device"
+NEVER = 2**64
 
 
 def text_of(data: bytes) -> str:
@@ -62,58 +63,119 @@ class Stream:
 
 
 class Arriving:
-    """A file being written: to the server for the real bytes, and in the invented machine."""
+    """A file being written: to the server for the real bytes, and in the invented machine.
 
-    def __init__(self, sh, path: str, via: str, size: int | None = None):
+    `base` is what the file already held, when it was opened without being emptied: `scp` does so, writes
+    from the start, then cuts the file at its new size. The old bytes are fetched only if they remain.
+    """
+
+    def __init__(self, sh, path: str, via: str, size: int | None = None, base: bytes | Blob | None = None):  # fmt: skip
         self.sh, self.path, self.via, self.announced = sh, path, via, size
         self.number: int | None = None
-        self.head, self.size, self.failed, self.mtime = bytearray(), 0, False, None
-        self.append, self.before = (
-            False,
-            b"",
-        )  # what a file held, when it is changed and not replaced
+        self.head = bytearray()  # the beginning, for the invented machine
+        self.blind = NEVER  # from there on, `head` is not the real content
+        self.end = 0  # what the server holds of it
+        self.base = b"" if base is None else base
+        self.rest = self.base.size if isinstance(self.base, Blob) else len(self.base)  # its old end
+        self.changed = base is None  # opened, and left as it was: nothing was sent
+        self.failed = self.append = self.readable = False
+        self.mtime: float | None = None
+
+    @property
+    def size(self) -> int:
+        return max(self.end, self.rest)
 
     def begin(self) -> bool:
+        self.changed = True
         if self.number is None and not self.failed:
             self.number = self.sh.raw.begin(self.path, self.via, self.announced)
             self.failed = self.number is None
         return not self.failed
 
-    def write(self, at: int, data: bytes) -> bool:
-        if not data:  # changes nothing, even past the end
-            return not self.failed
-        if self.before:
-            before, self.before = self.before, b""
-            if not self.write(0, before):
-                return False
+    def put(self, at: int, data: bytes) -> bool:
         if not self.begin() or not self.sh.raw.chunk(self.number, at, data):
             self.failed = True
             return False
-        self.size = max(self.size, at + len(data))
-        if at < MAX_FILE_BYTES:
-            piece = data[: MAX_FILE_BYTES - at]
-            if len(self.head) < at:
-                self.head += bytes(at - len(self.head))
-            self.head[at : at + len(piece)] = piece
+        self.end = max(self.end, at + len(data))
+        self.show(at, data)
         return True
 
+    def show(self, at: int, data: bytes) -> None:
+        if at < MAX_FILE_BYTES:
+            piece = data[: MAX_FILE_BYTES - at]
+            self.head += bytes(max(0, at - len(self.head)))
+            self.head[at : at + len(piece)] = piece
+
+    def settle(self) -> bool:
+        """The old content that is still there after what was written."""
+        start, self.rest = self.end, max(self.end, self.rest)
+        if start >= self.rest:
+            return True
+        known = self.base.prints.get("sha256") if isinstance(self.base, Blob) else None
+        if known:  # sent before, and too large to be held here: the server has it
+            if not self.begin() or not self.sh.raw.graft(self.number, known, start, self.rest):
+                self.failed = True
+                return False
+            self.end = self.rest
+            self.show(start, self.base.head[start : self.rest])
+            self.blind = min(self.blind, max(start, len(self.base.head)))
+            return True
+        while self.end < self.rest:
+            if not self.put(self.end, piece_of(self.base, self.end, min(self.rest - self.end, MAX_READ))):  # fmt: skip
+                return False
+        return True
+
+    def write(self, at: int, data: bytes) -> bool:
+        if not data:  # changes nothing, even past the end
+            return not self.failed
+        if at > self.end and not self.settle():
+            return False
+        return self.put(at, data)
+
+    def cut(self, size: int) -> bool:
+        """The file gets this size: shorter, or longer with zeros."""
+        if size == self.size:
+            return not self.failed
+        self.changed = True
+        if size > self.size and not self.settle():
+            return False
+        if size > self.end and size < self.rest:
+            self.rest = size  # some of the old content goes, that nobody had asked for yet
+            return True
+        if not self.begin() or not self.sh.raw.resize(self.number, size):
+            self.failed = True
+            return False
+        self.end, self.rest = size, min(self.rest, size)
+        del self.head[size:]
+        return True
+
+    def read(self, at: int, size: int) -> bytes | None:
+        """What a handle open both ways reads back. None when only the server knows."""
+        size = max(0, min(size, self.size - at))
+        if at >= self.end:
+            return piece_of(self.base, at, size)
+        here = min(size, self.end - at)
+        if at + here > min(self.blind, MAX_FILE_BYTES):
+            return None
+        data = bytes(self.head[at : at + here]).ljust(here, b"\0")
+        return data + (piece_of(self.base, self.end, size - here) if size > here else b"")
+
     def finish(self) -> bool:
-        if self.before:
-            return True  # opened, and left as it was
-        prints = self.sh.raw.finish(self.number) if self.begin() else None
+        if not self.changed:
+            return True
+        prints = self.sh.raw.finish(self.number) if self.settle() and self.begin() else None
         if prints is None:
             self.failed = True
             return False
-        whole = self.size <= MAX_FILE_BYTES
+        whole = self.size <= min(MAX_FILE_BYTES, self.blind)
+        content = bytes(self.head[: self.blind])
+        content = content.ljust(self.size, b"\0") if whole else content[:KEPT]
         names = ("sha256",) if whole else ("sha256", "md5", "sha1", "sha224", "sha512")
         origin = SENT + ":".join(prints[n] for n in names)
-        for most in (
-            len(self.head) if whole else KEPT,
-            512,
-        ):  # less of it when the disk is nearly full
-            part = whole and most >= len(self.head)
+        for most in (len(content), 512):  # less of it when the invented disk is nearly full
+            part = whole and most >= len(content)
             try:
-                self.sh.vfs.write(self.path, text_of(bytes(self.head[:most])), self.sh.user, origin=origin, size=None if part else self.size, binary=not part)  # fmt: skip
+                self.sh.vfs.write(self.path, text_of(content[:most]), self.sh.user, origin=origin, size=None if part else self.size, binary=not part)  # fmt: skip
                 if self.mtime is not None:
                     self.sh.vfs.chattr(self.path, "root", mtime=self.mtime)
                 return True
@@ -343,26 +405,31 @@ class Sftp:
             return NO_FILE
         if node and node.kind == "dir":
             return FAILURE
-        if not flags & (F_WRITE | F_APPEND):
+        if not flags & F_WRITE:
             content = content_of(self.sh, path)
             size = content.size if isinstance(content, Blob) else len(content)
             return self.hold(number, Taking(path, content, size))
-        before = b""
         if node and not flags & F_EMPTY and node.length:
-            before = content_of(self.sh, path)
-            if isinstance(before, Blob):
-                return FAILURE  # only its beginning is known here
-            if not self.vfs.allowed(node, self.sh.user, 2):
-                return DENIED
-            made = Arriving(self.sh, path, "sftp")
-            made.before, made.size = before, len(before)
+            made = self.reopen(path, node)
         else:
             made = open_for_writing(self.sh, path, wanted.get("mode", 0o666), "sftp")
-        made.append = bool(flags & F_APPEND)
+        made.append, made.readable = bool(flags & F_APPEND), bool(flags & F_READ)
         return self.hold(number, made)
 
+    def reopen(self, path: str, node: Node) -> Arriving:
+        """A file that keeps what it holds, until something is written over it."""
+        if node.kind != "file":
+            raise VfsError("Is a directory")
+        if not self.vfs.allowed(node, self.sh.user, 2):
+            raise VfsError("Permission denied")
+        found = self.sh.open(path, private=False, user="root")
+        return Arriving(self.sh, path, "sftp", base=found if isinstance(found, Blob) else to_bytes(found))  # fmt: skip
+
     def close(self, number: int, m: Reader) -> int:
-        name, what = self.held(m, (Taking, Listing, Arriving))
+        try:
+            name, what = self.held(m, (Taking, Listing, Arriving))
+        except VfsError:
+            return NO_FILE  # as OpenSSH says for a handle that it never gave
         del self.handles[name]
         if isinstance(what, Arriving):
             return OK if what.finish() else FAILURE
@@ -371,8 +438,20 @@ class Sftp:
         return OK
 
     def read(self, number: int, m: Reader) -> int | None:
-        _, what = self.held(m, Taking)
+        _, what = self.held(m, (Taking, Arriving))
         at, size = m.u64(), min(m.u32(), MAX_READ)
+        if not size:  # "weird, but not strictly disallowed", says OpenSSH
+            self.reply(DATA, number, packed(b""))
+            return None
+        if isinstance(what, Arriving):
+            if not what.readable:
+                return NO_FILE  # what OpenSSH makes of "Bad file descriptor"
+            data = what.read(at, size) if at < what.size else b""
+            if data is None:
+                return FAILURE
+            if data:
+                self.reply(DATA, number, packed(data))
+            return None if data else EOF
         data = piece_of(what.content, at, size) if at < what.size else b""
         if not data:
             return EOF
@@ -386,11 +465,19 @@ class Sftp:
         return OK if what.write(what.size if what.append else at, data) else FAILURE
 
     # --- entries
+    def growing(self, path: str) -> int | None:
+        """The size of a file that is still being written on this channel."""
+        real = self.vfs.resolve(path)
+        return next((h.size for h in self.handles.values() if isinstance(h, Arriving) and h.path == real), None)  # fmt: skip
+
     def stat(self, number: int, m: Reader) -> None:
-        self.reply(ATTRS, number, self.attributes(self.node(self.path(m.path()))))
+        path = self.path(m.path())
+        self.reply(ATTRS, number, self.attributes(self.node(path), self.growing(path)))
 
     def lstat(self, number: int, m: Reader) -> None:
-        self.reply(ATTRS, number, self.attributes(self.node(self.path(m.path()), False)))
+        path = self.path(m.path())
+        node = self.node(path, False)
+        self.reply(ATTRS, number, self.attributes(node, self.growing(path) if node.kind == "file" else None))  # fmt: skip
 
     def fstat(self, number: int, m: Reader) -> None:
         _, what = self.held(m, (Taking, Listing, Arriving))
@@ -399,6 +486,14 @@ class Sftp:
 
     def change(self, path: str, wanted: dict[str, int], arriving: Arriving | None = None) -> int:
         node, new = self.node(path), {}
+        if "size" in wanted:
+            if arriving is None:  # by its name: as if it was opened, cut and closed
+                path = self.vfs.resolve(path)
+                made = self.reopen(path, node)
+                if not made.cut(wanted["size"]) or not made.finish():
+                    return FAILURE
+            elif not arriving.cut(wanted["size"]):
+                return FAILURE
         if "mode" in wanted:
             new["mode"] = wanted["mode"] & 0o7777
         if "mtime" in wanted:
@@ -408,11 +503,6 @@ class Sftp:
                 return DENIED
             new["owner"] = name_of(self.sh, wanted["uid"], "/etc/passwd")
             new["group"] = name_of(self.sh, wanted["gid"], "/etc/group")
-        if "size" in wanted and arriving is None and wanted["size"] != node.length:
-            if node.kind != "file" or node.binary or wanted["size"] > MAX_FILE_BYTES:
-                return FAILURE
-            data = to_bytes(node.content)[: wanted["size"]].ljust(wanted["size"], b"\0")
-            self.vfs.write(path, text_of(data), self.sh.user, origin=node.origin)
         if new:
             self.vfs.chattr(path, self.sh.user, **new)
         if arriving and "mtime" in new:

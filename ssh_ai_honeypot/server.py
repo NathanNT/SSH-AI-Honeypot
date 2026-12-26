@@ -710,6 +710,8 @@ def serve(settings: Settings) -> None:
     print(f"  models: {names or 'none (local emulation and fallback errors only)'}")
     print(f"  shell: {settings.shell_workers} processes at most, {settings.shell_workers_per_ip} per address, {settings.shell_worker_mb} MB each")  # fmt: skip
     print(f"  files sent by visitors: {f'kept in {settings.quarantine_dir}' if settings.capture_files else 'refused'}")  # fmt: skip
+    if server.quarantine and server.quarantine.unknown:
+        print(f"  {server.quarantine.unknown} sealed files unknown to this database: left there, until they are {settings.retention_days} days old")  # fmt: skip
     print(f"  sandbox: {sandbox.backend.name if sandbox else 'off'}")
     print(f"  retention: {settings.retention_days} days, database {store.path}")
     for name in ("SIGINT", "SIGTERM"):
