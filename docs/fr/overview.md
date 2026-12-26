@@ -16,15 +16,15 @@ fichiers créés pendant une visite sont encore là à la suivante, pendant une 
 Chaque ligne passe par trois niveaux, dans cet ordre.
 
 1. **Émulation locale.** Une grammaire de shell (tubes, `;`, `&&`, `||`, redirections, boucles,
-   documents en ligne, `$(...)`) et quelque 370 commandes agissent sur une machine en mémoire,
+   documents en ligne, `$(...)`) et 368 commandes agissent sur une machine en mémoire,
    dont `systemctl`, `apt`, `git`, `lsblk` ou un court `python3 -c`. La réponse
    prend quelques millisecondes et ne coûte rien.
 2. **Cache.** La même commande dans la même situation reçoit la même réponse, pendant 24 heures.
-3. **Modèle.** Pour un programme installé que l'émulation ne couvre pas (`ps` avec des colonnes au
-   choix, `journalctl` avec une date, un script), un modèle de langage écrit la sortie, affichée à mesure qu'elle arrive.
+3. **Modèle.** Pour un programme installé que l'émulation ne couvre pas (`journalctl` avec une
+   date, `openssl ciphers`, un script plus long), un modèle de langage écrit la sortie, affichée à mesure qu'elle arrive.
 
-Si aucun modèle ne répond à temps, le visiteur reçoit une erreur de shell ordinaire, par exemple un
-verrou tenu par un autre `apt`. Le programme fonctionne sans aucune clé : le troisième niveau se termine
+Si aucun modèle ne répond à temps, le visiteur reçoit une panne ordinaire, par exemple
+`Segmentation fault`. Le programme fonctionne sans aucune clé : le troisième niveau se termine
 alors toujours ainsi.
 
 Un mot qui n'est pas un programme installé reçoit `command not found` sans atteindre le modèle. Les

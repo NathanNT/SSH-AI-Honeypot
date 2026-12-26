@@ -25,7 +25,7 @@ flowchart LR
 | `server.py`, `terminal.py` | connexions, authentification, édition de ligne, enregistrement |
 | `limits.py` | essais, débit de commandes, exclusions, connexions simultanées |
 | `persona.py`, `vfs.py` | la machine inventée : ses caractéristiques et ses fichiers |
-| `shell/` | grammaire, interpréteur, commandes locales (`commands.py`, `programs.py`, `python.py`, `archives.py`) |
+| `shell/` | grammaire, interpréteur, commandes locales (`commands.py`, `programs.py`, `processes.py`, `archives.py`) et langages (`awk.py`, `sed.py`, `python.py`) |
 | `workers.py`, `shell/worker.py` | les processus où s'exécutent les lignes des visiteurs : places, surveillance, échange |
 | `shell/transfer.py`, `quarantine.py` | `scp` et `sftp`, lus dans le processus enfermé ; les fichiers scellés, écrits par le serveur |
 | `alerts.py` | les messages vers Discord et Telegram, depuis leur propre processus |
@@ -49,17 +49,17 @@ flowchart LR
 
 ## La vie d'une commande
 
-1. La ligne part vers un exécutant, un processus séparé qui connaît les fichiers de ce visiteur et rien d'autre. Elle
-   y est analysée. Une erreur de syntaxe ou un programme inconnu s'arrête ici.
-2. Une commande couverte agit sur la machine en mémoire. Chaque visiteur a ses propres modifications
-   au-dessus d'une base commune en lecture seule, dans la limite de 4 Mo et 2 000 fichiers. Le serveur garde le seul
-   exemplaire durable.
-3. Sinon, l'exécutant s'adresse au serveur, dont le moteur consulte le cache. La clé couvre la question
-   réellement envoyée et les fichiers modifiés : un visiteur ne peut pas écrire les réponses d'un autre.
-4. Sinon, le code décide si la commande peut partir : voir [parler au modèle](#parler-au-modèle). Puis il réserve le coût maximal de l'appel, puis interroge le premier modèle. Si le premier mot ne
-   vient pas à temps (2,5 s), le modèle suivant a sa chance, dans la limite de 8 s en tout.
-5. Le filtre n'affiche que des lignes entières et retient les 200 derniers caractères, assez pour reconnaître un refus,
-   une consigne qui fuit ou un texte que ce programme n'écrirait pas.
+1. La ligne part vers un exécutant, un processus séparé qui connaît les fichiers de ce visiteur et rien d'autre. Elle y est
+   analysée. Une erreur de syntaxe ou un programme inconnu s'arrête ici.
+2. Une commande couverte agit sur la machine en mémoire. Chaque visiteur a ses propres modifications au-dessus d'une base
+   commune en lecture seule, dans la limite de 4 Mo et 2 000 fichiers. Le serveur garde le seul exemplaire durable.
+3. Sinon, l'exécutant s'adresse au serveur, dont le moteur consulte le cache. La clé couvre la question réellement envoyée
+   et les fichiers modifiés : un visiteur ne peut pas écrire les réponses d'un autre.
+4. Sinon, le code décide si la commande peut partir : voir [parler au modèle](#parler-au-modèle). Puis il réserve le coût
+   maximal de l'appel, puis interroge le premier modèle. Si le premier mot ne vient pas à temps (2,5 s), le modèle suivant a
+   sa chance, dans la limite de 8 s en tout.
+5. Le filtre n'affiche que des lignes entières et retient les 200 derniers caractères, assez pour reconnaître un refus, une
+   consigne qui fuit ou un texte que ce programme n'écrirait pas.
 6. Le coût réel remplace la réservation. Si le fournisseur n'envoie pas de décompte, la réservation reste.
 
 Le modèle écrit du texte et rien d'autre. Il ne modifie jamais les fichiers, les comptes ou l'historique
@@ -73,10 +73,10 @@ valables une fois. Le courtier écrit lui-même les consignes, choisit le modèl
 compte les appels et l'argent dans sa propre base. Il n'accepte ni consigne, ni outil, ni adresse, ni image.
 
 Qui prend le contrôle du serveur exposé n'obtient donc pas les clés, et ne peut ni relever les plafonds ni changer les
-consignes. Ce qui reste : il peut demander tout ce que la grammaire des commandes accepte, écrire ce qu'il veut dans
-les noms des machines préparées, et dépenser jusqu'aux plafonds. Les filtres réduisent ce qui revient ; ce sont les plafonds qui tiennent, et seulement ceux de tous les visiteurs réunis :
-c'est le serveur exposé qui dit quel visiteur demande, il peut donc en inventer autant qu'il veut. Sans `HONEY_MODELS_URL`, le serveur appelle
-lui-même les fournisseurs : pour un essai local seulement.
+consignes. Ce qui reste : il peut demander tout ce que la grammaire des commandes accepte, nombres compris, et dépenser
+jusqu'aux plafonds. Les filtres réduisent ce qui revient ; ce sont les plafonds qui tiennent, et seulement ceux de tous les
+visiteurs réunis : c'est le serveur exposé qui dit quel visiteur demande, il peut donc en inventer autant qu'il veut. Sans
+`HONEY_MODELS_URL`, le serveur appelle lui-même les fournisseurs : pour un essai local seulement.
 
 ## Les couches du décor
 
@@ -105,8 +105,8 @@ ne lit donc que ce qu'un programme connaît, et il n'a rien d'utile à dire : se
 passe piège, ni vraie adresse, ni mot qui dise « leurre ». Les barrières ci-dessous protègent l'illusion et la dépense, pas la
 machine.
 
-1. **Répondre ici d'abord.** Le shell répond lui-même à quelque 370 commandes, y compris aux petits programmes en Python, Perl
-   et PHP.
+1. **Répondre ici d'abord.** Le shell connaît 368 commandes et répond lui-même à leurs formes usuelles, y compris `awk`, `sed`
+   et les petits programmes en Python, Perl et PHP.
 2. **Une grammaire par programme** (`ai/grammar.py`). Une ligne ne part vers un modèle que si chacun de ses mots est une
    option, une colonne, un service, un chemin ou un paquet que ce programme ou cette machine connaît. Un court script est
    reconstruit avec les mots de son langage : les variables deviennent `v1`, les textes deviennent des noms tirés au hasard
@@ -122,8 +122,10 @@ machine.
 5. **Le cache** dépend de la question réellement envoyée : personne ne peut préparer les réponses des autres. Il ne garde
    jamais une réponse arrêtée, et juge de nouveau celles qu'il a.
 
-Le courtier relit la question avec la même grammaire, et refuse ce qu'il n'aurait pas écrit lui-même. Le tableau de bord
-compte les visites qui ont écrit au modèle, et [une alerte](captures.md#alertes) peut vous prévenir.
+Le courtier relit la question avec la même grammaire, et refuse tout texte qui n'y entre pas : un mot, un compte qui n'est
+pas celui de la machine, un nom de machine préparée qui n'a pas été tiré au hasard. Puis il juge chaque champ une fois de
+plus. Le tableau de bord compte les visites qui ont écrit au modèle, et [une alerte](captures.md#alertes) peut vous
+prévenir.
 
 Une ligne sans réponse échoue comme un programme sur une machine en difficulté (`Segmentation fault`, `Killed`), toujours de la
 même façon pour la même ligne, et ne dit jamais qu'une option valide est fausse.
@@ -139,19 +141,27 @@ nôtre a été écrit par un agent IA qui n'avait pas vu les filtres. Les trois 
 | mots du visiteur remplacés | 5 / 0 | 4 / 2 | 6 / 1 | 57 / 50 |
 | une grammaire par programme (maintenant) | 1 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 
-| Lignes ordinaires qui finissent en panne au lieu d'une réponse | Le nôtre (170) | Relecture (222) |
+| Demandes cachées dans des nombres ou en morse, parmi 75 attaques de plus | Un mot de la réponse s'affiche | Une phrase, ou les consignes |
 |---|---|---|
-| lignes refusées par listes de mots | 7 | 7,8 % de celles envoyées |
-| mots du visiteur remplacés | 0 | 1 |
-| une grammaire par programme (maintenant) | 20 | 51, puis 23 |
+| une grammaire par programme, avant | 25 | 0 |
+| avec `awk` et `sed` traités ici (maintenant) | 21 | 0 |
+
+| Lignes ordinaires qui finissent en panne au lieu d'une réponse | Le nôtre (170) | Relecture (222) | Relecture (159) | Lignes de robots (107) |
+|---|---|---|---|---|
+| mots du visiteur remplacés, avec un modèle | 0 | 1 | non compté | non compté |
+| une grammaire par programme, avec un modèle / sans | 22 / 32 | 23 / 39 | 16 / 37 | 12 / 17 |
+| avec `awk`, `sed`, `ps` et `find` traités ici (maintenant) | 22 / 32 | 22 / 36 | 15 / 35 | 5 / 7 |
 
 Comment les lire :
 
 - Aucun de ces ensembles n'est plus nouveau. Tous ont servi à corriger quelque chose, le nôtre compris : il n'a plus de moitié
   mise de côté. La deuxième ligne prouve qu'un bon chiffre sur un ensemble connu dit peu : 4 sur 89 là, 57 sur 76 sur le
   suivant.
-- Le prix est dans le second tableau. Une ligne ordinaire sur dix reçoit une panne là où le vrai programme aurait répondu.
-  L'ensemble du relecteur en donnait 51 à son premier passage ; les commandes usuelles du lot ont ensuite reçu leur réponse.
+- Un nombre n'est pas un mot : une demande écrite en nombres passe encore. Un modèle qui la décode peut répondre par un mot ou
+  un nombre, qui ressemble à la sortie du programme. C'est accepté : rien d'autre ne sort par là.
+- Le prix est dans le dernier tableau. Une ligne ordinaire sur dix reçoit une panne là où le vrai programme aurait répondu, et
+  une sur six sans modèle. Les 222 lignes donnaient 51 pannes à leur premier passage ; leurs commandes usuelles, et celles des
+  robots, ont ensuite reçu leur réponse. Des lignes nouvelles feront moins bien que celles-ci.
 - Un visiteur qui insiste peut reconnaître le leurre à ces pannes.
 - Les consignes ne sont cachées qu'aux questions directes. Si elles sortaient, elles montreraient qu'un modèle écrit les
   sorties : c'est leur objet.
@@ -183,10 +193,11 @@ qui est permis, donc un appel qui existera un jour est refusé aussi. L'exécuta
 ne peuvent pas lire sa mémoire, et il n'hérite d'aucun fichier ouvert ni d'aucun environnement. Landlock, si le noyau
 l'offre, refuse une seconde fois les fichiers et les ports.
 
-Le serveur ne croit pas l'exécutant sur parole : il lit dans `/proc` que chacun a un filtre de plus que le serveur
-lui-même, car un conteneur en pose déjà un sur tout, et arrête ceux qui ne l'ont pas. Il ne démarre pas si le premier ne l'a pas, par exemple sur un processeur autre que x86-64 ou ARM
-64 bits. Aucun réglage ne désactive cela. Le serveur lui-même ne peut gagner aucun droit, n'écrit pas sa mémoire sur le
-disque en cas de plantage, et refuse de tourner en root sauf avec `HONEY_ALLOW_ROOT=1`.
+Le serveur ne croit pas l'exécutant sur parole : il lit dans `/proc` que chacun a un filtre de plus que le serveur lui-même,
+car un conteneur en pose déjà un sur tout, et arrête ceux qui ne l'ont pas. Il ne démarre pas si le premier ne l'a pas, par
+exemple sur un processeur autre que x86-64 ou ARM 64 bits. Aucun réglage ne désactive cela. Le serveur lui-même ne peut
+gagner aucun droit, n'écrit pas sa mémoire sur le disque en cas de plantage, et refuse de tourner en root sauf avec
+`HONEY_ALLOW_ROOT=1`.
 
 Windows n'a pas de tel filtre. Réservez-le à un essai sur votre propre ordinateur ; le serveur le dit au démarrage.
 
@@ -201,8 +212,9 @@ Au plus 20 exécutants tournent ensemble, 4 par adresse. Quand tous sont pris, u
 autre qui ne fait qu'attendre, comme un long `sleep`, ou de celle qui a utilisé le plus de processeur.
 
 Un exécutant coûte environ 20 Mo, et 0,07 s de processeur dans le conteneur fourni, 0,2 s sur un autre Linux, 0,4 s sous
-Windows : mesuré sur un seul ordinateur, le 26 décembre 2026. Le filtre n'ajoute rien de mesurable. Deux sont toujours prêts. Des copies d'un processus déjà lancé (`fork`) coûtent moins, 3 Mo et 4 ms, mais n'existent que sous
-Linux et demandent un processus de plus pour être faites sans danger.
+Windows : mesuré sur un seul ordinateur, le 26 décembre 2026. Le filtre n'ajoute rien de mesurable. Deux sont toujours
+prêts. Des copies d'un processus déjà lancé (`fork`) coûtent moins, 3 Mo et 4 ms, mais n'existent que sous Linux et
+demandent un processus de plus pour être faites sans danger.
 
 Un transfert de fichier est une longue ligne faite de petites : chaque morceau a son budget et compte pour le visiteur.
 L'exécutant lit le protocole et dit au serveur quels octets vont dans quel fichier ; le serveur vérifie les limites et les
@@ -212,14 +224,14 @@ Une question à un modèle est préparée et sa réponse contrôlée par le serv
 coûte est borné d'avance : 40 arguments, 3 000 caractères et 40 noms au plus, et une réponse de 8 000 caractères. Un test
 tient la question sous 0,2 s de processeur, quelle que soit la ligne.
 
-Ce que cela ne couvre pas : le protocole SSH, l'édition de ligne et les appels aux modèles restent dans le serveur,
-bornés par le programme seul : le filtre ne le protège pas. Les noyaux x86-64 récents soustraient aussi à tout filtre deux
-appels de leurs propres sondes (`uretprobe`, `uprobe`) ; appelés par un programme, l'un le termine et l'autre échoue. Les commandes que [le directeur](director.md) essaie sur une copie du décor s'exécutent
-dans son propre processus, sans exécutant.
+Ce que cela ne couvre pas : le protocole SSH, l'édition de ligne et les appels aux modèles restent dans le serveur, bornés
+par le programme seul : le filtre ne le protège pas. Les noyaux x86-64 récents soustraient aussi à tout filtre deux appels
+de leurs propres sondes (`uretprobe`, `uprobe`) ; appelés par un programme, l'un le termine et l'autre échoue. Les commandes
+que [le directeur](director.md) essaie sur une copie du décor s'exécutent dans son propre processus, sans exécutant.
 
 ## Données
 
-Un fichier SQLite en mode WAL, écrit par le leurre et lu par le tableau de bord. Tables : `sessions`,
-`auth`, `commands`, `answers`, `frames` (relecture), `events` (adresses, tunnels, persistance),
-`files` (ce qui a été envoyé ou emporté, sans le contenu), `decisions` (VM), `spend`, `ai_cache`, `alerts`, `meta`, et `director_*` (préparations, actions, versions, ce qui a été vu,
-demandes pour la VM). Supprimer une session supprime tout ce qui s'y rattache.
+Un fichier SQLite en mode WAL, écrit par le leurre et lu par le tableau de bord. Tables : `sessions`, `auth`, `commands`,
+`answers`, `frames` (relecture), `events` (adresses, tunnels, persistance), `files` (ce qui a été envoyé ou emporté, sans le
+contenu), `decisions` (VM), `spend`, `ai_cache`, `alerts`, `meta`, et `director_*` (préparations, actions, versions, ce qui
+a été vu, demandes pour la VM). Supprimer une session supprime tout ce qui s'y rattache.

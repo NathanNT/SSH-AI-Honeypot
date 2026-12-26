@@ -65,3 +65,17 @@ def test_commands_are_documented():
     for lang in ("en", "fr"):
         text = (ROOT / "docs" / lang / "install.md").read_text("utf-8")
         assert all(f"`{name}" in text for name in actions)
+
+
+@pytest.mark.parametrize("lang", ["en", "fr"])
+def test_the_number_of_commands_is_exact(lang):
+    from ssh_ai_honeypot.shell import (  # noqa: F401
+        archives,
+        programs,
+        transfer,
+    )
+    from ssh_ai_honeypot.shell.commands import COMMANDS
+
+    for page in ("overview.md", "architecture.md"):
+        text = (ROOT / "docs" / lang / page).read_text("utf-8")
+        assert re.findall(r"(\d{3}) comm", text) == [str(len(COMMANDS))], page
