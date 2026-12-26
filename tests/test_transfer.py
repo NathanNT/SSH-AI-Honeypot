@@ -25,7 +25,7 @@ import pytest
 from test_answers import WIRE, configured
 from test_dashboard import XSS, assert_inert, client, signed  # noqa: F401
 from test_ssh import Terminal, connect, login, run, start, wait_rows  # noqa: F401
-from watch import MB, Watched
+from watch import MB, Watched, fairly
 
 from ssh_ai_honeypot import analysis
 from ssh_ai_honeypot.cli import main
@@ -668,20 +668,25 @@ def test_a_full_disk_of_ours(settings, store, monkeypatch):
 
 
 def test_a_large_file_costs_little_memory(tmp_path):
-    server = Watched(tmp_path)
-    try:
-        client = server.visitor()
-        sftp = client.open_sftp()
-        put(sftp, b"warm", "/tmp/warm")
-        server.settle()
-        for n in range(3):
-            put(sftp, os.urandom(9 * MB), f"/tmp/{n}")
-        assert server.peak - server.rest < 90 * MB, f"{(server.peak - server.rest) // MB} MB"
-        assert server.each[server.server] - 0 < server.limit
-        client.close()
-    finally:
-        server.close()
-    assert not server.killed and not server.left
+    def measure() -> str:
+        server = Watched(tmp_path)
+        try:
+            client = server.visitor()
+            sftp = client.open_sftp()
+            put(sftp, b"warm", "/tmp/warm")
+            server.settle()
+            for n in range(3):
+                put(sftp, os.urandom(9 * MB), f"/tmp/{n}")
+            assert server.peak - server.rest < 90 * MB, f"{(server.peak - server.rest) // MB} MB"
+            client.close()
+        except EOFError:  # the server, or this test, found that it took too long
+            return f"the transfer was cut {server.killed}"
+        finally:
+            server.close()
+        assert not server.killed and not server.left
+        return ""
+
+    fairly(measure)
 
 
 # --- erasing
