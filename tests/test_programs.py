@@ -212,3 +212,10 @@ def test_the_packages_agree_with_the_machine(sh):
     assert INSTALLED["nginx"][0].startswith("1.22.1") and "1.22.1" in sh("nginx -v")
     assert INSTALLED["python3"][0].startswith("3.11.2")
     assert "6.1.0-40-amd64" in sh("uname -r") and "linux-image-6.1.0-40-amd64" in INSTALLED
+
+
+def test_a_real_option_is_not_called_invalid(sh):
+    for line in ("systemctl show nginx -p MainPID", "systemctl --property=Id show ssh", "systemctl status nginx -o cat"):  # fmt: skip
+        assert sh(line) == "<model>\n", line
+    assert "unrecognized option '--poem'" in sh("systemctl --poem status nginx")
+    assert "invalid option -- 'z'" in sh("systemctl -z")

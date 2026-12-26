@@ -179,8 +179,10 @@ def systemctl(sh, argv, io):
     options = [a for a in argv[1:] if a.startswith("-")]
     verb, *names = [a for a in argv[1:] if not a.startswith("-")] or ["list-units"]
     state = Units(sh)
-    if any(not re.fullmatch(r"--(?:type|state|no-pager|no-legend|all|now|quiet|full|lines|failed|plain|user|system|runtime|force)(?:=[\w,.-]{1,40})?|-[alqnft]", o) for o in options):  # fmt: skip
-        return fail(io, bad_option("systemctl", [argv[0], *options], "alqnft", ("type",)) or "")
+    handled = r"--(?:type|state|no-pager|no-legend|all|now|quiet|full|lines|failed|plain|user|system|runtime|force)(?:=[\w,.-]{1,40})?|-[alqnft]"
+    if any(not re.fullmatch(handled, o) for o in options):  # the others exist too, or are refused
+        wrong = bad_option("systemctl", [argv[0], *options], "p:o:H:M:s:t:n:P:laqfriTh", ("property=", "output=", "host=", "machine=", "signal=", "value", "json=", "help", "version", "type=", "state=", "lines=", "no-pager", "no-legend", "no-reload", "no-block", "no-wall", "no-ask-password", "all", "recursive", "reverse", "after", "before", "with-dependencies", "job-mode=", "show-types", "now", "quiet", "wait", "full", "failed", "plain", "user", "system", "global", "runtime", "force", "root=", "image=", "preset-mode=", "kill-whom=", "what=", "legend=", "timestamp=", "check-inhibitors=", "dry-run", "firmware-setup", "boot-loader-menu=", "message=", "mkdir", "read-only", "marked", "drop-in="))  # fmt: skip
+        return fail(io, wrong) if wrong else DELEGATE
     if verb in ("list-units", "list-unit-files") or "--failed" in options:
         if "--failed" in options or "failed" in "".join(options):
             return say(io, "  UNIT LOAD ACTIVE SUB DESCRIPTION\n0 loaded units listed.\n")
