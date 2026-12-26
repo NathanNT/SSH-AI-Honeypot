@@ -1,0 +1,155 @@
+"""`check-prod`: a sound place passes, and each defect, alone, makes it fail."""
+
+import sys
+
+import pytest
+
+from ssh_ai_honeypot import prodcheck
+from ssh_ai_honeypot.config import ConfigError, Settings
+
+STATUS = "Name:\tx\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n"  # fmt: skip
+MOUNTS = """1 0 0:30 / / ro,relatime - overlay overlay rw
+2 1 0:31 / /proc rw - proc proc rw
+3 1 0:32 / /dev rw - tmpfs tmpfs rw
+4 1 0:33 / /tmp rw - tmpfs tmpfs rw
+5 1 8:1 /v/data /data rw - ext4 /dev/sda1 rw
+6 1 8:1 /v/hosts /etc/hosts rw - ext4 /dev/sda1 rw
+"""
+HEAD = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+NEAR = "eth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"
+FAR = "eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n"
+SIX = "00000000000000000000000000000000 00 00000000000000000000000000000000 00 {} 00000400 00000001 00000000 00000003 {}\n"  # fmt: skip
+TRIE = "     |-- 127.0.0.1\n        /32 host LOCAL\n     |-- 172.17.0.2\n        /32 host LOCAL\n     |-- 172.17.255.255\n        /32 link BROADCAST\n"  # fmt: skip
+LIMITS = "Limit                     Soft Limit           Hard Limit           Units\nMax open files            {}              1048576              files\n"  # fmt: skip
+ENV = {"HONEY_STORE_PASSWORDS": "hash", "HONEY_RETENTION_DAYS": "30", "HONEY_HOSTNAME": "mail3", "HONEY_DOMAIN": "corp.example", "HONEY_FAKE_PRIVATE_IP": "10.9.8.7", "HONEY_DB_PATH": "/data/x.db", "HONEY_HOSTKEY_DIR": "/data/keys", "HONEY_QUARANTINE_DIR": "/data/q", "GPG_KEY": "of the image", "HONEY_AI_MAX_OUTPUT_TOKENS": "700"}  # fmt: skip
+GOOD = {"Seccomp": "2", "NoNewPrivs": "1"}
+
+
+@pytest.fixture
+def place(tmp_path, monkeypatch):
+    monkeypatch.setattr(prodcheck.os.path, "abspath", lambda p: str(p))
+
+    def make(env=None, files=None, **changes):
+        given = {k: v for k, v in {**ENV, **(env or {})}.items() if v is not None}
+        everything = {
+            "proc/self/status": STATUS, "proc/self/mountinfo": MOUNTS, "proc/self/cgroup": "0::/\n",
+            "proc/net/route": HEAD + NEAR, "proc/net/if_inet6": "", "proc/net/ipv6_route": SIX.format("ffffffff", "lo"), "proc/net/fib_trie": TRIE,
+            "proc/self/limits": LIMITS.format(1048576), "sys/fs/cgroup/memory.max": str(1 << 30), "sys/fs/cgroup/pids.max": "600", **(files or {}),
+        }  # fmt: skip
+        for name, text in everything.items():
+            if text is not None:
+                path = tmp_path / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, "utf-8")
+        options = {"root": tmp_path, "env": given, "platform": "linux", "uid": 1000, "settings": Settings.from_env(given), "connect": lambda h, p: False, "answers": lambda h, p: "", "workers": lambda s: [GOOD, GOOD], "writable": lambda p: p == "/data", "library": lambda: "5.1.0"}  # fmt: skip
+        return prodcheck.Place(**{**options, **changes})
+
+    return make
+
+
+def wrong(place) -> dict[str, str]:
+    return {name: why for name, why, _todo in prodcheck.inspect(place) if why}
+
+
+def test_a_sound_place_passes(place, capsys):
+    p = place({"HONEY_MODELS_SECRET": "x" * 30, "HONEY_WORLD_SEED": ""})
+    assert wrong(p) == {}
+    assert prodcheck.run(p.settings, p) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == len(prodcheck.CHECKS) + 1 and all(x.startswith("ok ") for x in lines[:-1])
+
+
+def broken_library():
+    raise RuntimeError
+
+
+@pytest.mark.parametrize(
+    ("point", "change"),
+    [
+        ("account", {"uid": 0}),
+        ("account", {"env": {"HONEY_ALLOW_ROOT": "1"}}),
+        ("account", {"files": {"proc/self/status": STATUS.replace("CapEff:\t0000000000000000", "CapEff:\t0000000000000400")}}),
+        ("account", {"files": {"proc/self/status": STATUS.replace("NoNewPrivs:\t1", "NoNewPrivs:\t0")}}),
+        ("workers", {"workers": lambda s: [GOOD, {"Seccomp": "0", "NoNewPrivs": "1"}]}),
+        ("workers", {"workers": lambda s: [GOOD]}),
+        ("disk", {"files": {"proc/self/mountinfo": MOUNTS.replace("/ / ro,", "/ / rw,")}}),
+        ("disk", {"files": {"proc/self/mountinfo": MOUNTS + "7 1 8:1 /home /srv rw - ext4 /dev/sda1 rw\n"}, "writable": lambda p: p in ("/data", "/srv")}),
+        ("disk", {"files": {"proc/self/mountinfo": MOUNTS.replace(" / / ", " / /else ")}}),
+        ("disk", {"writable": lambda p: True}),
+        ("disk", {"files": {"run/docker.sock": ""}}),
+        ("keys", {"env": {"OPENAI_API_KEY": "sk-x"}}),
+        ("keys", {"env": {"HONEY_DASH_PASSWORD_HASH": "x"}}),
+        ("keys", {"env": {"HONEY_ALERTS_DISCORD_WEBHOOK": "https://discord.com/api/webhooks/123456/" + "x" * 30}}),
+        ("keys", {"env": {"AWS_REGION": "x"}}),
+        ("keys", {"files": {"root/.ssh/id": "x"}}),
+        ("no way out", {"files": {"proc/net/route": HEAD + NEAR + FAR}}),
+        ("no way out", {"files": {"proc/net/ipv6_route": SIX.format("00000400", "eth0")}}),
+        ("no way out", {"env": {"HONEY_CHECK_TARGET": "192.0.2.9:80"}, "answers": lambda h, p: "open" if (h, p) == ("192.0.2.9", 80) else ""}),
+        ("no way out", {"env": {"HONEY_CHECK_TARGET": "192.0.2.8:80, [2001:db8::1]:80"}, "answers": lambda h, p: "refused" if h == "2001:db8::1" else ""}),
+        ("choices", {"env": {"HONEY_STORE_PASSWORDS": None}}),
+        ("choices", {"env": {"HONEY_RETENTION_DAYS": None}}),
+        ("dashboard", {"env": {"HONEY_DASH_HOST": "0.0.0.0"}}),
+        ("dashboard", {"connect": lambda h, p: (h, p) == ("172.17.0.2", 8787)}),
+        ("dashboard", {"connect": lambda h, p: h == "dashboard"}),
+        ("identity", {"env": {"HONEY_HOSTNAME": None}}),
+        ("identity", {"env": {"HONEY_WORLD_SEED": "x" * 40}}),
+        ("limits", {"files": {"sys/fs/cgroup/memory.max": "max"}}),
+        ("limits", {"files": {"sys/fs/cgroup/memory.max": str(512 << 20)}}),
+        ("limits", {"files": {"sys/fs/cgroup/pids.max": "100"}}),
+        ("limits", {"files": {"proc/self/limits": LIMITS.format(256)}}),
+        ("paramiko", {"library": lambda: "4.0.0"}),
+        ("trials", {"env": {"HONEY_DEBUG": "1"}}),
+        ("trials", {"env": {"HONEY_SANDBOX_ENABLED": "1", "HONEY_SANDBOX_BACKEND": "fake"}}),
+    ],
+)  # fmt: skip
+def test_each_defect_is_seen(place, point, change, capsys):
+    p = place(**change)
+    assert set(wrong(p)) == {point}
+    assert prodcheck.run(p.settings, p) == 1
+    line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("NON"))
+    assert point in line and "To do: " in line
+
+
+@pytest.mark.parametrize(("point", "change"), [
+    ("account", {"files": {"proc/self/status": None}}), ("disk", {"files": {"proc/self/mountinfo": None}}), ("no way out", {"files": {"proc/net/route": None}}),
+    ("limits", {"files": {"sys/fs/cgroup/memory.max": None}}), ("workers", {"workers": lambda s: broken_library()}), ("paramiko", {"library": broken_library}), ("dashboard", {"files": {"proc/net/fib_trie": None}}),
+])  # fmt: skip
+def test_what_cannot_be_checked_fails(place, point, change):
+    assert wrong(place(**change))[point].startswith("could not be checked")
+
+
+def test_a_barrier_is_proven_by_a_witness(place):
+    """With a route to the outside, silence from the witness is what counts."""
+    asked = []
+    p = place({"HONEY_CHECK_TARGET": "192.0.2.9:80"}, {"proc/net/route": HEAD + NEAR + FAR}, answers=lambda h, port: asked.append((h, port)) or "")  # fmt: skip
+    assert wrong(p) == {} and asked == [("192.0.2.9", 80)]
+
+
+def test_nobody_is_contacted_by_default(place):
+    asked = []
+    wrong(place({}, {"proc/net/route": HEAD + NEAR + FAR}, answers=lambda *a: asked.append(a) or "", resolve=lambda n: asked.append(n)))  # fmt: skip
+    assert asked == []
+
+
+def test_a_target_must_look_like_one():
+    with pytest.raises(ConfigError, match="HONEY_CHECK_TARGET"):
+        Settings.from_env({"HONEY_CHECK_TARGET": "nowhere"})
+
+
+def test_elsewhere_than_on_linux_nothing_is_tried(place):
+    found = wrong(place(platform="win32", workers=broken_library))
+    assert len(found) == len(prodcheck.CHECKS) and found["workers"] == "not tried"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux only")
+def test_real_workers_are_looked_at():
+    states = prodcheck.start_workers(Settings())
+    assert len(states) >= 2 and all(s["Seccomp"] == "2" for s in states)
+
+
+def test_the_command_fails_here(monkeypatch, tmp_path):
+    """A computer for development is not fit for it, whatever the system."""
+    from ssh_ai_honeypot.cli import main
+
+    monkeypatch.chdir(tmp_path)
+    assert main(["check-prod"]) == 1

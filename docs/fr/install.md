@@ -58,6 +58,7 @@ alertes tournent dans leur propre conteneur, lancé avec `docker compose --profi
 | `serve` | lancer le leurre |
 | `dashboard` | lancer le tableau de bord |
 | `check-config` | vérifier les réglages |
+| `check-prod` | vérifier que cet endroit est prêt pour la mise en ligne, puis s'arrêter ; le code de sortie n'est 0 que si chaque point tient |
 | `director run` | préparer le décor en coulisses (`relay`, `box`, `check-box`, `list`, `withdraw`) |
 | `check-isolation` | tester l'isolation de la VM, puis s'arrêter |
 | `hash-password` | créer le mot de passe du tableau de bord |

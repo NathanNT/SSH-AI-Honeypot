@@ -29,6 +29,11 @@ G = [
                 "1 lets the server run as root; without it, it refuses",
                 "1 laisse le serveur tourner en root ; sinon, il refuse",
             ),
+            (
+                "HONEY_CHECK_TARGET",
+                "`check-prod` tries to connect to these `host:port`, separated by commas, and fails if one answers. Give a witness of your own that answers from elsewhere",
+                "`check-prod` essaie de se connecter à ces `hôte:port`, séparés par des virgules, et échoue si l'un répond. Donnez un témoin à vous, qui répond depuis ailleurs",
+            ),
         ],
     ),
     (

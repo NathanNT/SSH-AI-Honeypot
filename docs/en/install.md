@@ -57,6 +57,7 @@ of their own, started with `docker compose --profile alerts up -d`.
 | `serve` | run the honeypot |
 | `dashboard` | run the dashboard |
 | `check-config` | validate the settings |
+| `check-prod` | check that this place is fit to go online, then stop; the exit status is 0 only if every point holds |
 | `director run` | prepare the decor behind the scenes (`relay`, `box`, `check-box`, `list`, `withdraw`) |
 | `check-isolation` | test the isolation of the VM, then stop |
 | `hash-password` | create the dashboard password |

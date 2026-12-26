@@ -14,6 +14,7 @@ le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérif
 | `HONEY_SSH_VERSION` | `SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7` | Version annoncée aux clients |
 | `HONEY_DEBUG` | `0` | 1 affiche les erreurs de session |
 | `HONEY_ALLOW_ROOT` | `0` | 1 laisse le serveur tourner en root ; sinon, il refuse |
+| `HONEY_CHECK_TARGET` | – | `check-prod` essaie de se connecter à ces `hôte:port`, séparés par des virgules, et échoue si l'un répond. Donnez un témoin à vous, qui répond depuis ailleurs |
 
 ## La machine montrée aux visiteurs
 

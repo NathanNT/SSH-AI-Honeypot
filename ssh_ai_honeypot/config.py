@@ -42,6 +42,11 @@ def read_dotenv(path: Path) -> dict[str, str]:
     return values
 
 
+def environment(dotenv: Path | None = None) -> dict[str, str]:
+    """The .env file, under the variables of the process."""
+    return {**read_dotenv(dotenv or Path(".env")), **os.environ}
+
+
 def words(text: str) -> list[str]:
     """A list written with commas."""
     return [x.strip() for x in text.split(",") if x.strip()]
@@ -60,6 +65,7 @@ class Settings:
     ssh_version: str = _env("HONEY_SSH_VERSION", "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7")
     debug: bool = _env("HONEY_DEBUG", False, bool)
     allow_root: bool = _env("HONEY_ALLOW_ROOT", False, bool)
+    check_target: str = _env("HONEY_CHECK_TARGET", "")
 
     # --- Persona
     hostname: str = _env("HONEY_HOSTNAME", "web01")
@@ -219,9 +225,7 @@ class Settings:
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None, dotenv: Path | None = None) -> Settings:
         if env is None:
-            merged = read_dotenv(dotenv or Path(".env"))
-            merged.update(os.environ)
-            env = merged
+            env = environment(dotenv)
         kwargs = {}
         for f in fields(cls):
             name = f.metadata.get("env")
@@ -256,6 +260,7 @@ class Settings:
                 raise ConfigError(message)
 
         need(0 <= self.port <= 65535, "HONEY_PORT must be between 0 and 65535")
+        need(all(re.fullmatch(r"[\w.\-\[\]:]+:\d{1,5}", x) for x in words(self.check_target)), "HONEY_CHECK_TARGET must look like host:port")  # fmt: skip
         need(self.ssh_version.startswith("SSH-2.0-"), "HONEY_SSH_VERSION must start with SSH-2.0-")
         need(
             self.store_passwords in {"clear", "hash", "none"},
