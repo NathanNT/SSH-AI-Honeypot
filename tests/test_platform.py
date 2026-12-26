@@ -3,6 +3,7 @@
 import json
 import re
 import time
+from collections import Counter
 from dataclasses import replace
 
 import pytest
@@ -13,7 +14,7 @@ from test_ssh import Terminal, connect, run, start  # noqa: F401
 from ssh_ai_honeypot import exports
 from ssh_ai_honeypot.actors import KINDS, classify, edits, measure, typo
 from ssh_ai_honeypot.ai.engine import Engine, parse_arms
-from ssh_ai_honeypot.campaigns import campaigns, find, shingles, skeleton
+from ssh_ai_honeypot.campaigns import campaigns, find, ranked, shingles, skeleton
 from ssh_ai_honeypot.cli import main
 from ssh_ai_honeypot.config import ConfigError
 from ssh_ai_honeypot.dashboard import i18n
@@ -207,6 +208,15 @@ def test_a_campaign_keeps_its_name_as_it_grows(store, world):
     for _ in range(5):
         simulator.script(time.time() - 5000, "cle-ssh")
     assert campaigns(store)[0]["id"] == first and find(store, first)["count"] == 9
+
+
+def test_a_restart_changes_neither_the_name_nor_the_order_of_a_campaign(population):
+    assert ranked(Counter({"b": 2, "c": 5, "a": 2})) == [("c", 5), ("a", 2), ("b", 2)]
+    for c in campaigns(
+        population
+    ):  # Python shuffles its sets at each start: ties must not follow them
+        texts = [(-x["sessions"], x["text"]) for x in c["commands"]]
+        assert texts == sorted(texts)
 
 
 def test_ordinary_commands_do_not_make_a_campaign(store):

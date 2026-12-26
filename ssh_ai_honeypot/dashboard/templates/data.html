@@ -7,7 +7,7 @@
 {% if done is not none %}<p class="notice" role="status">{{ num(done) }} {{ t('data.done') }}</p>{% endif %}
 <dl class="facts">
   <div><dt>{{ t('data.stored') }}</dt><dd>{{ num(row.n) }}</dd></div>
-  <div><dt>{{ t('data.oldest') }}</dt><dd>{{ row.oldest | when }}</dd></div>
+  <div><dt>{{ t('data.oldest') }}</dt><dd><code>{{ row.oldest | when }}</code></dd></div>
   <div><dt>{{ t('data.retention') }}</dt><dd>{{ num(settings.retention_days) }} {{ t('data.days') }}</dd></div>
   <div><dt>{{ t('data.passwords') }}</dt><dd>{{ t('data.mode.' + settings.store_passwords) }}</dd></div>
   <div><dt>{{ t('data.ips') }}</dt><dd>{{ t('data.ips.cut') if settings.anonymize_ip else t('data.ips.full') }}</dd></div>
@@ -18,7 +18,7 @@
 <p class="note">{{ t('sensors.sub') }}</p>
 <div class="scroll"><table class="rows stack">
 <thead><tr><th>{{ t('col.sensor') }}</th><th>{{ t('col.seen') }}</th><th class="n">{{ t('col.received') }}</th><th class="n">{{ t('col.rejected') }}</th></tr></thead>
-<tbody>{% for x in sensors %}<tr><td class="main-cell">{{ x.name }}</td><td data-label="{{ t('col.seen') }}">{{ x.last_seen | when }}</td><td class="n" data-label="{{ t('col.received') }}">{{ num(x.received) }}</td><td class="n" data-label="{{ t('col.rejected') }}">{{ num(x.rejected) }}</td></tr>{% endfor %}</tbody>
+<tbody>{% for x in sensors %}<tr><td class="main-cell"><code>{{ x.name }}</code></td><td data-label="{{ t('col.seen') }}"><code>{{ x.last_seen | when }}</code></td><td class="n" data-label="{{ t('col.received') }}">{{ num(x.received) }}</td><td class="n" data-label="{{ t('col.rejected') }}">{{ num(x.rejected) }}</td></tr>{% endfor %}</tbody>
 </table></div>
 </section>
 {% endif %}

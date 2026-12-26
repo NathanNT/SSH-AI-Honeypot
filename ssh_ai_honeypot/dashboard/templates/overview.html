@@ -14,7 +14,7 @@
 <ul class="cards" data-live-cards>
 {% for s in live.cards %}
 <li class="card" data-id="{{ s.id }}">
-  <div class="card-head"><div><a href="/sessions/{{ s.id }}">{{ t('intent.' + s.intent) }}</a><p class="dim">{{ t('actor.' + s.actor) }}, {{ s.ip | visible }}{% if s.country %}, {{ s.country | visible }}{% endif %}</p></div><span>{{ s.length | duration }}</span></div>
+  <div class="card-head"><div><a href="/sessions/{{ s.id }}">{{ t('intent.' + s.intent) }}</a><p class="dim">{{ t('actor.' + s.actor) }}, <code>{{ s.ip | visible }}</code>{% if s.country %}, {{ s.country | visible }}{% endif %}</p></div><span>{{ s.length | duration }}</span></div>
   <pre class="screen small" aria-hidden="true">{% for x in s.screen %}<span class="ask">$ </span><span class="typed">{{ x.line | visible }}</span>
 {% if x.output %}{{ x.output | visible }}
 {% endif %}{% endfor %}<span class="ask">$ </span><span class="caret"></span></pre>
@@ -22,7 +22,7 @@
 </li>
 {% endfor %}
 </ul>
-<p class="others" data-live-others{% if not live.others %} hidden{% endif %}><span class="dim">{{ t('watch.others') }}</span> {% for s in live.others %}<a href="/sessions/{{ s.id }}">{{ s.ip | visible }}</a> {% endfor %}<a class="all" href="/sessions?only=live">{{ t('watch.everyone') }}</a></p>
+<p class="others" data-live-others{% if not live.others %} hidden{% endif %}><span class="dim">{{ t('watch.others') }}</span> {% for s in live.others %}<a href="/sessions/{{ s.id }}"><code>{{ s.ip | visible }}</code></a> {% endfor %}<a class="all" href="/sessions?only=live">{{ t('watch.everyone') }}</a></p>
 </section>
 
 <p class="notice" data-changed hidden>{{ t('watch.changed') }} <a href="/">{{ t('watch.refresh') }}</a></p>

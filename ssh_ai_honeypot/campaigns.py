@@ -24,6 +24,11 @@ MAX_SESSIONS = 5000
 MAX_PIECES = 300
 
 
+def ranked(counts: Counter) -> list[tuple]:
+    """Most frequent first. Ties in alphabetical order, so that a restart names and groups things alike."""
+    return sorted(counts.items(), key=lambda x: (-x[1], x[0]))
+
+
 def skeleton(line: str) -> str:
     """The command without what changes from one victim to the next."""
     text = URL.sub("URL", line[:2000])
@@ -104,7 +109,7 @@ def campaigns(store: Store, days: int = 30, minimum: int = 2) -> list[dict]:
         if len(own) < MIN_SHINGLES:
             continue
         shared = Counter(other for piece in own for other in index[piece][-200:])
-        for other, count in shared.most_common(20):
+        for other, count in ranked(shared)[:20]:
             score = count / len(own | sets[other])
             if score >= SIMILAR:
                 groups.join(sid, other, "commands", f"{score * 100:.0f} %")
@@ -132,7 +137,7 @@ def describe(store, sessions, groups, lines, markers) -> dict:
     wanted = {s["id"]: shingles(lines[s["id"]]) - COMMON for s in sessions}
     pieces = Counter(p for s in sessions for p in wanted[s["id"]])
     # The name depends on what is characteristic, so that it stays the same as the campaign grows.
-    anchors = [f"{k}:{v}" for (k, v), n in shared.most_common() if n > 1][:1] or [p for p, _ in pieces.most_common(1)] or [sessions[0]["id"]]  # fmt: skip
+    anchors = [f"{k}:{v}" for (k, v), n in ranked(shared) if n > 1][:1] or [p for p, _ in ranked(pieces)[:1]] or [sessions[0]["id"]]  # fmt: skip
     if "lure" in reasons and not any(n > 1 for n in shared.values()):
         anchors = [sessions[0]["id"]]  # a journey is identified by where it starts
     severity = min((s["severity"] for s in sessions), key=("high", "medium", "low").index)
@@ -151,10 +156,10 @@ def describe(store, sessions, groups, lines, markers) -> dict:
         "intent": Counter(s["intent"] for s in sessions).most_common(1)[0][0],
         "severity": severity,
         "actors": dict(kinds.most_common()),
-        "techniques": dict(techniques.most_common()),
+        "techniques": dict(ranked(techniques)),
         "reasons": dict(reasons.most_common()),
-        "shared": [{"kind": k, "value": v, "sessions": n} for (k, v), n in shared.most_common(30)],
-        "commands": [{"text": p, "sessions": n} for p, n in pieces.most_common(12)],
+        "shared": [{"kind": k, "value": v, "sessions": n} for (k, v), n in ranked(shared)[:30]],
+        "commands": [{"text": p, "sessions": n} for p, n in ranked(pieces)[:12]],
         "simulated": all(s["engine"] == "simulator" for s in sessions),
         "demo": any(s["demo"] for s in sessions),
     }

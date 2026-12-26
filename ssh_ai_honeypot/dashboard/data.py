@@ -133,13 +133,26 @@ def health(store: Store, settings) -> list[dict]:
 
 
 def decoys(store: Store) -> list[dict]:
-    """Every decoy that sent something, declared or not, with its last sign of life."""
+    """Every decoy that sent something or should, with its state and its last sign of life.
+
+    Only "silent" is a problem, and health() reports it too: a decoy that is switched on and says nothing.
+    """
     known = {x["name"]: x for x in store.rows("SELECT name, last_seen, enabled FROM sensors")}
     seen = {x["sensor"]: x["t"] for x in store.rows("SELECT sensor, MAX(started) AS t FROM sessions GROUP BY sensor")}  # fmt: skip
+    real = {x["sensor"] for x in store.rows("SELECT DISTINCT sensor FROM sessions WHERE demo=0")}
     out = []
     for name in sorted({*known, *seen}, key=lambda n: (n != "local", n)):
         x = known.get(name)
-        out.append({"name": name, "last": (x and x["last_seen"]) or seen.get(name), "stray": name != "local" and not (x and x["enabled"])})  # fmt: skip
+        last = (x and x["last_seen"]) or seen.get(name)
+        if name == "local":
+            state = "local"  # nobody tells us whether it runs
+        elif not x:
+            state = "invented" if name not in real else "unknown"
+        elif not x["enabled"]:
+            state = "off"
+        else:
+            state = "silent" if not x["last_seen"] or time.time() - x["last_seen"] > QUIET else "good"  # fmt: skip
+        out.append({"name": name, "last": last, "state": state})
     return out
 
 

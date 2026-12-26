@@ -29,7 +29,7 @@
   <form method="post" action="/language">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ here }}">
     <span class="dim">{{ t('theme') }}</span>
-    {% for k in ['dark', 'light', 'auto'] %}<button class="plain" name="theme" value="{{ k }}"{% if theme == k %} aria-pressed="true"{% endif %}>{{ t('theme.' + k) }}</button>{% endfor %}
+    {% for k in ['auto', 'dark', 'light'] %}<button class="plain" name="theme" value="{{ k }}"{% if theme == k %} aria-pressed="true"{% endif %}>{{ t('theme.' + k) }}</button>{% endfor %}
   </form>
   <form method="post" action="/language">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ here }}">

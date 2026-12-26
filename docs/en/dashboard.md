@@ -22,10 +22,14 @@ Each one answers a question.
 One rule holds everywhere: **amber is what the visitor typed, grey is what the decoy answered.** The only other use of amber
 marks the current page or item.
 
+The typeface says the same: fixed-width for what the machine or the visitor wrote (commands, output, addresses, accounts,
+dates), ordinary for the dashboard's own words.
+
 "In the decoy" means signed in, or reading the site. Those who are still trying passwords are counted apart.
 
 "No alert" covers spending, model calls and remote decoys. The dashboard is a separate program: it cannot see whether the decoy of
 the same machine has stopped. The *Decoy* page gives the date of its last visit.
+A remote decoy that should be running and stays silent raises an alert; one that you disabled does not.
 
 ## What deserves a look
 
@@ -48,10 +52,11 @@ the departure. Pick a command: the screen goes back to that moment. A session in
 The titles of the story come from the most telling command of each step. They describe what it tries to do, not whether it
 worked. The evidence, below, gives every command with its output.
 
-The replay shortens pauses longer than two seconds. *From decoy to decoy*, *Campaigns*, *Comparison* and the "Who is it?"
+The replay opens on the most telling command, already selected in the story. "Play from the start" replays the whole visit.
+It shortens pauses longer than two seconds. *From decoy to decoy*, *Campaigns*, *Comparison* and the "Who is it?"
 estimate are explained in [attackers and experiments](attackers.md).
 
-At the bottom of every page: dark theme, light theme or the one of the system, and French or English.
+The theme, light or dark, follows the system. At the bottom of every page you can force one, and choose French or English.
 
 ## Screens
 

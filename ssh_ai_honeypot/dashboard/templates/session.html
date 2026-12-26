@@ -7,7 +7,7 @@
 <div class="head">
   <div>
     <h1>{% if r.auth and not entered %}{{ t('told.bruteforce') }}.{% else %}<strong>{{ t('told.' + who.kind) }}</strong>{% if who.kind != 'unknown' %} ({{ num(who.probabilities[who.kind] * 100) }} %){% endif %}{% if s.username and entered %}, {{ t('told.as') }} <code class="typed">{{ s.username | visible }}</code>{% endif %}. <strong>{{ t('told.' + r.intent) }}</strong>.{% endif %}</h1>
-    <p class="meta">{{ m.severity(r.severity, t) }}{% if not s.ended %}<span class="now" data-live-state>{{ t('story.still') if entered else t('story.trying') }}</span>{% endif %}<span>{{ s.started | when }} UTC</span><span data-live-duration>{{ ((s.ended or now) - s.started) | duration }}</span><span>{{ s.ip | visible }}</span>{% if s.country %}<span>{{ m.place(s, t) }}</span>{% endif %}{% if s.demo %}<span>{{ t('demo') }}</span>{% endif %}</p>
+    <p class="meta">{{ m.severity(r.severity, t) }}{% if not s.ended %}<span class="now" data-live-state>{{ t('story.still') if entered else t('story.trying') }}</span>{% endif %}<span><code>{{ s.started | when }}</code> UTC</span><span data-live-duration>{{ ((s.ended or now) - s.started) | duration }}</span><span><code>{{ s.ip | visible }}</code></span>{% if s.country %}<span>{{ m.place(s, t) }}</span>{% endif %}{% if s.demo %}<span>{{ t('demo') }}</span>{% endif %}</p>
   </div>
   <div class="actions">
     <a class="button" href="/sessions/{{ s.id }}/report.md">{{ t('session.md') }}</a>
@@ -24,22 +24,22 @@
   <span class="at">{{ c.at | clock }}</span>
   <div>
     <h3>{{ t('story.' + c.key) }}</h3>
-    {% set note = story_note(c, t) %}{% if note %}<p class="dim">{% if c.link %}<a href="/director/{{ c.link }}">{{ note }}</a>{% else %}{{ note }}{% endif %}</p>{% endif %}
-    {% for x in c.lines %}{% if frames %}<button class="line typed" type="button" data-at="{{ x.at }}" data-until="{{ x.until }}">{{ x.text | visible }}</button>{% else %}<code class="line typed">{{ x.text | visible }}</code>{% endif %}{% endfor %}
+    {% set note = story_note(c, t) %}{% if note %}<p class="dim">{% if c.link %}<a href="/director/{{ c.link }}">{{ note }}</a>{% else %}{{ note }}{% if c.user %} <code class="typed">{{ (c.user | visible)[:60] }}</code>{% endif %}{% endif %}</p>{% endif %}
+    {% for x in c.lines %}{% if frames %}<button class="line typed" type="button" data-at="{{ x.at }}" data-until="{{ x.until }}"{% if s.ended and x.at == opening %} data-open{% endif %}>{{ x.text | visible }}</button>{% else %}<code class="line typed">{{ x.text | visible }}</code>{% endif %}{% endfor %}
   </div>
 </li>
 {% endfor %}
 </ol>
 </section>
 <section class="beside">
-<h2>{{ t('story.terminal') }}{% if not s.ended and entered %} <small class="now" data-following>{{ t('story.live') }}</small>{% endif %}</h2>
+<h2>{{ t('story.terminal') }}{% if not s.ended and entered %} <small class="now" data-following>{{ t('story.live') }}</small>{% endif %}{% if s.ended and opening is not none and frames %} <small data-opened>{{ t('story.opened') }}</small>{% endif %}</h2>
 {% if frames or (not s.ended and entered) %}
-<div class="player" id="player" data-session="{{ s.id }}" data-play="{{ t('play') }}" data-pause="{{ t('pause') }}" data-loading="{{ t('loading') }}">
+<div class="player" id="player" data-session="{{ s.id }}" data-play="{{ t('play.here') }}" data-pause="{{ t('pause') }}" data-loading="{{ t('loading') }}">
   <pre class="screen" tabindex="0" aria-label="{{ t('session.replay') }}">{{ t('loading') }}</pre>
   <div class="controls">
     {{ m.rhythm('', t('col.rhythm')) }}
     <input type="range" min="0" max="1000" value="1000" aria-label="{{ t('position') }}">
-    <button type="button" data-toggle>{{ t('play') }}</button>
+    <button type="button" class="primary" data-start>{{ t('play.start') }}</button><button type="button" class="quiet" data-toggle>{{ t('play.here') }}</button>
     <span class="clock" aria-hidden="true">0:00</span><span class="dim">{{ t('story.short') }}</span>
     <button type="button" class="quiet" data-back hidden>{{ t('story.back') }}</button><button type="button" class="quiet narrow" data-return hidden>{{ t('story.return') }}</button>
     <label>{{ t('speed') }} <select data-speed><option value="1">1×</option><option value="2" selected>2×</option><option value="5">5×</option><option value="10">10×</option></select></label>
@@ -55,13 +55,13 @@
 {% if other.path %}
 <p class="soft">{{ t('else.path') }}</p>
 <ol class="trail">
-{% for x in other.path.steps %}<li{% if x.id == s.id %} aria-current="true"{% endif %}>{% if x.id == s.id %}<strong>{{ m.sensor(x.sensor, t) }}</strong> <span class="dim">{{ t('else.here') }}</span>{% else %}<a href="/sessions/{{ x.id }}">{{ m.sensor(x.sensor, t) }}</a>{% endif %}<span class="dim">{{ x.ip | visible }}, {{ (x.started | when)[:16] }}{% for u in x.used %}, {{ t('lure.' + u.lure) }}{% endfor %}</span></li>{% endfor %}
+{% for x in other.path.steps %}<li{% if x.id == s.id %} aria-current="true"{% endif %}>{% if x.id == s.id %}<strong>{{ m.sensor(x.sensor, t) }}</strong> <span class="dim">{{ t('else.here') }}</span>{% else %}<a href="/sessions/{{ x.id }}">{{ m.sensor(x.sensor, t) }}</a>{% endif %}<span class="dim"><code>{{ x.ip | visible }}</code>, <code>{{ (x.started | when)[:16] }}</code>{% for u in x.used %}, {{ t('lure.' + u.lure) }}{% endfor %}</span></li>{% endfor %}
 </ol>
 {% endif %}
 {% set same = other.same | rejectattr('id', 'in', (other.path.steps | map(attribute='id') | list) if other.path else []) | list %}
 {% if same %}
 <p class="soft">{{ t('else.same') }}</p>
-<ul class="trail">{% for x in same %}<li><a href="/sessions/{{ x.id }}">{{ (x.started | when)[:16] }}</a><span class="dim">{{ m.sensor(x.sensor, t) }}</span></li>{% endfor %}</ul>
+<ul class="trail">{% for x in same %}<li><a href="/sessions/{{ x.id }}"><code>{{ (x.started | when)[:16] }}</code></a><span class="dim">{{ m.sensor(x.sensor, t) }}</span></li>{% endfor %}</ul>
 {% if other.count > 6 %}<p><a href="/sessions?q={{ s.ip | urlencode }}">{{ t('watch.rest.all') }} ({{ num(other.count) }})</a></p>{% endif %}
 {% endif %}
 {% if campaign %}<p class="soft">{{ t('else.campaign') }} <a href="/campaigns/{{ campaign.id }}">{{ t('intent.' + campaign.intent) }}, {{ num(campaign.count) }} {{ t('journeys.visits') }}</a></p>{% endif %}
@@ -111,7 +111,7 @@
 <thead><tr><th>{{ t('col.tactic') }}</th><th>{{ t('col.technique') }}</th><th class="n">{{ t('col.count') }}</th><th>{{ t('col.evidence') }}</th></tr></thead>
 <tbody>
 {% for x in r.techniques %}
-<tr><td class="main-cell">{{ x.tactic }}</td><td data-label="{{ t('col.technique') }}">{{ x.id }}<br><span class="dim">{{ x.name }}</span></td><td class="n" data-label="{{ t('col.count') }}">{{ num(x.count) }}</td><td data-label="{{ t('col.evidence') }}"><code class="evidence">{{ x.evidence[0] | visible }}</code></td></tr>
+<tr><td class="main-cell">{{ x.tactic }}</td><td data-label="{{ t('col.technique') }}">{{ x.id }}<br><span class="dim"><code>{{ x.name }}</code></span></td><td class="n" data-label="{{ t('col.count') }}">{{ num(x.count) }}</td><td data-label="{{ t('col.evidence') }}"><code class="evidence">{{ x.evidence[0] | visible }}</code></td></tr>
 {% endfor %}
 </tbody></table></div>{% endset %}{{ fold(t('session.techniques'), num(r.techniques | length), body) }}
 {% set body %}{% if r.auth %}
@@ -119,7 +119,7 @@
 <thead><tr><th>{{ t('col.time') }}</th><th>{{ t('col.method') }}</th><th>{{ t('col.user') }}</th><th>{{ t('col.password') }}</th><th>{{ t('col.accepted') }}</th></tr></thead>
 <tbody>
 {% for a in r.auth %}
-<tr><td class="main-cell">{{ a.ts | when }}</td><td data-label="{{ t('col.method') }}">{{ a.method }}</td><td data-label="{{ t('col.user') }}"><code class="evidence">{{ a.username | visible }}</code></td><td data-label="{{ t('col.password') }}">{% if a.password is not none %}<code class="evidence">{{ a.password | visible }}</code>{% elif a.fingerprint %}<code class="evidence">{{ a.fingerprint | visible }}</code>{% else %}<span class="dim">{{ t('cred.hidden') }}</span>{% endif %}</td><td data-label="{{ t('col.accepted') }}">{{ t('yes') if a.accepted else t('no') }}</td></tr>
+<tr><td class="main-cell"><code>{{ a.ts | when }}</code></td><td data-label="{{ t('col.method') }}">{{ a.method }}</td><td data-label="{{ t('col.user') }}"><code class="evidence">{{ a.username | visible }}</code></td><td data-label="{{ t('col.password') }}">{% if a.password is not none %}<code class="evidence">{{ a.password | visible }}</code>{% elif a.fingerprint %}<code class="evidence">{{ a.fingerprint | visible }}</code>{% else %}<span class="dim">{{ t('cred.hidden') }}</span>{% endif %}</td><td data-label="{{ t('col.accepted') }}">{{ t('yes') if a.accepted else t('no') }}</td></tr>
 {% endfor %}
 </tbody></table></div>
 {% else %}<p class="empty">{{ t('cred.none') }}</p>{% endif %}

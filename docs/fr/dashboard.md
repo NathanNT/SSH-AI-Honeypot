@@ -22,11 +22,15 @@ Chacune répond à une question.
 Une règle vaut partout : **en ambre, ce que le visiteur a tapé ; en gris, ce que le leurre a répondu.** Le seul autre
 usage de l'ambre signale la page ou l'élément choisi.
 
+La police dit la même chose : à chasse fixe pour ce que la machine ou le visiteur a écrit (commandes, sorties, adresses,
+comptes, dates), ordinaire pour les mots du tableau de bord.
+
 « Dans le leurre » veut dire : connecté, ou en train de lire le site. Ceux qui essaient encore des mots de passe sont
 comptés à part.
 
 « Aucune alerte » porte sur la dépense, les appels aux modèles et les leurres distants. Le tableau de bord est un programme
 séparé : il ne voit pas si le leurre de la même machine s'est arrêté. La page *Leurre* donne la date de sa dernière visite.
+Un leurre distant qui devrait tourner et se tait lève une alerte ; un leurre que vous avez désactivé, non.
 
 ## Ce qui mérite un regard
 
@@ -50,10 +54,12 @@ pour lui, puis son départ. Choisissez une commande : l'écran revient à ce mom
 Les titres du récit viennent de la commande la plus parlante de chaque étape. Ils décrivent ce qu'elle cherche à faire, pas
 si elle a réussi. Les pièces, dessous, donnent chaque commande avec sa sortie.
 
-La relecture raccourcit les pauses de plus de deux secondes. *D'un leurre à l'autre*, *Campagnes*, *Comparaison* et
+La relecture s'ouvre sur la commande la plus parlante, déjà choisie dans le récit. « Lire du début » rejoue toute la
+visite. Elle raccourcit les pauses de plus de deux secondes. *D'un leurre à l'autre*, *Campagnes*, *Comparaison* et
 l'estimation « Qui est-ce ? » sont expliqués dans [attaquants et comparaisons](attackers.md).
 
-En bas de chaque page : thème sombre, clair ou celui du système, et français ou anglais.
+Le thème, clair ou sombre, suit celui du système. En bas de chaque page, vous pouvez en imposer un, et choisir français ou
+anglais.
 
 ## Écrans
 

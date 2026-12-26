@@ -31,7 +31,7 @@ from . import data, i18n, story
 from .auth import COOKIE, SESSION_SECONDS, Sessions, check_password, hash_password
 
 HERE = Path(__file__).parent
-THEMES = ("dark", "light", "auto")
+THEMES = ("auto", "dark", "light")
 LIVE_CARDS = 4  # visitors shown with their screen on the home page
 FOUND = 6  # visits worth a look on the home page
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -214,7 +214,7 @@ class Dashboard:
 
     def theme(self, request: Request) -> str:
         choice = request.cookies.get("theme", "")
-        return choice if choice in THEMES else "dark"
+        return choice if choice in THEMES else "auto"
 
     def lang(self, request: Request) -> str:
         choice = request.cookies.get("lang", "")
@@ -375,8 +375,9 @@ class Dashboard:
         s = report["session"]
         frames = self.store.one("SELECT COUNT(*) AS n FROM frames WHERE session_id=?", (sid,))["n"]
         entered = any(a["accepted"] for a in report["auth"]) or bool(report["commands"]) or s["protocol"] == "http"  # fmt: skip
+        told = self.tell(sid, report)
         left = self.settings.retention_days - int((time.time() - s["started"]) // 86400)
-        return self.page(request, "session.html", r=report, s=s, frames=frames, entered=entered, who=classify(self.store, sid), told=self.tell(sid, report), other=data.elsewhere(self.store, s), campaign=next((c for c in self.known_campaigns() if any(x["id"] == sid for x in c["sessions"])), None), left=max(0, left), decisions=data.decisions(self.store, sid), runs=data.director_runs(self.store, sid))  # fmt: skip
+        return self.page(request, "session.html", r=report, s=s, frames=frames, entered=entered, who=classify(self.store, sid), told=told, opening=story.opening(told), other=data.elsewhere(self.store, s), campaign=next((c for c in self.known_campaigns() if any(x["id"] == sid for x in c["sessions"])), None), left=max(0, left), decisions=data.decisions(self.store, sid), runs=data.director_runs(self.store, sid))  # fmt: skip
 
     def journeys(self, request: Request) -> Response:
         return self.page(request, "journeys.html", journeys=journeys(self.store)[:40])
@@ -531,6 +532,7 @@ class Dashboard:
                         "at": c["at"],
                         "clock": i18n.clock(c["at"]),
                         "note": story_note(c, t),
+                        "account": visible(c["user"] or "")[:60],
                         "link": f"/director/{c['link']}" if c["link"] else "",
                         "lines": [{**x, "text": visible(x["text"])} for x in c["lines"]],
                     }
@@ -559,7 +561,7 @@ def story_note(c: dict, t) -> str:
     n, out = c["count"], []
     if c["key"] == "arrival.in" and c["user"]:
         tries = t(f"story.tries.{n}") if n < 2 else t("story.tries.n", n=n)
-        out.append(f"{tries}, {t('told.as')} {visible(c['user'] or '')[:60]}")
+        out.append(f"{tries}, {t('told.as')}")  # the page adds the name, as the visitor typed it
     elif c["key"] == "arrival.out" and n:
         out.append(t("story.refused.1") if n == 1 else t("story.refused.n", n=n))
     if c["more"]:

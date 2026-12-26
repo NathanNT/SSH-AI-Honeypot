@@ -433,7 +433,9 @@ def test_home_says_who_is_there_and_what_to_look_at(signed, store, settings):
     )  # the same list as the figure of the home page
     assert [listed.index(f"/sessions/{sid}") for sid in found] == sorted(listed.index(f"/sessions/{sid}") for sid in found)  # fmt: skip
     assert f"<strong>{len(found)} visites</strong>" in page
-    assert signed.get("/sessions?only=live").text.count("data-label") // 7 == live["rows"].__len__()
+    inside = signed.get("/sessions?only=live").text
+    assert inside.count('class="main-cell"') == len(live["rows"])
+    assert "<th>Leurre</th>" not in inside  # one decoy only: a column would repeat its name
 
 
 def test_a_crowd_does_not_fill_the_home_page(signed, store):
@@ -470,10 +472,47 @@ def test_a_question_before_erasing_names_what_goes(signed, store):
     assert "Effacer les 0 visites" not in html.unescape(signed.get("/data").text)
 
 
-def test_undeclared_decoys_are_shown(signed, store):
-    store.open_session("a", "203.0.113.9", 1, sensor="files01")
-    page = signed.get("/decoy").text
-    assert "files01" in page and "non déclaré ou désactivé" in page
+def test_the_state_of_decoys_agrees_with_the_alert(signed, store):
+    from ssh_ai_honeypot.collector import add_sensor
+
+    now = time.time()
+    for name in ("good01", "off01", "mute01"):
+        add_sensor(store, name)
+    store.write("UPDATE sensors SET last_seen=?", (now - 60,))
+    store.write("UPDATE sensors SET enabled=0, last_seen=? WHERE name='off01'", (now - 9 * 86400,))
+    store.open_session("a", "203.0.113.9", 1, sensor="stray01")
+    store.open_session("b", "203.0.113.9", 1, sensor="made01", demo=1)
+    page = html.unescape(signed.get("/decoy").text)
+    assert "<h1>Aucune alerte</h1>" in page and 'class="alarm"' not in page
+    for words in ("en service", "désactivé par vous", "jamais déclaré ici", "inventé pour la démo"):
+        assert words in page
+    store.write("UPDATE sensors SET last_seen=? WHERE name='mute01'", (now - 2 * 86400,))
+    page = html.unescape(signed.get("/decoy").text)
+    assert "<h1>1 point à voir</h1>" in page and "muet depuis plus d'un jour" in page
+    assert page.count('class="alarm"') == 1 and "1 point à voir" in signed.get("/").text
+
+
+def test_the_decoy_column_appears_with_a_second_decoy(signed, store):
+    poison(store, text="id")
+    assert "<th>Leurre</th>" not in signed.get("/sessions").text
+    store.open_session("b", "203.0.113.9", 1, sensor="files01")
+    assert "<th>Leurre</th>" in signed.get("/sessions").text
+
+
+def test_the_replay_opens_on_the_most_telling_command(signed, store):
+    now = time.time()
+    store.open_session("a", "203.0.113.9", 1, started=now - 100)
+    store.add_auth("a", "password", "root", "x", None, True)
+    for i, line in enumerate(("id", "cat /srv/app/.env", "exit")):
+        store.add_command("a", "shell", line, 0, "local", 1.0, "", now - 90 + i * 9)
+    store.add_frames("a", [(10.0, "o", "$ ")])
+    live = signed.get("/sessions/a").text
+    store.update_session("a", ended=now)
+    page = signed.get("/sessions/a").text
+    assert (
+        "data-open" not in live and page.count("data-open>") == 1
+    )  # live: the present comes first
+    assert re.search(r"data-open>cat /srv/app/.env<", page) and "Lire du début" in page
 
 
 def test_the_story_is_served_live(signed, store):
@@ -486,7 +525,7 @@ def test_the_story_is_served_live(signed, store):
 
 
 def test_theme(signed):
-    assert 'data-theme="dark"' in signed.get("/").text
+    assert 'data-theme="auto"' in signed.get("/").text  # the system decides until somebody chooses
     signed.post("/language", data={"csrf": token(signed), "back": "/", "theme": "light"})
     assert 'data-theme="light"' in signed.get("/data").text
     signed.post("/language", data={"csrf": token(signed), "back": "/", "theme": '"><script>'})
@@ -530,6 +569,8 @@ def test_demo_dashboard_never_touches_the_real_database(settings, tmp_path, monk
     monkeypatch.setattr("ssh_ai_honeypot.demo.seed_all", lambda st, se: made.append(seed(st, se, 5)))  # fmt: skip
     on = cli.on_demo_data(chosen)
     assert on.db_path == str(tmp_path / "demo.db") and not (tmp_path / "real.db").exists()
+    names = {x["name"]: x["enabled"] for x in Store(on).rows("SELECT name, enabled FROM sensors")}
+    assert names == {"files01": 1, "web01-ssh": 1, "web01-http": 0}
     cli.on_demo_data(chosen)  # fresh enough: kept as it is
     assert made == [5]
     store = Store(on)

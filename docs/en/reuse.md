@@ -70,6 +70,7 @@ the page only receives text. Its strict security policy allows no WebAssembly.
 The local emulation was written for this project, without code from Cowrie or Beelzebub. The idea of
 fingerprinting clients comes from [HASSH](https://github.com/salesforce/hassh). The map outline comes from
 [Natural Earth](https://www.naturalearthdata.com), in the public domain, through
-[world-atlas](https://github.com/topojson/world-atlas) (ISC). The dashboard's typeface is
-[IBM Plex Mono](https://github.com/IBM/plex) (OFL 1.1), shipped with its licence and never requested from another site. Technique names belong to
+[world-atlas](https://github.com/topojson/world-atlas) (ISC). The dashboard's typefaces,
+IBM Plex Sans and IBM Plex Mono, come from [IBM Plex](https://github.com/IBM/plex) (OFL 1.1). They are shipped with their
+licence and never requested from another site. Technique names belong to
 [MITRE ATT&CK](https://attack.mitre.org/resources/legal-and-branding/terms-of-use/).

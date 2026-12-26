@@ -6,7 +6,7 @@
 <h1>{{ t('director.title') }}</h1>
 <dl class="facts">
   <div><dt>{{ t('col.session') }}</dt><dd><a href="/sessions/{{ run.session_id }}"><code>{{ run.ip | visible }}</code></a></dd></div>
-  <div><dt>{{ t('col.start') }}</dt><dd>{{ run.started | when }}</dd></div>
+  <div><dt>{{ t('col.start') }}</dt><dd><code>{{ run.started | when }}</code></dd></div>
   <div><dt>{{ t('col.director') }}</dt><dd>{{ t('director.scripted') if run.harness == 'fake' else (run.harness ~ ', ' ~ run.model) | visible }}</dd></div>
   <div><dt>{{ t('col.result') }}</dt><dd>{{ t('run.' + run.state) }}{% if run.error %} <span class="dim">({{ tell(run.error) | visible }})</span>{% endif %}</dd></div>
   <div><dt>{{ t('col.cost') }}</dt><dd>{{ money(run.cost) }}</dd></div>
@@ -19,7 +19,7 @@
 <div class="head">
   <div>
     <h3>{{ m.verdict(true, t('version.published')) if v.state == 'published' else m.verdict(false, t('version.' + v.state)) }}</h3>
-    <p class="dim">{% if v.shown %}{{ t('director.shown') }} {{ v.shown | when }}{% else %}{{ t('director.notshown') }}{% endif %}</p>
+    <p class="dim">{% if v.shown %}{{ t('director.shown') }} <code>{{ v.shown | when }}</code>{% else %}{{ t('director.notshown') }}{% endif %}</p>
   </div>
   {% if v.state == 'published' and v.scene %}
   <form class="actions" method="post" action="/director/{{ run.id }}/withdraw" data-confirm="{{ t('director.withdraw.ask') }}">
@@ -30,7 +30,7 @@
 {% if v.problems %}
 <ul class="clues">{% for p in v.problems %}<li>{{ t('problem.' + p.kind) }} <code>{{ p.where | visible }}</code> <span class="dim">{{ tell(p.detail) | visible }}</span></li>{% endfor %}</ul>
 {% endif %}
-<ul class="clues">{% for i in v['items'] %}<li><code>{{ tell(i) | visible }}</code></li>{% endfor %}</ul>
+<ul class="clues">{% for i in v['items'] %}<li>{{ tell(i) | visible }}</li>{% endfor %}</ul>
 {% if v.scene %}
 <details><summary>{{ t('director.content') }}</summary>
 {% for path, f in v.scene.files.items() %}<h4><code>{{ path | visible }}</code></h4><pre class="content">{{ f.content | visible }}</pre>{% endfor %}
@@ -52,7 +52,7 @@
 <thead><tr><th>{{ t('col.time') }}</th><th>{{ t('col.tool') }}</th><th>{{ t('col.result') }}</th><th>{{ t('col.detail') }}</th></tr></thead>
 <tbody>
 {% for a in actions %}
-<tr><td class="main-cell">{{ a.ts | when }}</td><td data-label="{{ t('col.tool') }}"><code>{{ a.tool | visible }}</code></td><td data-label="{{ t('col.result') }}">{{ m.verdict(a.ok, t('allowed') if a.ok else t('denied')) }}</td><td data-label="{{ t('col.detail') }}"><code>{{ ('–' if a.summary == '{}' else a.summary) | visible | truncate(180) if a.ok else tell(a.result) | visible | truncate(180) }}</code></td></tr>
+<tr><td class="main-cell"><code>{{ a.ts | when }}</code></td><td data-label="{{ t('col.tool') }}"><code>{{ a.tool | visible }}</code></td><td data-label="{{ t('col.result') }}">{{ m.verdict(a.ok, t('allowed') if a.ok else t('denied')) }}</td><td data-label="{{ t('col.detail') }}"><code>{{ ('–' if a.summary == '{}' else a.summary) | visible | truncate(180) if a.ok else tell(a.result) | visible | truncate(180) }}</code></td></tr>
 {% endfor %}
 </tbody></table></div>
 </section>

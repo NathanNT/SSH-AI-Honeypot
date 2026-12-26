@@ -13,7 +13,7 @@
 <thead><tr><th>{{ t('col.model') }}</th><th class="n">{{ t('col.calls') }}</th><th class="n">{{ t('col.ttft50') }}</th><th class="n">{{ t('col.ttft95') }}</th><th class="n">{{ t('col.total50') }}</th><th class="n">{{ t('col.total95') }}</th><th class="n">{{ t('col.errors') }}</th><th class="n">{{ t('col.tokens') }}</th><th class="n">{{ t('col.cost') }}</th></tr></thead>
 <tbody>
 {% for x in models %}
-<tr><td class="main-cell">{{ x.model | visible }}</td><td class="n" data-label="{{ t('col.calls') }}">{{ num(x.calls) }}</td><td class="n" data-label="{{ t('col.ttft50') }}">{{ ms(x.ttft50) }}</td><td class="n" data-label="{{ t('col.ttft95') }}">{{ ms(x.ttft95) }}</td><td class="n" data-label="{{ t('col.total50') }}">{{ ms(x.total50) }}</td><td class="n" data-label="{{ t('col.total95') }}">{{ ms(x.total95) }}</td><td class="n" data-label="{{ t('col.errors') }}">{{ num(x.errors) }}</td><td class="n" data-label="{{ t('col.tokens') }}">{{ num(x.tokens[0]) }} / {{ num(x.tokens[1]) }} / {{ num(x.tokens[2]) }}</td><td class="n" data-label="{{ t('col.cost') }}">{{ money(x.cost) }}</td></tr>
+<tr><td class="main-cell"><code>{{ x.model | visible }}</code></td><td class="n" data-label="{{ t('col.calls') }}">{{ num(x.calls) }}</td><td class="n" data-label="{{ t('col.ttft50') }}">{{ ms(x.ttft50) }}</td><td class="n" data-label="{{ t('col.ttft95') }}">{{ ms(x.ttft95) }}</td><td class="n" data-label="{{ t('col.total50') }}">{{ ms(x.total50) }}</td><td class="n" data-label="{{ t('col.total95') }}">{{ ms(x.total95) }}</td><td class="n" data-label="{{ t('col.errors') }}">{{ num(x.errors) }}</td><td class="n" data-label="{{ t('col.tokens') }}">{{ num(x.tokens[0]) }} / {{ num(x.tokens[1]) }} / {{ num(x.tokens[2]) }}</td><td class="n" data-label="{{ t('col.cost') }}">{{ money(x.cost) }}</td></tr>
 {% endfor %}
 </tbody></table></div>
 {% else %}<p class="empty">{{ t('answers.none') }}</p>{% endif %}
@@ -29,7 +29,7 @@
 <thead><tr><th>{{ t('col.time') }}</th><th>{{ t('col.command') }}</th><th>{{ t('col.model') }}</th><th>{{ t('col.error') }}</th><th>{{ t('col.session') }}</th></tr></thead>
 <tbody>
 {% for f in failures %}
-<tr><td class="main-cell">{{ f.ts | when }}</td><td data-label="{{ t('col.command') }}"><code class="evidence">{{ f.command | visible }}</code></td><td data-label="{{ t('col.model') }}">{{ f.model | visible or '–' }}</td><td data-label="{{ t('col.error') }}">{{ why(f.error) | visible if f.error else t('source.' + f.source) }}</td><td data-label="{{ t('col.session') }}"><a href="/sessions/{{ f.session_id }}">{{ f.session_id }}</a></td></tr>
+<tr><td class="main-cell"><code>{{ f.ts | when }}</code></td><td data-label="{{ t('col.command') }}"><code class="evidence">{{ f.command | visible }}</code></td><td data-label="{{ t('col.model') }}"><code>{{ f.model | visible or '–' }}</code></td><td data-label="{{ t('col.error') }}">{{ why(f.error) | visible if f.error else t('source.' + f.source) }}</td><td data-label="{{ t('col.session') }}"><a href="/sessions/{{ f.session_id }}"><code>{{ f.session_id }}</code></a></td></tr>
 {% endfor %}
 </tbody></table></div>
 {% else %}<p class="empty">{{ t('answers.nofail') }}</p>{% endif %}

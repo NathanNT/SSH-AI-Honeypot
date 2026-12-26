@@ -14,6 +14,16 @@ from . import __version__
 from .config import ConfigError, Settings
 
 
+def declare_demo_decoys(store) -> None:
+    """The decoys of the invented company: two in service, one switched off on purpose."""
+    from .collector import add_sensor
+
+    for name, on, ago in (("files01", 1, 40), ("web01-ssh", 1, 15), ("web01-http", 0, 38 * 3600)):
+        add_sensor(store, name)  # its secret is shown to nobody: nothing can speak in its name
+        sent = store.one("SELECT COUNT(*) AS n FROM commands c JOIN sessions s ON s.id=c.session_id WHERE s.sensor=?", (name,))["n"]  # fmt: skip
+        store.write("UPDATE sensors SET enabled=?, last_seen=?, received=? WHERE name=?", (on, time.time() - ago, sent, name))  # fmt: skip
+
+
 def on_demo_data(settings: Settings) -> Settings:
     """The same settings on demo.db, beside the real database, which is never opened.
 
@@ -30,6 +40,7 @@ def on_demo_data(settings: Settings) -> Settings:
             print("Inventing visitors, about half a minute...", flush=True)
             store.delete_demo()
             seed_all(store, chosen)
+        declare_demo_decoys(store)
     finally:
         store.close()
     return chosen

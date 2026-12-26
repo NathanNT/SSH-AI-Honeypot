@@ -155,6 +155,13 @@ def chapters(report: dict, runs: list[dict] = (), lures: list[dict] = ()) -> lis
     return out
 
 
+def opening(told: list[dict]) -> float | None:
+    """The moment to show first: that of the most telling command which the story quotes."""
+    lines = [x for c in told for x in c["lines"]]
+    best = telling([x["text"] for x in lines])
+    return next((x["at"] for x in lines if x["text"] == best), None)
+
+
 def rhythm(times: list[float], total: float, width: int = 100) -> str:
     """One stroke per command, at its moment, as the path of an SVG `width` wide."""
     scale = width / total if total > 0 else 0

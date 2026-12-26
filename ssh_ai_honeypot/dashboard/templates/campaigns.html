@@ -10,7 +10,7 @@
 <h2>{{ t('campaigns.timeline') }}</h2>
 <ol class="lanes">
 {% for c in campaigns[:15] %}<li><a href="/campaigns/{{ c.id }}">{{ t('intent.' + c.intent) }} <code class="typed">{{ bound_by(c) }}</code></a>{{ m.rhythm(c.strokes, num(c.count) ~ ' ' ~ t('journeys.visits')) }}</li>{% endfor %}
-<li aria-hidden="true"><span></span><span class="ends dim"><span>{{ (start | when)[:10] }}</span><span>{{ (now | when)[:10] }}</span></span></li>
+<li aria-hidden="true"><span></span><span class="ends dim"><span><code>{{ (start | when)[:10] }}</code></span><span><code>{{ (now | when)[:10] }}</code></span></span></li>
 </ol>
 </section>
 <section>
@@ -23,7 +23,7 @@
   <td class="n" data-label="{{ t('col.sessions') }}">{{ num(c.count) }}</td>
   <td class="n" data-label="{{ t('col.addresses') }}">{{ num(c.addresses) }}</td>
   <td data-label="{{ t('col.sensor') }}">{% for x in c.sensors %}{{ m.sensor(x, t) }}{{ ', ' if not loop.last }}{% endfor %}</td>
-  <td data-label="{{ t('col.period') }}">{{ (c.first | when)[:16] }}<br>{{ (c.last | when)[:16] }}</td>
+  <td data-label="{{ t('col.period') }}"><code>{{ (c.first | when)[:16] }}</code><br><code>{{ (c.last | when)[:16] }}</code></td>
   <td data-label="{{ t('col.actor') }}">{{ t('actor.' + (c.actors | list)[0]) }}</td>
   <td data-label="{{ t('col.severity') }}">{{ m.severity(c.severity, t) }}</td>
 </tr>
