@@ -24,13 +24,18 @@ ESCAPES = "\x1b]0;owned\x07\x1b]52;c;aGk=\x07\x1b[2J\x1b[31mred\x1b[0m\x9b31m\u2
 KNOWN_TAGS = set(
     """html head meta title link script body a header svg path nav div form input
 button main h1 h2 h3 h4 article small p dl dt dd section ul li ol code span table thead tbody tr th td i rect
-circle label select option details summary pre br strong text line""".split()
+circle label select option details summary pre br strong text line footer""".split()
 )
 PAGES = [
     "/",
     "/sessions",
     "/sessions/evil01",
+    "/journeys",
+    "/campaigns",
+    "/trends",
     "/credentials",
+    "/experiment",
+    "/decoy",
     "/answers",
     "/sandbox",
     "/director",
@@ -83,7 +88,7 @@ def test_everything_needs_a_login(client, store):
     for path in [*PAGES, "/sessions/evil01/report.json", "/sessions/evil01/report.md", "/nope"]:
         response = client.get(path)
         assert response.status_code == 303 and response.headers["location"] == "/login", path
-    for path in ("/api/live", "/api/overview", "/api/sessions/evil01/frames"):
+    for path in ("/api/live", "/api/sessions/evil01/story", "/api/sessions/evil01/frames"):
         assert client.get(path).status_code == 401
     for path in ("/data", "/sessions/evil01/delete", "/logout"):
         assert client.post(path, data={"action": "purge"}).status_code == 303
@@ -147,7 +152,7 @@ def test_open_redirect(signed):
     for back in ("//evil.example", "https://evil.example", "/\\evil.example"):
         response = signed.post("/language", data={"csrf": csrf, "back": back, "lang": "en"})
         assert response.headers["location"] == "/"
-    assert "Overview" in signed.get("/").text
+    assert "Watch" in signed.get("/").text
 
 
 def test_remote_exposure_needs_an_explicit_choice(settings):
@@ -205,7 +210,7 @@ def test_stored_xss_and_escapes_on_every_page(signed, store, ended):
 
 def test_json_apis_are_clean_and_not_sniffable(signed, store):
     poison(store, ended=False)
-    for path in ("/api/live", "/api/overview", "/api/sessions/evil01/frames"):
+    for path in ("/api/live", "/api/sessions/evil01/story", "/api/sessions/evil01/frames"):
         response = signed.get(path)
         assert response.headers["content-type"] == "application/json"
         assert response.headers["x-content-type-options"] == "nosniff"
@@ -380,13 +385,14 @@ def test_password_and_address_options(settings):
 def test_demo_pages_in_both_languages(signed, store, settings):
     assert seed(store, settings, 25) == 25
     sid = store.one("SELECT session_id AS s FROM commands LIMIT 1")["s"]
-    for lang, word in (("en", "Overview"), ("fr", "Vue d&#39;ensemble")):
+    for lang, word in (("en", "Visits"), ("fr", "Visites")):
         signed.post("/language", data={"csrf": token(signed), "lang": lang, "back": "/"})
         for path in [*[p for p in PAGES if "evil" not in p], f"/sessions/{sid}"]:
             page = signed.get(path)
             assert page.status_code == 200 and word in page.text
             assert not re.search(
-                r">\s*(?:nav|col|intent|severity|source|stage|data)\.\w+\s*<", page.text
+                r">\s*(?:nav|col|intent|severity|source|stage|data|told|story|why|watch|health|decoy|else|filter)\.[\w.]+\s*<",
+                page.text,
             )
     assert store.one("SELECT COUNT(*) AS n FROM sessions WHERE ip NOT LIKE '192.0.2.%' AND ip NOT LIKE '198.51.100.%' AND ip NOT LIKE '203.0.113.%'")["n"] == 0  # fmt: skip
     assert store.delete_demo() == 25
@@ -403,8 +409,71 @@ def test_translations_are_complete():
     assert used <= set(i18n.TEXT), used - set(i18n.TEXT)
 
 
-def test_overview_json(signed, store, settings):
-    seed(store, settings, 10)
-    data = signed.get("/api/overview").json()
-    assert len(data["activity"]) == 24 and data["places"]
-    assert json.loads(signed.get("/api/live").text)["rows"]
+def test_first_run_tells_what_to_do(signed):
+    page = signed.get("/").text
+    assert "ssh-ai-honeypot demo" in page and "Le leurre attend son premier visiteur" in page
+
+
+def test_home_says_who_is_there_and_what_to_look_at(signed, store, settings):
+    seed(store, settings, 40)
+    page, live = signed.get("/").text, json.loads(signed.get("/api/live").text)
+    assert live["rows"] and live["who"] in page and page.count('class="card"') == len(live["rows"])
+    assert all(r["screen"] and r["rhythm"].startswith("M") for r in live["rows"])
+    ids = signed.dashboard.watch()["ids"]
+    found = signed.get("/sessions?only=worth").text
+    assert ids and all(f"/sessions/{sid}" in found for sid in ids[:40])
+    assert signed.get("/sessions?only=live").text.count("data-label") // 7 == live["rows"].__len__()
+
+
+def test_a_crowd_does_not_fill_the_home_page(signed, store):
+    for i in range(60):
+        poison(store, f"crowd{i}", text="id", ended=False)
+    page, live = signed.get("/").text, signed.get("/api/live").json()
+    assert live["who"] == "60 visiteurs" and len(live["rows"]) == 4 and len(live["others"]) == 20
+    assert page.count('class="card"') == 4
+
+
+def test_the_story_is_served_live(signed, store):
+    poison(store, ended=False)
+    told = signed.get("/api/sessions/evil01/story").json()
+    assert told["live"] and told["chapters"][0]["title"] == "Arrivée"
+    assert signed.get("/api/sessions/nobody/story").status_code == 404
+    page = signed.get("/sessions/evil01").text
+    assert page.count("<li data-at=") == len(told["chapters"])
+
+
+def test_theme(signed):
+    assert 'data-theme="dark"' in signed.get("/").text
+    signed.post("/language", data={"csrf": token(signed), "back": "/", "theme": "light"})
+    assert 'data-theme="light"' in signed.get("/data").text
+    signed.post("/language", data={"csrf": token(signed), "back": "/", "theme": '"><script>'})
+    assert 'data-theme="light"' in signed.get("/data").text
+
+
+def luminance(color: str) -> float:
+    parts = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+@pytest.mark.parametrize("theme", [0, 1])
+def test_every_text_colour_can_be_read(theme):
+    from ssh_ai_honeypot.dashboard.app import HERE
+
+    css = (HERE / "static" / "style.css").read_text("utf-8")
+    pairs = re.findall(r"--(\w+): light-dark\((#\w{6}), (#\w{6})\)", css)
+    colors = {name: values[theme] for name, *values in pairs}
+    for text in ("ink", "soft", "dim", "typed", "alarm"):
+        for ground in ("page", "panel", "deep", "raised"):
+            a, b = sorted((luminance(colors[text]), luminance(colors[ground])))
+            assert (b + 0.05) / (a + 0.05) >= 4.5, (text, ground)
+
+
+def test_nothing_comes_from_elsewhere():
+    from ssh_ai_honeypot.dashboard.app import HERE
+
+    for file in [*(HERE / "static").glob("*.*s*"), *(HERE / "templates").glob("*.html")]:
+        text = file.read_text("utf-8").replace("http://www.w3.org/2000/svg", "")
+        assert "@import" not in text and not re.search(r"(?:src|href)=.https?:|url\(.?https?:", text), file  # fmt: skip
+        assert "style=" not in text or file.suffix == ".js", file
+    assert (HERE / "static/fonts/OFL.txt").exists()

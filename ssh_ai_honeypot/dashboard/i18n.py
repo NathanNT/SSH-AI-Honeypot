@@ -8,9 +8,16 @@ import time
 TEXT = {
     # navigation
     "app": ("Registre du leurre", "Decoy logbook"),
-    "nav.overview": ("Vue d'ensemble", "Overview"),
-    "nav.sessions": ("Sessions", "Sessions"),
-    "nav.journeys": ("Parcours", "Journeys"),
+    "nav.watch": ("Veille", "Watch"),
+    "nav.visits": ("Visites", "Visits"),
+    "nav.trends": ("Tendances", "Trends"),
+    "nav.decoy": ("Leurre", "Decoy"),
+    "nav.main": ("Navigation principale", "Main navigation"),
+    "nav.inside": ("Dans cette partie", "In this part"),
+    "nav.general": ("Vue générale", "Overview"),
+    "nav.state": ("État", "Status"),
+    "nav.sessions": ("Toutes les visites", "All visits"),
+    "nav.journeys": ("D'un leurre à l'autre", "From decoy to decoy"),
     "nav.campaigns": ("Campagnes", "Campaigns"),
     "nav.experiment": ("Comparaison", "Comparison"),
     "nav.credentials": ("Identifiants", "Credentials"),
@@ -28,6 +35,137 @@ TEXT = {
     "login.submit": ("Se connecter", "Sign in"),
     "login.error": ("Utilisateur ou mot de passe incorrect.", "Wrong user or password."),
     "login.wait": ("Trop d'essais. Réessayez dans quelques minutes.", "Too many attempts. Try again in a few minutes."),
+    "theme": ("Thème", "Theme"),
+    "theme.dark": ("Sombre", "Dark"),
+    "theme.light": ("Clair", "Light"),
+    "theme.auto": ("Comme le système", "Same as system"),
+    # watch
+    "watch.nobody": ("Personne", "Nobody"),
+    "watch.one": ("1 visiteur", "1 visitor"),
+    "watch.many": ("{n} visiteurs", "{n} visitors"),
+    "watch.inside": ("dans le leurre.", "in the decoy."),
+    "watch.look.none": ("Rien d'inhabituel depuis hier.", "Nothing unusual since yesterday."),
+    "watch.look.one": ("1 visite", "1 visit"),
+    "watch.look.many": ("{n} visites", "{n} visits"),
+    "watch.look.end": ("à regarder depuis hier.", "to look at since yesterday."),
+    "watch.last": ("Dernière visite terminée il y a", "Last visit ended"),
+    "watch.now": ("Dans le leurre", "In the decoy"),
+    "watch.now.sub": ("Ce que tape le visiteur, et ce que répond le leurre", "What the visitor types, and what the decoy answers"),
+    "watch.others": ("Et aussi dans le leurre :", "Also in the decoy:"),
+    "watch.title": ("À regarder", "Worth a look"),
+    "watch.sub": ("24 dernières heures, le plus parlant d'abord", "Last 24 hours, most telling first"),
+    "watch.none": ("Aucune visite ne sort de l'ordinaire. Le détail reste dans Visites.", "No visit stands out. Details stay in Visits."),
+    "watch.all": ("Voir les {n} visites à regarder", "See the {n} visits worth a look"),
+    "watch.rest": ("Le reste", "The rest"),
+    "watch.rest.some": ("{n} autres visites sans rien de particulier, dont {m} sans aucune commande.", "{n} other visits with nothing special, {m} of them without any command."),
+    "watch.rest.all": ("Tout voir", "See everything"),
+    "watch.alike.one": ("et 1 visite semblable", "and 1 similar visit"),
+    "watch.alike.many": ("et {n} visites semblables", "and {n} similar visits"),
+    "watch.first": ("Le leurre attend son premier visiteur.", "The decoy is waiting for its first visitor."),
+    "watch.first.1": ("Lancez le leurre avec", "Start the decoy with"),
+    "watch.first.2": ("Connectez-vous vous-même pour essayer : votre visite s'affichera ici.", "Connect to it yourself to try: your visit will show here."),
+    "watch.first.3": ("Ou remplissez cette page de visiteurs inventés avec", "Or fill this page with invented visitors, with"),
+    "ago": ("il y a {d}", "{d} ago"),
+    "offline": ("Le tableau de bord ne répond plus. Nouvel essai dans quelques secondes.", "The dashboard does not answer. Trying again in a few seconds."),
+    "why.high": ("gravité élevée", "high severity"),
+    "why.medium": ("gravité moyenne", "medium severity"),
+    "why.lure": ("a utilisé un compte piège", "used a planted account"),
+    "why.prepared": ("un décor lui a été préparé", "a decor was prepared for it"),
+    "why.marker": ("a obéi à une consigne pour agents IA", "obeyed an instruction for AI agents"),
+    "why.agent": ("probablement un agent IA", "probably an AI agent"),
+    "why.human": ("probablement une personne", "probably a person"),
+    "why.long": ("est resté longtemps", "stayed long"),
+    # the state of the decoy
+    "health.good": ("Le leurre va bien", "The decoy is fine"),
+    "health.one": ("1 point à voir", "1 thing to check"),
+    "health.many": ("{n} points à voir", "{n} things to check"),
+    "health.good.sub": ("Les réponses partent, les leurres donnent de leurs nouvelles, la dépense reste sous les plafonds.", "Answers go out, decoys report in, spending stays under the caps."),
+    "health.cap.day": ("La dépense du jour atteint son plafond : les réponses reviennent à l'émulation locale.", "Today's spending reaches its cap: answers fall back to local emulation."),
+    "health.cap.month": ("La dépense du mois atteint son plafond : les réponses reviennent à l'émulation locale.", "This month's spending reaches its cap: answers fall back to local emulation."),
+    "health.models": ("Plus de la moitié des derniers appels aux modèles ont échoué.", "More than half of the latest model calls failed."),
+    "health.silent": ("Ce leurre n'a rien envoyé depuis un jour ou plus :", "This decoy has sent nothing for a day or more:"),
+    "health.see": ("Voir", "See"),
+    "decoy.spend": ("Dépense", "Spending"),
+    "decoy.today": ("Aujourd'hui", "Today"),
+    "decoy.month": ("Ce mois-ci", "This month"),
+    "decoy.parts": ("Ce qui sert", "What is in use"),
+    "decoy.models": ("Modèles d'IA", "AI models"),
+    "decoy.never": ("jamais utilisé", "never used"),
+    "decoy.lastuse": ("dernière activité il y a {d}", "last active {d} ago"),
+    "decoy.nosensor": ("Aucun leurre distant : tout se passe sur cette machine.", "No remote decoy: everything happens on this machine."),
+    "sensor.local": ("ce leurre", "this decoy"),
+    # filters of the visits
+    "filter.worth": ("À regarder, 24 h", "Worth a look, 24 h"),
+    "filter.live": ("En cours", "In progress"),
+    "filter.label": ("Afficher", "Show"),
+    "filter.clear": ("Tout afficher", "Show everything"),
+    "col.rhythm": ("Rythme", "Rhythm"),
+    "rhythm.sub": ("Un trait par commande, à son moment. Tous les rythmes couvrent 3 minutes.", "One stroke per command, at its moment. Every rhythm covers 3 minutes."),
+    # the story of a session
+    "told.agent": ("Probablement un agent IA", "Probably an AI agent"),
+    "told.human": ("Probablement une personne", "Probably a person"),
+    "told.script": ("Probablement un script", "Probably a script"),
+    "told.unknown": ("Auteur indéterminé", "Author undetermined"),
+    "told.as": ("sous le compte", "under the account"),
+    "told.mining": ("A voulu miner de la cryptomonnaie", "Tried to mine cryptocurrency"),
+    "told.destruction": ("A voulu détruire des données", "Tried to destroy data"),
+    "told.malware": ("A installé un programme malveillant", "Installed malware"),
+    "told.persistence": ("A voulu garder un accès", "Tried to keep an access"),
+    "told.proxy": ("A voulu passer par ici pour aller ailleurs", "Tried to use this machine as a relay"),
+    "told.credentials": ("A cherché des identifiants", "Looked for credentials"),
+    "told.pivot": ("A visé d'autres machines", "Aimed at other machines"),
+    "told.download": ("A téléchargé des outils", "Downloaded tools"),
+    "told.takeover": ("A voulu prendre le contrôle", "Tried to take control"),
+    "told.recon": ("A regardé autour de lui", "Looked around"),
+    "told.access": ("Est entré sans rien faire", "Came in and did nothing"),
+    "told.bruteforce": ("A essayé des mots de passe, sans entrer", "Tried passwords, without getting in"),
+    "story.title": ("Le récit", "The story"),
+    "story.click": ("Choisissez une commande pour la revoir à l'écran", "Pick a command to see it on screen"),
+    "story.terminal": ("Son écran", "Its screen"),
+    "story.live": ("en direct", "live"),
+    "story.arrival.in": ("Arrivée", "Arrival"),
+    "story.arrival.out": ("N'est pas entré", "Did not get in"),
+    "story.tries.0": ("Au premier essai", "At the first attempt"),
+    "story.tries.1": ("Après 1 essai refusé", "After 1 refused attempt"),
+    "story.tries.n": ("Après {n} essais refusés", "After {n} refused attempts"),
+    "story.refused.1": ("1 essai refusé", "1 refused attempt"),
+    "story.refused.n": ("{n} essais refusés", "{n} refused attempts"),
+    "story.phase.look": ("Regarde où il est", "Looks around"),
+    "story.phase.secrets": ("Cherche des accès", "Looks for credentials"),
+    "story.phase.database": ("Fouille une base de données", "Searches a database"),
+    "story.phase.move": ("Vise une autre machine", "Aims at another machine"),
+    "story.phase.tools": ("Fait venir des outils", "Brings in tools"),
+    "story.phase.run": ("Lance un programme", "Runs a program"),
+    "story.phase.stay": ("Prépare son retour", "Prepares to come back"),
+    "story.phase.hide": ("Efface ses traces", "Covers its tracks"),
+    "story.phase.impact": ("Exploite ou abîme la machine", "Exploits or damages the machine"),
+    "story.more": ("et {n} autres commandes", "and {n} more commands"),
+    "story.more.1": ("et 1 autre commande", "and 1 more command"),
+    "story.bait": ("Y trouve un compte piège :", "Finds a planted account there:"),
+    "story.prepared": ("Lit le décor préparé pour lui", "Reads the decor prepared for it"),
+    "story.backstage.published": ("En coulisses, un décor est prêt", "Backstage, a decor is ready"),
+    "story.backstage.stopped": ("En coulisses, un décor est arrêté par les contrôles", "Backstage, a decor is stopped by the checks"),
+    "story.backstage.tried": ("En coulisses, une préparation sans suite", "Backstage, a preparation that led nowhere"),
+    "story.backstage.see": ("Voir ce qui a été préparé", "See what was prepared"),
+    "story.end.exit": ("Part de lui-même", "Leaves by itself"),
+    "story.end.closed": ("Coupe la connexion", "Drops the connection"),
+    "story.end.cut": ("Mis dehors : trop de commandes", "Thrown out: too many commands"),
+    "story.end.time": ("Mis dehors : durée maximale atteinte", "Thrown out: longest stay reached"),
+    "story.end.tries": ("Mis dehors avant d'entrer", "Thrown out before getting in"),
+    "story.end.lost": ("Fin inconnue : le leurre s'est arrêté", "Unknown end: the decoy stopped"),
+    "story.still": ("Toujours là", "Still here"),
+    "else.title": ("Et ailleurs", "And elsewhere"),
+    "else.none": ("Aucune autre visite connue de ce visiteur.", "No other known visit of this visitor."),
+    "else.path": ("Un compte piège relie ces visites :", "A planted account links these visits:"),
+    "else.same": ("Autres visites de cette adresse :", "Other visits from this address:"),
+    "else.campaign": ("Fait partie d'une campagne :", "Belongs to a campaign:"),
+    "else.here": ("vous êtes ici", "you are here"),
+    "else.after": ("{d} plus tard", "{d} later"),
+    "evidence.title": ("Les pièces", "The evidence"),
+    "session.export": ("Exporter", "Export"),
+    "session.kept": ("Effacée automatiquement dans {n} jours. Exportez-la pour la garder.", "Erased automatically in {n} days. Export it to keep it."),
+    "session.facts": ("Connexion et client", "Connection and client"),
+    "loading": ("Chargement…", "Loading…"),
     # overview
     "fig.live": ("en cours", "in progress"),
     "fig.sessions": ("sessions en 24 h", "sessions in 24 h"),
@@ -143,6 +281,7 @@ TEXT = {
     # journeys
     "journeys.sub": ("Un compte piège n'existe qu'à un endroit. Qui l'utilise ailleurs l'a lu là, même s'il change d'adresse.", "A decoy account exists in one place only. Whoever uses it elsewhere has read it there, even from another address."),
     "journeys.none": ("Aucun compte piège utilisé pour l'instant.", "No decoy account has been used yet."),
+    "journeys.visits": ("visites", "visits"),
     "journeys.steps": ("étapes", "steps"),
     "journeys.addresses": ("adresses", "addresses"),
     "journeys.address": ("adresse", "address"),
@@ -206,8 +345,8 @@ TEXT = {
     "session.defang": ("Adresses neutralisées (hxxp, [.]) : à ne pas ouvrir.", "Addresses are defanged (hxxp, [.]): do not open them."),
     "session.decisions": ("Décisions de passage en VM", "VM pass-through decisions"),
     "session.output": ("Sortie", "Output"),
-    "session.json": ("Exporter en JSON", "Export as JSON"),
-    "session.md": ("Exporter en Markdown", "Export as Markdown"),
+    "session.json": ("En JSON", "As JSON"),
+    "session.md": ("Exporter", "Export"),
     "session.delete": ("Supprimer cette session", "Delete this session"),
     "session.fingerprint": ("Empreinte HASSH", "HASSH fingerprint"),
     "play": ("Lire", "Play"),
@@ -374,9 +513,11 @@ def reason(text: str | None, lang: str) -> str:
 def translator(lang: str):
     index = 0 if lang == "fr" else 1
 
-    def translate(key: str) -> str:
+    def translate(key: str, **values) -> str:
+        """Values replace {names} in our own sentence. They are never read as a pattern."""
         entry = TEXT.get(key)
-        return entry[index] if entry else key
+        text = entry[index] if entry else key
+        return re.sub(r"\{(\w+)\}", lambda m: str(values.get(m[1], m[0])), text) if values else text
 
     return translate
 
@@ -466,6 +607,15 @@ def backstage(text: str, lang: str) -> str:
             if re.fullmatch(pattern, text, re.S):
                 return re.sub(r"\((\d+) rows\)", r"(\1 lignes)", re.sub(pattern, french, text, count=1, flags=re.S))  # fmt: skip
     return text
+
+
+def clock(seconds) -> str:
+    """Time since the arrival: 1:05, or 2:03:20."""
+    seconds = int(max(0, seconds or 0))
+    hours = (
+        f"{seconds // 3600}:{seconds % 3600 // 60:02d}" if seconds >= 3600 else str(seconds // 60)
+    )
+    return f"{hours}:{seconds % 60:02d}"
 
 
 def when(ts) -> str:

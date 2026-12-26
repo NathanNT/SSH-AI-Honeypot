@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ t('nav.watch') }}{% endblock %}
+{% block main %}
+<h1 class="lead">{{ t('watch.first') }}</h1>
+<ol class="steps">
+  <li>{{ t('watch.first.1') }} <code class="typed">ssh-ai-honeypot serve</code></li>
+  <li>{{ t('watch.first.2') }}</li>
+  <li>{{ t('watch.first.3') }} <code class="typed">ssh-ai-honeypot demo</code></li>
+</ol>
+{% endblock %}

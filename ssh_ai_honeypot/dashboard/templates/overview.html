@@ -1,79 +1,47 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m %}
-{% block title %}{{ t('nav.overview') }}{% endblock %}
+{% block title %}{{ t('nav.watch') }}{% endblock %}
+{% set count = watch.found | length %}
 {% block main %}
-<h1 class="sr">{{ t('nav.overview') }}</h1>
-<dl class="figures" data-live>
-  <div><dd data-figure="live">{{ num(figures.live) }}</dd><dt>{{ t('fig.live') }}</dt></div>
-  <div><dd data-figure="sessions">{{ num(figures.sessions) }}</dd><dt>{{ t('fig.sessions') }}</dt></div>
-  <div><dd data-figure="sources">{{ num(figures.sources) }}</dd><dt>{{ t('fig.sources') }}</dt></div>
-  <div><dd data-figure="logins">{{ num(figures.logins) }}</dd><dt>{{ t('fig.logins') }}</dt></div>
-  <div><dd data-figure="cost">{{ money(figures.cost) }}</dd><dt>{{ t('fig.cost') }} {{ t('fig.of') }} {{ money(settings.budget_global_day) }}</dt></div>
-</dl>
+<h1 class="lead"><strong class="typed" data-live-who aria-live="polite">{{ live.who }}</strong> {{ t('watch.inside') }}
+{% if not count %}{{ t('watch.look.none') }}{% else %}<strong>{{ t('watch.look.one') if count == 1 else t('watch.look.many', n=count) }}</strong> {{ t('watch.look.end') }}{% endif %}</h1>
 
-<section>
-<h2>{{ t('live.title') }}</h2>
-<p class="empty" data-live-empty{% if live %} hidden{% endif %}>{{ t('live.none') }}</p>
-<ul class="live-list" data-live-rows>
-{% for s in live %}
-<li>
-  <a href="/sessions/{{ s.id }}"><code>{{ s.ip | visible }}</code></a>
-  <span>{{ s.username | visible }}</span>
-  <code class="evidence">{{ s.last | visible }}</code>
-  <span class="dim">{{ (now - s.started) | duration }}</span>
+<section id="live"{% if not live.cards %} hidden{% endif %}>
+<h2>{{ t('watch.now') }} <small>{{ t('watch.now.sub') }}</small></h2>
+<ul class="cards" data-live-cards>
+{% for s in live.cards %}
+<li class="card">
+  <div class="card-head"><div><a href="/sessions/{{ s.id }}">{{ t('intent.' + s.intent) }}</a><p class="dim">{{ t('actor.' + s.actor) }}, {{ s.ip | visible }}{% if s.country %}, {{ s.country | visible }}{% endif %}</p></div><span>{{ s.length | duration }}</span></div>
+  <pre class="screen small" aria-hidden="true">{% for x in s.screen %}<span class="ask">$ </span><span class="typed">{{ x.line | visible }}</span>
+{% if x.output %}{{ x.output | visible }}
+{% endif %}{% endfor %}<span class="ask">$ </span><span class="caret"></span></pre>
+  <div class="card-foot">{{ m.rhythm(s.rhythm, num(s.commands) ~ ' ' ~ t('col.commands')) }}{{ m.severity(s.severity, t) }}</div>
 </li>
 {% endfor %}
 </ul>
+<p class="others" data-live-others{% if not live.others %} hidden{% endif %}><span class="dim">{{ t('watch.others') }}</span> {% for s in live.others %}<a href="/sessions/{{ s.id }}">{{ s.ip | visible }}</a> {% endfor %}</p>
 </section>
 
-<div class="pair">
+{% if count %}
 <section>
-<h2>{{ t('activity.title') }}</h2>
-<div class="chart" id="activity" data-label="{{ t('fig.sessions') }}"></div>
-</section>
-<section>
-<h2>{{ t('sources.title') }} <small>{{ t('sources.sub') }}</small></h2>
-<svg class="split" viewBox="0 0 400 24" preserveAspectRatio="none" aria-hidden="true">
-{% set at = namespace(x=0) %}
-{% for s in sources if s.n %}<rect class="c-{{ s.key }}" x="{{ at.x }}" y="0" width="{{ [s.share * 400 - 2, 1] | max }}" height="24"/>{% set at.x = at.x + s.share * 400 %}{% endfor %}
-</svg>
-<table class="key">
-{% for s in sources %}
-<tr><th scope="row"><i class="c-{{ s.key }}"></i>{{ t('source.' + s.key) }}</th><td class="n">{{ num(s.n) }}</td><td class="n">{{ num(s.share * 100, 0) }} %</td></tr>
+<h2>{{ t('watch.title') }} <small>{{ t('watch.sub') }}</small></h2>
+<ul class="found">
+{% for s in watch.found[:found] %}
+<li>
+  <span class="dim">{{ t('ago', d=(now - s.started) | duration) }}</span>
+  <div><a href="/sessions/{{ s.id }}">{{ t('intent.' + s.intent) }}</a>
+    <p class="dim">{% set why = s.reasons | reject('in', ['high', 'medium']) | list %}{% if why %}{% for r in why %}{{ t('why.' + r) | sentence if loop.first else t('why.' + r) }}{{ ', ' if not loop.last }}{% endfor %}{% else %}{{ t('actor.' + s.actor) }}{% endif %}{% if s.alike %}, <a href="/campaigns/{{ s.campaign }}">{{ t('watch.alike.one') if s.alike == 1 else t('watch.alike.many', n=s.alike) }}</a>{% endif %}</p></div>
+  <code class="typed quote">{{ s.telling | visible }}</code>
+  {{ m.severity(s.severity, t) }}
+</li>
 {% endfor %}
-</table>
-</section>
-</div>
-
-<section>
-<h2>{{ t('map.title') }}</h2>
-<p class="note">{{ t('map.sub') if places else t('map.none') }}</p>
-<div class="map-row">
-<svg class="map" id="map" viewBox="0 0 1000 420" role="img" aria-label="{{ t('map.title') }}">{{ land }}</svg>
-{% if places %}
-<table class="key" aria-label="{{ t('top.places') }}">
-{% for p in places[:8] %}
-<tr><th scope="row">{{ m.place(p, t) }}</th><td class="n">{{ num(p.n) }}</td></tr>
-{% endfor %}
-</table>
-{% endif %}
-</div>
-</section>
-
-{% if commands %}
-<section>
-<h2>{{ t('top.commands') }}</h2>
-<table class="bars">
-{% for c in commands %}
-<tr><th scope="row"><code class="evidence">{{ c.line | visible }}</code></th>
-<td><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ c.n / commands[0].n * 100 }}" height="10"/></svg></td><td class="n">{{ num(c.n) }}</td></tr>
-{% endfor %}
-</table>
+</ul>
+{% if count > found %}<p><a href="/sessions?only=worth">{{ t('watch.all', n=watch.ids | length) }}</a></p>{% endif %}
 </section>
 {% endif %}
 
 <section>
-<h2>{{ t('recent.title') }}</h2>
-{% if recent %}{{ m.session_table(recent, t, num) }}{% else %}<p class="empty">{{ t('sessions.empty') }}</p>{% endif %}
+<h2>{{ t('watch.rest') }}</h2>
+<p class="soft">{% if watch.rest %}{{ t('watch.rest.some', n=num(watch.rest), m=num(watch.silent)) }} {% endif %}{% if watch.last and not live.cards %}{{ t('watch.last') }} {{ (now - watch.last) | duration }}. {% endif %}<a href="/sessions">{{ t('watch.rest.all') }}</a></p>
 </section>
 {% endblock %}

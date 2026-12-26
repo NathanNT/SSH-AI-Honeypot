@@ -2,6 +2,7 @@
 {% import "_macros.html" as m %}
 {% block title %}{{ t('nav.campaigns') }}{% endblock %}
 {% block main %}
+{{ m.visits_tabs(path, t) }}
 <h1>{{ t('nav.campaigns') }}</h1>
 <p class="note">{{ t('campaigns.sub') }}</p>
 {% if campaigns %}
@@ -11,7 +12,7 @@
 <svg class="lanes" viewBox="0 0 1000 {{ lanes | length * 26 + 30 }}" role="img" aria-label="{{ t('campaigns.timeline') }}">
 {% for d in days %}<line x1="{{ d.x }}" x2="{{ d.x }}" y1="0" y2="{{ lanes | length * 26 + 6 }}"/><text x="{{ d.x }}" y="{{ lanes | length * 26 + 24 }}" text-anchor="middle">{{ d.label }}</text>{% endfor %}
 {% for l in lanes %}
-<a href="/campaigns/{{ l.id }}"><text class="name" x="0" y="{{ loop.index0 * 26 + 18 }}">{{ l.id }}</text></a>
+<a href="/campaigns/{{ l.id }}"><text class="name" x="0" y="{{ loop.index0 * 26 + 18 }}">{{ t('intent.' + l.intent) | truncate(29, true, '…') }}</text></a>
 {% set y = loop.index0 * 26 + 14 %}
 {% for x in l.points %}<circle cx="{{ x }}" cy="{{ y }}" r="5"/>{% endfor %}
 {% endfor %}
@@ -20,17 +21,16 @@
 </section>
 <section>
 <div class="scroll"><table class="rows stack">
-<thead><tr><th>{{ t('col.campaign') }}</th><th class="n">{{ t('col.sessions') }}</th><th class="n">{{ t('col.addresses') }}</th><th>{{ t('col.sensor') }}</th><th>{{ t('col.period') }}</th><th>{{ t('col.actor') }}</th><th>{{ t('col.intent') }}</th><th>{{ t('col.severity') }}</th></tr></thead>
+<thead><tr><th>{{ t('col.campaign') }}</th><th class="n">{{ t('col.sessions') }}</th><th class="n">{{ t('col.addresses') }}</th><th>{{ t('col.sensor') }}</th><th>{{ t('col.period') }}</th><th>{{ t('col.actor') }}</th><th>{{ t('col.severity') }}</th></tr></thead>
 <tbody>
 {% for c in campaigns %}
 <tr>
-  <td class="main-cell"><a href="/campaigns/{{ c.id }}">{{ c.id }}</a>{% if c.demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</td>
+  <td class="main-cell"><a href="/campaigns/{{ c.id }}">{{ t('intent.' + c.intent) }}</a><br><span class="dim">{{ c.id }}</span></td>
   <td class="n" data-label="{{ t('col.sessions') }}">{{ num(c.count) }}</td>
   <td class="n" data-label="{{ t('col.addresses') }}">{{ num(c.addresses) }}</td>
-  <td data-label="{{ t('col.sensor') }}">{{ c.sensors | join(', ') | visible }}</td>
+  <td data-label="{{ t('col.sensor') }}">{% for x in c.sensors %}{{ m.sensor(x, t) }}{{ ', ' if not loop.last }}{% endfor %}</td>
   <td data-label="{{ t('col.period') }}">{{ (c.first | when)[:16] }}<br>{{ (c.last | when)[:16] }}</td>
   <td data-label="{{ t('col.actor') }}">{{ t('actor.' + (c.actors | list)[0]) }}</td>
-  <td data-label="{{ t('col.intent') }}">{{ t('intent.' + c.intent) }}</td>
   <td data-label="{{ t('col.severity') }}">{{ m.severity(c.severity, t) }}</td>
 </tr>
 {% endfor %}

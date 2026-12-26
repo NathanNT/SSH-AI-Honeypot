@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% import "_macros.html" as m %}
 {% block title %}{{ t('nav.data') }}{% endblock %}
 {% block main %}
+{{ m.decoy_tabs(path, t) }}
 <h1>{{ t('nav.data') }}</h1>
 {% if done is not none %}<p class="notice" role="status">{{ num(done) }} {{ t('data.done') }}</p>{% endif %}
 <dl class="facts">

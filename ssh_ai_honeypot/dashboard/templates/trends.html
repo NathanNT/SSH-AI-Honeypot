@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ t('nav.trends') }}{% endblock %}
+{% block main %}
+{{ m.trends_tabs(path, t) }}
+<h1 class="sr">{{ t('nav.trends') }}</h1>
+<section>
+<h2>{{ t('activity.title') }}</h2>
+<ol class="hours">
+{% for h in activity %}<li><span class="n">{{ num(h.n) if h.n }}</span><svg viewBox="0 0 10 100" preserveAspectRatio="none" aria-hidden="true"><rect y="{{ 100 - h.share * 100 }}" width="10" height="{{ h.share * 100 }}"/></svg><span class="dim">{{ h.hour[:2] }}</span></li>{% endfor %}
+</ol>
+</section>
+<section>
+<h2>{{ t('map.title') }}</h2>
+<p class="note">{{ t('map.sub') if places else t('map.none') }}</p>
+{% if places %}
+<div class="where">
+<svg class="map" viewBox="0 0 1040 370" role="img" aria-label="{{ t('map.title') }}">
+{% for row in land %}<text x="0" y="{{ loop.index * 14 }}" xml:space="preserve">{{ row }}</text>{% endfor %}
+{% for s in spots %}<rect class="under" x="{{ s.x - (s.n | string | length) * 7 - 5 }}" y="{{ s.y - 13 }}" width="{{ (s.n | string | length) * 14 + 10 }}" height="26"/><text class="spot" x="{{ s.x }}" y="{{ s.y + 8 }}" text-anchor="middle">{{ s.n }}</text>{% endfor %}
+</svg>
+<table class="key" aria-label="{{ t('top.places') }}">
+{% for p in places[:8] %}<tr><th scope="row">{{ m.place(p, t) }}</th><td class="n">{{ num(p.n) }}</td></tr>{% endfor %}
+</table>
+</div>
+{% endif %}
+</section>
+{% if commands %}
+<section>
+<h2>{{ t('top.commands') }}</h2>
+<table class="bars">
+{% for c in commands %}<tr><th scope="row"><code class="typed">{{ c.line | visible }}</code></th><td>{{ m.meter(c.n / commands[0].n * 100) }}</td><td class="n">{{ num(c.n) }}</td></tr>{% endfor %}
+</table>
+</section>
+{% endif %}
+{% endblock %}

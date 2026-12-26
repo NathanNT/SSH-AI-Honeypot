@@ -10,7 +10,6 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from markupsafe import Markup
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -28,13 +27,16 @@ from ..experiment import compare
 from ..journeys import journeys
 from ..sanitize import defang, replay_text, visible
 from ..store import Store
-from . import data, i18n
+from . import data, i18n, story
 from .auth import COOKIE, SESSION_SECONDS, Sessions, check_password, hash_password
 
 HERE = Path(__file__).parent
+THEMES = ("dark", "light", "auto")
+LIVE_CARDS = 4  # visitors shown with their screen on the home page
+FOUND = 6  # visits worth a look on the home page
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     # Not "no-referrer": browsers would then send "Origin: null" with our own forms.
@@ -44,6 +46,12 @@ HEADERS = {
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Cache-Control": "no-store",
 }
+
+
+def part_of(path: str) -> str:
+    """The entry of the main menu that a page belongs to."""
+    parts = {"visits": ("/sessions", "/journeys", "/campaigns"), "trends": ("/trends", "/credentials", "/experiment"), "decoy": ("/decoy", "/answers", "/sandbox", "/director", "/data")}  # fmt: skip
+    return next((name for name, starts in parts.items() if path.startswith(starts)), "watch" if path == "/" else "")  # fmt: skip
 
 
 def host_name(value: str) -> str:
@@ -128,9 +136,11 @@ class Dashboard:
             defang=defang,
             when=i18n.when,
             duration=i18n.duration,
+            clock=i18n.clock,
+            sentence=lambda text: text[:1].upper() + text[1:],
         )
-        # Our own file, generated from public map data: the only markup inserted as is.
-        self.land = Markup((HERE / "templates" / "_world.svg").read_text(encoding="utf-8"))  # noqa: S704
+        self.env.globals["story_note"] = story_note
+        self.land = (HERE / "world.txt").read_text(encoding="utf-8").split("\n")
         routes = [
             Route("/", self.overview),
             Route("/login", self.login_page, methods=["GET"]),
@@ -145,6 +155,8 @@ class Dashboard:
             Route("/campaigns", self.campaigns),
             Route("/campaigns/{cid}", self.campaign),
             Route("/campaigns/{cid}/{kind}", self.campaign_export),
+            Route("/trends", self.trends),
+            Route("/decoy", self.decoy),
             Route("/experiment", self.experiment),
             Route("/credentials", self.credentials),
             Route("/answers", self.answers),
@@ -156,7 +168,7 @@ class Dashboard:
             Route("/data", self.data_action, methods=["POST"]),
             Route("/language", self.language, methods=["POST"]),
             Route("/api/live", self.api_live),
-            Route("/api/overview", self.api_overview),
+            Route("/api/sessions/{sid}/story", self.api_story),
             Route("/api/sessions/{sid}/frames", self.api_frames),
             Mount("/static", StaticFiles(directory=HERE / "static")),
         ]
@@ -165,6 +177,8 @@ class Dashboard:
 
         self.grouping = threading.Lock()
         self.known: tuple[float, list[dict]] = (0.0, [])
+        self.watching = threading.Lock()
+        self.watched: tuple[float, dict] = (0.0, {})
 
     # --- helpers
     def all_campaigns(self) -> list[dict]:
@@ -175,6 +189,22 @@ class Dashboard:
                 found = campaigns(self.store)
                 self.known = (time.monotonic(), found)
             return found
+
+    def campaign_of(self) -> dict[str, str]:
+        return {s["id"]: c["id"] for c in self.all_campaigns() for s in c["sessions"]}
+
+    def watch(self, fresh: bool = False) -> dict:
+        """The last day, read session by session: kept for a few seconds."""
+        with self.watching:
+            made, found = self.watched
+            if fresh or not made or time.monotonic() - made > 15:
+                found = data.watch(self.store, self.campaign_of())
+                self.watched = (time.monotonic(), found)
+            return found
+
+    def theme(self, request: Request) -> str:
+        choice = request.cookies.get("theme", "")
+        return choice if choice in THEMES else "dark"
 
     def lang(self, request: Request) -> str:
         choice = request.cookies.get("lang", "")
@@ -187,6 +217,9 @@ class Dashboard:
             t=t,
             lang=lang,
             path=request.url.path,
+            part=part_of(request.url.path),
+            theme=self.theme(request),
+            health=data.health(self.store, self.settings) if login else [],
             csrf=login.csrf if login else "",
             user=login.user if login else "",
             settings=self.settings,
@@ -268,37 +301,53 @@ class Dashboard:
         if not back.startswith("/") or back.startswith("//") or "\\" in back:
             back = "/"
         response = RedirectResponse(back, 303)
-        if form.get("lang") in ("fr", "en"):
-            response.set_cookie("lang", form["lang"], max_age=31536000, samesite="strict", httponly=True)  # fmt: skip
+        for name, choices in (("lang", ("fr", "en")), ("theme", THEMES)):
+            if form.get(name) in choices:
+                response.set_cookie(name, form[name], max_age=31536000, samesite="strict", httponly=True)  # fmt: skip
         return response
 
     # --- pages
+    def live_view(self, request: Request) -> dict:
+        """Who is inside, worst first. The first ones come with the end of their screen."""
+        t = i18n.translator(self.lang(request))
+        rows = sorted(data.live(self.store), key=lambda s: (-s["score"], -s["started"]))
+        for n, s in enumerate(rows):
+            s["screen"] = data.tail(self.store, s) if n < LIVE_CARDS else []
+        count = data.inside(self.store)  # exact, even when the list below is cut
+        who = t("watch.nobody") if not count else t("watch.one") if count == 1 else t("watch.many", n=count)  # fmt: skip
+        return {"who": who, "cards": rows[:LIVE_CARDS], "others": rows[LIVE_CARDS:][:20]}
+
     def overview(self, request: Request) -> Response:
-        recent, _ = data.sessions(self.store, only_shell=True, size=8)
-        return self.page(
-            request,
-            "overview.html",
-            figures=data.figures(self.store),
-            live=data.live(self.store),
-            recent=[s for s in recent if s["ended"]],
-            sources=data.answer_sources(self.store),
-            places=data.places(self.store),
-            commands=data.top_commands(self.store),
-            land=self.land,
-        )
+        if not self.store.one("SELECT 1 AS x FROM sessions LIMIT 1"):
+            return self.page(request, "first.html")
+        return self.page(request, "overview.html", live=self.live_view(request), watch=self.watch(), found=FOUND)  # fmt: skip
+
+    def trends(self, request: Request) -> Response:
+        places = data.places(self.store)
+        return self.page(request, "trends.html", activity=data.activity(self.store), places=places, spots=spots(places), commands=data.top_commands(self.store), land=self.land)  # fmt: skip
+
+    def decoy(self, request: Request) -> Response:
+        sensors = self.store.rows("SELECT name,last_seen,received FROM sensors WHERE enabled=1 ORDER BY name")  # fmt: skip
+        return self.page(request, "decoy.html", figures=data.figures(self.store), sources=data.answer_sources(self.store), parts=data.parts(self.store), sensors=sensors)  # fmt: skip
 
     def session_list(self, request: Request) -> Response:
         search = request.query_params.get("q", "")[:200].strip()
-        shell = request.query_params.get("only") == "shell"
+        only = request.query_params.get("only", "")
+        only = only if only in ("worth", "live", "shell") else ""
         raw = request.query_params.get("page", "0")
         page = int(raw) if raw.isascii() and raw.isdigit() and len(raw) < 6 else 0
-        rows, more = data.sessions(self.store, search, shell, page)
+        ids = self.watch()["ids"] if only == "worth" else None
+        rows, more = data.sessions(self.store, search, only == "shell", page, ids=ids, live=only == "live")  # fmt: skip
 
-        def link(number: int) -> str:
-            query = {"q": search, "only": "shell" if shell else "", "page": number or ""}
+        def link(number: int = 0, choice: str | None = None) -> str:
+            query = {"q": search, "only": only if choice is None else choice, "page": number or ""}
             return "/sessions?" + urlencode({k: v for k, v in query.items() if v})
 
-        return self.page(request, "sessions.html", rows=rows, more=more, page=page, search=search, shell=shell, link=link)  # fmt: skip
+        return self.page(request, "sessions.html", rows=rows, more=more, page=page, search=search, only=only, link=link)  # fmt: skip
+
+    def tell(self, sid: str, report: dict) -> list[dict]:
+        lures = self.store.rows("SELECT ts, lure, action FROM lure_uses WHERE session_id=? ORDER BY id LIMIT 200", (sid,))  # fmt: skip
+        return story.chapters(report, data.director_runs(self.store, sid), lures)
 
     def session_page(self, request: Request) -> Response:
         sid = request.path_params["sid"]
@@ -306,8 +355,10 @@ class Dashboard:
         if report is None:
             t = i18n.translator(self.lang(request))
             return self.page(request, "message.html", 404, message=t("error.404"))
+        s = report["session"]
         frames = self.store.one("SELECT COUNT(*) AS n FROM frames WHERE session_id=?", (sid,))["n"]
-        return self.page(request, "session.html", r=report, s=report["session"], frames=frames, who=classify(self.store, sid), decisions=data.decisions(self.store, sid), runs=data.director_runs(self.store, sid))  # fmt: skip
+        left = self.settings.retention_days - int((time.time() - s["started"]) // 86400)
+        return self.page(request, "session.html", r=report, s=s, frames=frames, who=classify(self.store, sid), told=self.tell(sid, report), other=data.elsewhere(self.store, s), campaign=next((c for c in self.all_campaigns() if any(x["id"] == sid for x in c["sessions"])), None), left=max(0, left), decisions=data.decisions(self.store, sid), runs=data.director_runs(self.store, sid))  # fmt: skip
 
     def journeys(self, request: Request) -> Response:
         return self.page(request, "journeys.html", journeys=journeys(self.store)[:40])
@@ -318,15 +369,15 @@ class Dashboard:
         start = min((c["first"] for c in found), default=now - 86400) - 3600
         span = max(now - start, 3600)
         days = [
-            {"x": 180 + (d * 86400 - start) / span * 800, "label": time.strftime("%d/%m", time.gmtime(d * 86400))}
+            {"x": 250 + (d * 86400 - start) / span * 730, "label": time.strftime("%d/%m", time.gmtime(d * 86400))}
             for d in range(int(start // 86400) + 1, int(now // 86400) + 1)
         ]  # fmt: skip
         step = max(1, len(days) // 10)
         lanes = [
             {
                 "id": c["id"],
-                "severity": c["severity"],
-                "points": sorted({round(180 + (s["started"] - start) / span * 800, 1) for s in c["sessions"]}),
+                "intent": c["intent"],
+                "points": sorted({round(250 + (s["started"] - start) / span * 730, 1) for s in c["sessions"]}),
             }
             for c in found[:15]
         ]  # fmt: skip
@@ -437,30 +488,47 @@ class Dashboard:
         return self._export(request, "md")
 
     def api_live(self, request: Request) -> Response:
-        lang = self.lang(request)
-        t, figures = i18n.translator(lang), data.figures(self.store)
-        rows = [
-            {
+        t, live = i18n.translator(self.lang(request)), self.live_view(request)
+
+        def brief(s: dict) -> dict:
+            return {
                 "id": s["id"],
                 "ip": visible(s["ip"]),
                 "place": visible(s["country"] or ""),
-                "user": visible(s["username"]),
-                "commands": s["commands"],
-                "last": visible(s["last"])[:200],
-                "duration": i18n.duration(time.time() - s["started"]),
+                "actor": t("actor." + s["actor"]),
                 "intent": t("intent." + s["intent"]),
+                "severity": s["severity"],
+                "level": t("severity." + s["severity"]),
+                "duration": i18n.duration(time.time() - s["started"]),
+                "rhythm": s["rhythm"],
+                "screen": [{k: visible(v) for k, v in x.items()} for x in s["screen"]],
             }
-            for s in data.live(self.store)
-        ]
-        shown = {
-            k: i18n.number(figures[k], lang) for k in ("live", "sessions", "sources", "logins")
-        }
-        shown["cost"] = i18n.money(figures["cost"], lang)
-        return JSONResponse({"figures": shown, "rows": rows})
 
-    def api_overview(self, request: Request) -> Response:
-        places = [{**p, "city": visible(p["city"] or ""), "country": visible(p["country"] or "")} for p in data.places(self.store)]  # fmt: skip
-        return JSONResponse({"activity": data.activity(self.store), "places": places})
+        return JSONResponse({"who": live["who"], "rows": [brief(s) for s in live["cards"]], "others": [brief(s) for s in live["others"]]})  # fmt: skip
+
+    def api_story(self, request: Request) -> Response:
+        """The story of a session in progress, for the page to add what is new."""
+        report = analyse(self.store, request.path_params["sid"])
+        if report is None:
+            return JSONResponse({"error": "not found"}, 404)
+        t, s = i18n.translator(self.lang(request)), report["session"]
+        return JSONResponse(
+            {
+                "live": s["ended"] is None,
+                "duration": i18n.duration((s["ended"] or time.time()) - s["started"]),
+                "chapters": [
+                    {
+                        "title": t("story." + c["key"]),
+                        "at": c["at"],
+                        "clock": i18n.clock(c["at"]),
+                        "note": story_note(c, t),
+                        "link": f"/director/{c['link']}" if c["link"] else "",
+                        "lines": [{**x, "text": visible(x["text"])} for x in c["lines"]],
+                    }
+                    for c in self.tell(s["id"], report)
+                ],
+            }
+        )
 
     def api_frames(self, request: Request) -> Response:
         after = request.query_params.get("after", "0")
@@ -475,6 +543,38 @@ class Dashboard:
                 "frames": [[round(r["t"], 3), replay_text(r["data"])] for r in rows],
             }
         )
+
+
+def story_note(c: dict, t) -> str:
+    """The small line under the title of a chapter."""
+    n, out = c["count"], []
+    if c["key"] == "arrival.in":
+        tries = t(f"story.tries.{n}") if n < 2 else t("story.tries.n", n=n)
+        out.append(f"{tries}, {t('told.as')} {visible(c['user'] or '')[:60]}")
+    elif c["key"] == "arrival.out" and n:
+        out.append(t("story.refused.1") if n == 1 else t("story.refused.n", n=n))
+    if c["more"]:
+        out.append(t("story.more.1") if c["more"] == 1 else t("story.more", n=c["more"]))
+    if c["baits"]:
+        out.append(f"{t('story.bait')} {', '.join(t('lure.' + b) for b in c['baits'])}")
+    if c["prepared"]:
+        out.append(t("story.prepared"))
+    if c["link"]:
+        out.append(t("story.backstage.see"))
+    return ". ".join(out)
+
+
+def spots(places: list[dict]) -> list[dict]:
+    """Where to write each count on the map of characters. Neighbours are added up, or they overlap."""
+    out: list[dict] = []
+    for p in places:
+        x, y = (p["lon"] + 180) / 360 * 1040, (80 - p["lat"]) / 138 * 370
+        near = next((q for q in out if abs(q["x"] - x) < 50 and abs(q["y"] - y) < 28), None)
+        if near:
+            near["n"] += p["n"]
+        elif 0 <= x <= 1040 and 0 <= y <= 370:
+            out.append({"x": round(x), "y": round(y), "n": p["n"]})
+    return out
 
 
 def check_exposure(settings: Settings) -> None:

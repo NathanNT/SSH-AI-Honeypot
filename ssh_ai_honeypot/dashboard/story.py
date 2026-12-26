@@ -1,0 +1,147 @@
+"""Turns what was recorded into what an operator asks: what deserves a look, and what happened.
+
+Nothing here is written by a model or by a visitor: a few fixed rules choose among sentences of
+`i18n.py`. Whatever a visitor typed travels apart, as evidence, and is escaped by the page.
+"""
+
+from __future__ import annotations
+
+import re
+
+from ..analysis import TECHNIQUES, techniques_of
+from ..journeys import AGENT
+
+# From the most telling to the least. A command says the first of these that it matches.
+PHASES = {
+    "Impact": "impact",
+    "Persistence": "stay",
+    "Credential Access": "secrets",
+    "Lateral Movement": "move",
+    "Command and Control": "tools",
+    "Stealth": "hide",
+    "Defense Impairment": "hide",
+    "Privilege Escalation": "look",
+    "Execution": "run",
+    "Discovery": "look",
+    "Initial Access": "look",
+}
+ORDER = ("impact", "stay", "secrets", "database", "move", "tools", "hide", "run", "look")
+DATABASE = re.compile(r"(?:^|[\s;|&(/])(?:mysql|mysqldump|mariadb|psql|pg_dump|redis-cli|mongo|mongosh|sqlite3)\b")  # fmt: skip
+ELSEWHERE = re.compile(r"(?:^|[\s;|&(/])(?:ssh|scp|nc|ncat|telnet|ping|nmap)\s+\S")
+MAX_CHAPTERS = 14
+SHOWN = 4  # commands of a chapter, the others are counted
+
+# What makes a session worth a look, with its weight. From 3 points on, it is on the home page.
+REASONS = {"high": 3, "lure": 3, "prepared": 3, "marker": 3, "medium": 2, "agent": 2, "human": 1, "long": 1}  # fmt: skip
+WORTH = 3
+LONG = 600  # seconds
+ENDS = {"rate limit": "cut", "session timeout": "time", "too many attempts": "tries", "login timeout": "tries", "interrupted": "lost"}  # fmt: skip
+
+
+def phase_of(line: str) -> str:
+    """The most telling thing that a command does."""
+    found = {PHASES[TECHNIQUES[t][1]] for t in techniques_of(line)}
+    head = line[:2000]
+    if DATABASE.search(head):
+        found.add("database")
+    if ELSEWHERE.search(head):
+        found.add("move")
+    return min(found, key=ORDER.index) if found else ""
+
+
+def telling(lines: list[str]) -> str:
+    """The one command to quote. The first of the most telling kind, or the last one typed."""
+    ranked = [(ORDER.index(p), i) for i, p in enumerate(map(phase_of, lines)) if p]
+    return lines[min(ranked)[1]] if ranked else (lines[-1] if lines else "")
+
+
+def reasons(s: dict) -> list[str]:
+    """Why a session deserves a look, strongest first."""
+    found = [s["severity"]] if s["severity"] in REASONS else []
+    found += [k for k in ("lure", "prepared", "marker") if s.get(k)]
+    if s["actor"] in ("agent", "human"):
+        found.append(s["actor"])
+    if s["ended"] and s["ended"] - s["started"] > LONG and s["commands"]:
+        found.append("long")
+    return sorted(found, key=lambda k: -REASONS[k])
+
+
+def weigh(s: dict) -> int:
+    return sum(REASONS[k] for k in s["reasons"])
+
+
+def worth(sessions: list[dict], group_of: dict[str, str]) -> list[dict]:
+    """What to look at, best first. Sessions of one campaign count as one: the best, then "and N alike"."""
+    kept, seen = [], {}
+    ranked = sorted((s for s in sessions if s["score"] >= WORTH), key=lambda s: (-s["score"], -s["started"]))  # fmt: skip
+    for s in ranked:
+        campaign = group_of.get(s["id"])
+        if campaign and campaign in seen:
+            seen[campaign]["alike"] += 1
+            continue
+        s["alike"], s["campaign"] = 0, campaign
+        if campaign:
+            seen[campaign] = s
+        kept.append(s)
+    return kept
+
+
+def chapters(report: dict, runs: list[dict] = (), lures: list[dict] = ()) -> list[dict]:
+    """Arrival, what was done in order, what the director prepared, departure.
+
+    `at` counts seconds since the arrival, so that a click can bring the replay to that moment.
+    """
+    s, auth = report["session"], report["auth"]
+    start = s["started"]
+
+    def chapter(key: str, at: float, **more) -> dict:
+        return {"key": key, "at": max(0.0, at - start), "count": 0, "user": "", "lines": [], "more": 0, "link": "", "baits": [], "prepared": 0} | more  # fmt: skip
+
+    entry = next((a for a in auth if a["accepted"]), None)
+    refused = sum(not a["accepted"] for a in auth)
+    out = [chapter("arrival.in" if entry else "arrival.out", start, count=refused, user=entry["username"] if entry else "")]  # fmt: skip
+    current = None
+    marks = [(c["ts"], 0, "command", c) for c in report["commands"]]
+    marks += [(x["ts"], 1, "lure", x) for x in lures if x["action"] == "seen"]
+    marks += [(r["started"], 2, "run", r) for r in runs]
+    for ts, _, what, item in sorted(marks, key=lambda m: m[:2]):
+        if what == "run":
+            state = "published" if item["published"] else "stopped" if item["blocked"] else "tried"
+            out.append(chapter(f"backstage.{state}", ts, link=item["id"]))
+            current = None
+        elif what == "lure":  # read in the output of the command just before
+            if current is None or item["lure"] == AGENT:
+                continue
+            if item["lure"].startswith("scene:"):
+                current["prepared"] += 1
+            elif item["lure"] not in current["baits"]:
+                current["baits"].append(item["lure"])
+        else:
+            phase = phase_of(item["line"]) or (current["key"].partition(".")[2] if current else "look")  # fmt: skip
+            full = len(out) >= MAX_CHAPTERS and current is not None
+            if current is None or (current["key"] != f"phase.{phase}" and not full):
+                current = chapter(f"phase.{phase}", ts)
+                out.append(current)
+            current["count"] += 1
+            if len(current["lines"]) < SHOWN:
+                current["lines"].append({"at": max(0.0, ts - start), "text": item["line"][:300]})
+            else:
+                current["more"] += 1
+    if s["ended"]:
+        lines = report["commands"]
+        left = bool(lines) and lines[-1]["line"].strip() in ("exit", "logout")
+        key = ENDS.get(s["end_reason"] or "", "exit" if left else "closed")
+        out.append(chapter(f"end.{key}", s["ended"]))
+    # Until when the replay runs to show what a command answered: the next command, or the end.
+    times = sorted({max(0.0, c["ts"] - start) for c in report["commands"]})
+    for c in out:
+        for line in c["lines"]:
+            line["until"] = next((t for t in times if t > line["at"]), 10.0**9)
+    return out
+
+
+def rhythm(times: list[float], total: float, width: int = 100) -> str:
+    """One stroke per command, at its moment, as the path of an SVG `width` wide."""
+    scale = width / total if total > 0 else 0
+    spots = sorted({round(min(width - 0.5, max(0.5, t * scale)), 1) for t in times[:400]})
+    return "".join(f"M{x} 2V14" for x in spots)

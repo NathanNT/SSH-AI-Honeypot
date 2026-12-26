@@ -7,9 +7,14 @@ import time
 
 from ..actors import classify
 from ..analysis import intent_of, techniques_in
+from ..journeys import AGENT, journeys
 from ..store import Store
+from . import story
 
 DAY = 86400
+SCALE = 180  # seconds that a rhythm shows: the same for all, so that rows compare
+QUIET = 86400  # seconds without news from a decoy before we say so
+MAX_WATCHED = 400  # sessions of a day that are read one by one
 SOURCES = ("local", "cache", "model", "sandbox", "fallback")
 
 
@@ -25,8 +30,11 @@ def percentile(values: list[float], q: float) -> float | None:
 
 def enrich(store: Store, sessions: list[dict]) -> list[dict]:
     """Add the command count, intent and severity to rows of `sessions`."""
+    real = store.one("SELECT 1 AS x FROM sessions WHERE demo=0 LIMIT 1")
     for s in sessions:
-        commands = store.rows("SELECT line FROM commands WHERE session_id=? ORDER BY id LIMIT 300", (s["id"],))  # fmt: skip
+        s["day"] = time.strftime("%Y-%m-%d", time.gmtime(min(max(s["started"], 0), 4e9)))
+        s["invented"] = bool(real and s["demo"])  # said on each row only where both kinds are mixed
+        commands = store.rows("SELECT line, ts FROM commands WHERE session_id=? ORDER BY id LIMIT 300", (s["id"],))  # fmt: skip
         events = store.rows("SELECT kind,value FROM events WHERE session_id=? LIMIT 300", (s["id"],))  # fmt: skip
         auth = store.one("SELECT COUNT(*) AS n, COALESCE(MAX(accepted),0) AS ok FROM auth WHERE session_id=?", (s["id"],))  # fmt: skip
         seen = set().union(*techniques_in([c["line"] for c in commands]))
@@ -34,17 +42,85 @@ def enrich(store: Store, sessions: list[dict]) -> list[dict]:
         s["actor"] = classify(store, s["id"])["kind"]
         s["commands"], s["tries"] = len(commands), auth["n"]
         s["last"] = commands[-1]["line"] if commands else ""
+        s["telling"] = story.telling([c["line"] for c in commands])
+        used = store.rows("SELECT DISTINCT lure, action FROM lure_uses WHERE session_id=? AND lure NOT LIKE 'scene:%'", (s["id"],))  # fmt: skip
+        s["lure"] = any(u["action"] != "seen" and u["lure"] != AGENT for u in used)
+        s["marker"] = any(u["action"] != "seen" and u["lure"] == AGENT for u in used)
+        s["prepared"] = bool(store.one("SELECT 1 AS x FROM director_versions WHERE session_id=? AND state='published' LIMIT 1", (s["id"],)))  # fmt: skip
+        times = [c["ts"] - s["started"] for c in commands]
+        s["length"] = (s["ended"] or max([time.time(), *(c["ts"] for c in commands)])) - s[
+            "started"
+        ]
+        s["rhythm"] = story.rhythm(times, SCALE)
+        s["reasons"] = story.reasons(s)
+        s["score"] = story.weigh(s)
         if not s["username"]:
             last = store.one("SELECT username FROM auth WHERE session_id=? ORDER BY id DESC LIMIT 1", (s["id"],))  # fmt: skip
             s["username"] = last["username"] if last else ""
     return sessions
 
 
+def inside(store: Store) -> int:
+    return store.one("SELECT COUNT(*) AS n FROM sessions WHERE ended IS NULL")["n"]
+
+
 def live(store: Store) -> list[dict]:
     return enrich(store, store.rows("SELECT * FROM sessions WHERE ended IS NULL ORDER BY started DESC LIMIT 50"))  # fmt: skip
 
 
-def sessions(store: Store, search: str = "", only_shell: bool = False, page: int = 0, size: int = 40):  # fmt: skip
+def watch(store: Store, group_of: dict[str, str]) -> dict:
+    """The last day: what deserves a look, and what the rest is made of."""
+    since = time.time() - DAY
+    rows = enrich(store, store.rows("SELECT * FROM sessions WHERE started>? AND EXISTS(SELECT 1 FROM commands c WHERE c.session_id=sessions.id) ORDER BY started DESC LIMIT ?", (since, MAX_WATCHED)))  # fmt: skip
+    total = store.one("SELECT COUNT(*) AS n FROM sessions WHERE started>?", (since,))["n"]
+    found = story.worth([s for s in rows if s["ended"]], group_of)
+    chosen = sum(1 + s["alike"] for s in found)
+    live = sum(1 for s in rows if not s["ended"])
+    last = store.one("SELECT ended FROM sessions WHERE ended IS NOT NULL ORDER BY ended DESC LIMIT 1")  # fmt: skip
+    return {"found": found, "ids": [s["id"] for s in rows if s["score"] >= story.WORTH], "rest": max(0, total - chosen - live), "silent": total - len(rows), "total": total, "last": last["ended"] if last else None}  # fmt: skip
+
+
+def tail(store: Store, s: dict, lines: int = 3) -> list[dict]:
+    """The end of what a visitor has on screen, for a small live view."""
+    rows = store.rows("SELECT line, output FROM commands WHERE session_id=? ORDER BY id DESC LIMIT ?", (s["id"], lines))  # fmt: skip
+    return [{"line": r["line"][:200], "output": "\n".join((r["output"] or "").rstrip().split("\n")[-5:])[-400:]} for r in reversed(rows)]  # fmt: skip
+
+
+def elsewhere(store: Store, s: dict) -> dict:
+    """Where else this visitor was seen: same address, or a planted account carried along."""
+    same = store.rows("SELECT id, started, sensor, protocol FROM sessions WHERE ip=? AND id!=? ORDER BY started DESC LIMIT 6", (s["ip"], s["id"]))  # fmt: skip
+    count = store.one("SELECT COUNT(*) AS n FROM sessions WHERE ip=? AND id!=?", (s["ip"], s["id"]))["n"]  # fmt: skip
+    carries = store.one("SELECT 1 AS x FROM lure_uses WHERE session_id=? AND lure!=? AND lure NOT LIKE 'scene:%' LIMIT 1", (s["id"], AGENT))  # fmt: skip
+    path = next((j for j in journeys(store) if any(x["id"] == s["id"] for x in j["steps"])), None) if carries else None  # fmt: skip
+    return {"same": same, "count": count, "path": path if path and len(path["steps"]) > 1 else None}
+
+
+def health(store: Store, settings) -> list[dict]:
+    """What the operator has to fix. Empty when the decoy is fine."""
+    now, out = time.time(), []
+    day = time.strftime("%Y-%m-%d", time.gmtime(now))
+    for scope, spent, cap in (
+        ("day", store.spent("global", day), settings.budget_global_day),
+        ("month", store.spent("global", day[:7]), settings.budget_global_month),
+    ):
+        if cap and spent >= cap * 0.9:
+            out.append({"key": f"health.cap.{scope}", "value": "", "href": "/answers"})
+    calls = store.one("SELECT COUNT(*) AS n, COALESCE(SUM(error IS NOT NULL OR source='fallback'),0) AS bad FROM (SELECT error, source FROM answers WHERE ts>? AND source IN ('model','fallback') ORDER BY id DESC LIMIT 50)", (now - 3600,))  # fmt: skip
+    if calls["n"] >= 5 and calls["bad"] * 2 >= calls["n"]:
+        out.append({"key": "health.models", "value": "", "href": "/answers"})
+    for x in store.rows("SELECT name, last_seen, rejected FROM sensors WHERE enabled=1 ORDER BY name"):  # fmt: skip
+        if not x["last_seen"] or now - x["last_seen"] > QUIET:
+            out.append({"key": "health.silent", "value": x["name"], "href": "/data"})
+    return out
+
+
+def parts(store: Store) -> list[dict]:
+    """The optional parts of the decoy, and when each of them last did something."""
+    queries = {"decoy.models": ("SELECT MAX(ts) AS t FROM answers WHERE model IS NOT NULL", "/answers"), "nav.sandbox": ("SELECT MAX(ts) AS t FROM decisions", "/sandbox"), "nav.director": ("SELECT MAX(started) AS t FROM director_runs", "/director")}  # fmt: skip
+    return [{"key": k, "last": store.one(q)["t"], "href": href} for k, (q, href) in queries.items()]
+
+
+def sessions(store: Store, search: str = "", only_shell: bool = False, page: int = 0, size: int = 40, ids: list[str] | None = None, live: bool = False):  # fmt: skip
     where, args = ["1=1"], []
     if search:
         like = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -53,6 +129,11 @@ def sessions(store: Store, search: str = "", only_shell: bool = False, page: int
             "SELECT 1 FROM commands c WHERE c.session_id=sessions.id AND c.line LIKE ? ESCAPE '\\'))"
         )
         args += [like, like, search, like]
+    if ids is not None:
+        where.append(f"id IN ({','.join('?' * len(ids[:900])) or 'NULL'})")
+        args += ids[:900]
+    if live:
+        where.append("ended IS NULL")
     if only_shell:
         where.append("EXISTS(SELECT 1 FROM commands c WHERE c.session_id=sessions.id)")
     # `where` only holds the constant fragments above; every value is bound.
@@ -68,7 +149,7 @@ def figures(store: Store) -> dict:
     day = time.strftime("%Y-%m-%d", time.gmtime(now))
     row = store.one("SELECT COUNT(*) AS n, COUNT(DISTINCT ip) AS ips FROM sessions WHERE started>?", (since,))  # fmt: skip
     return {
-        "live": store.one("SELECT COUNT(*) AS n FROM sessions WHERE ended IS NULL")["n"],
+        "live": inside(store),
         "sessions": row["n"],
         "sources": row["ips"],
         "logins": store.one("SELECT COUNT(*) AS n FROM auth WHERE ts>?", (since,))["n"],
@@ -86,8 +167,9 @@ def activity(store: Store) -> list[dict]:
             (start,),
         )
     }
+    peak = max(1, *counts.values()) if counts else 1
     return [
-        {"hour": time.strftime("%H:00", time.gmtime(start + i * 3600)), "n": counts.get(start // 3600 + i, 0)}
+        {"hour": time.strftime("%H:00", time.gmtime(start + i * 3600)), "n": counts.get(start // 3600 + i, 0), "share": counts.get(start // 3600 + i, 0) / peak}
         for i in range(24)
     ]  # fmt: skip
 

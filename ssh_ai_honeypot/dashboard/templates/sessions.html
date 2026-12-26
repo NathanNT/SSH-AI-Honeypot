@@ -1,22 +1,24 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m %}
-{% block title %}{{ t('nav.sessions') }}{% endblock %}
+{% block title %}{{ t('nav.visits') }}{% endblock %}
 {% block main %}
-<h1>{{ t('nav.sessions') }}</h1>
-<form class="filter" method="get" action="/sessions">
+{{ m.visits_tabs(path, t) }}
+<h1 class="sr">{{ t('nav.sessions') }}</h1>
+<div class="tools">
+<nav class="choices" aria-label="{{ t('filter.label') }}">
+{% for k, key in [('', 'filter.all'), ('worth', 'filter.worth'), ('live', 'filter.live'), ('shell', 'filter.shell')] %}<a href="{{ link(0, k) }}"{% if only == k %} aria-current="true"{% endif %}>{{ t(key) }}</a>{% endfor %}
+</nav>
+<form class="filter" action="/sessions">
   <label class="sr" for="q">{{ t('filter.search') }}</label>
-  <input id="q" name="q" type="search" value="{{ search }}" placeholder="{{ t('filter.search') }}">
-  <label class="sr" for="only">{{ t('nav.sessions') }}</label>
-  <select id="only" name="only"><option value="">{{ t('filter.all') }}</option><option value="shell"{% if shell %} selected{% endif %}>{{ t('filter.shell') }}</option></select>
+  <input id="q" name="q" type="search" value="{{ search | visible }}" placeholder="{{ t('filter.search') }}" maxlength="200">
+  {% if only %}<input type="hidden" name="only" value="{{ only }}">{% endif %}
   <button>{{ t('filter.submit') }}</button>
 </form>
+</div>
 {% if rows %}
-{{ m.session_table(rows, t, num) }}
-<p class="pages">
-{% if page %}<a href="{{ link(page - 1) }}">{{ t('page.newer') }}</a>{% endif %}
-{% if more %}<a href="{{ link(page + 1) }}">{{ t('page.older') }}</a>{% endif %}
-</p>
-{% else %}
-<p class="empty">{{ t('sessions.none') if search or shell else t('sessions.empty') }}</p>
-{% endif %}
+<p class="note">{{ t('rhythm.sub') }}</p>
+<div class="scroll">{{ m.session_table(rows, t, num) }}</div>
+<nav class="pages" aria-label="{{ t('nav.sessions') }}">{% if page %}<a href="{{ link(page - 1) }}">{{ t('page.newer') }}</a>{% endif %}{% if more %}<a href="{{ link(page + 1) }}">{{ t('page.older') }}</a>{% endif %}</nav>
+{% elif search or only or page %}<p class="empty">{{ t('sessions.none') }} <a href="/sessions">{{ t('filter.clear') }}</a></p>
+{% else %}<p class="empty">{{ t('sessions.empty') }}</p>{% endif %}
 {% endblock %}

@@ -1,108 +1,118 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m %}
-{% block title %}{{ t('session.title') }} {{ s.id }}{% endblock %}
+{% block title %}{{ t('intent.' + r.intent) }}{% endblock %}
+{% macro fold(title, count, body) %}<details class="fold"><summary><h3>{{ title }}</h3> <span class="dim">{{ count }}</span></summary>{{ body }}</details>{% endmacro %}
 {% block main %}
+{{ m.visits_tabs(path, t) }}
 <div class="head">
   <div>
-    <h1>{{ t('intent.' + r.intent) }}</h1>
-    <p>{{ m.severity(r.severity, t) }}{% if not s.ended %} <span class="tag live">{{ t('live') }}</span>{% endif %}{% if s.demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</p>
+    <h1>{% if r.auth and not s.username and told[0].key == 'arrival.out' %}{{ t('told.bruteforce') }}.{% else %}<strong>{{ t('told.' + who.kind) }}</strong>{% if s.username %}, {{ t('told.as') }} <code class="typed">{{ s.username | visible }}</code>{% endif %}. <strong>{{ t('told.' + r.intent) }}</strong>.{% endif %}</h1>
+    <p class="meta">{{ m.severity(r.severity, t) }}{% if not s.ended %}<span class="now" data-live-state>{{ t('story.still') }}</span>{% endif %}<span>{{ s.started | when }} UTC</span><span data-live-duration>{{ ((s.ended or now) - s.started) | duration }}</span><span>{{ s.ip | visible }}</span>{% if s.country %}<span>{{ m.place(s, t) }}</span>{% endif %}{% if s.demo %}<span>{{ t('demo') }}</span>{% endif %}</p>
   </div>
   <div class="actions">
     <a class="button" href="/sessions/{{ s.id }}/report.md">{{ t('session.md') }}</a>
     <a class="button" href="/sessions/{{ s.id }}/report.json">{{ t('session.json') }}</a>
     <form method="post" action="/sessions/{{ s.id }}/delete" data-confirm="{{ t('confirm') }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">{{ t('session.delete') }}</button>
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">{{ t('data.erase.submit') }}</button>
     </form>
   </div>
 </div>
-<dl class="facts">
-  <div><dt>{{ t('col.address') }}</dt><dd><code>{{ s.ip | visible }}</code></dd></div>
-  <div><dt>{{ t('col.sensor') }}</dt><dd>{{ s.sensor | visible }} <span class="dim">{{ s.protocol | upper }}, {{ s.engine }}</span></dd></div>
-  <div><dt>{{ t('col.origin') }}</dt><dd>{{ m.place(s, t) }}</dd></div>
-  <div><dt>{{ t('col.user') }}</dt><dd><code>{{ s.username | visible or '–' }}</code></dd></div>
-  <div><dt>{{ t('col.start') }}</dt><dd>{{ s.started | when }}</dd></div>
-  <div><dt>{{ t('col.duration') }}</dt><dd>{{ ((s.ended or now) - s.started) | duration }}</dd></div>
-  <div><dt>{{ t('session.client') }}</dt><dd><code>{{ s.client | visible or '–' }}</code></dd></div>
-  <div><dt>{{ t('session.fingerprint') }}</dt><dd><code>{{ s.hassh | visible or '–' }}</code></dd></div>
-</dl>
 
+<div class="told">
 <section>
-<h2>{{ t('actor.title') }}</h2>
-<p class="note">{{ t('actor.sub') }}</p>
-<div class="who">
-<table class="bars">
-{% for k in ['script', 'human', 'agent'] %}
-<tr><th scope="row">{{ t('actor.' + k) }}</th><td><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10"/><rect width="{{ who.probabilities[k] * 100 }}" height="10"/></svg></td><td class="n">{{ num(who.probabilities[k] * 100) }} %</td></tr>
+<h2>{{ t('story.title') }}{% if frames %} <small>{{ t('story.click') }}</small>{% endif %}</h2>
+<ol class="story" id="story"{% if not s.ended %} data-live="{{ s.id }}"{% endif %}>
+{% for c in told %}
+<li data-at="{{ c.at }}">
+  <span class="at">{{ c.at | clock }}</span>
+  <div>
+    <h3>{{ t('story.' + c.key) }}</h3>
+    {% set note = story_note(c, t) %}{% if note %}<p class="dim">{% if c.link %}<a href="/director/{{ c.link }}">{{ note }}</a>{% else %}{{ note }}{% endif %}</p>{% endif %}
+    {% for x in c.lines %}{% if frames %}<button class="line typed" type="button" data-at="{{ x.at }}" data-until="{{ x.until }}">{{ x.text | visible }}</button>{% else %}<code class="line typed">{{ x.text | visible }}</code>{% endif %}{% endfor %}
+  </div>
+</li>
 {% endfor %}
-</table>
-<div>
-<p class="answer">{{ t('actor.' + who.kind) }}</p>
-{% if who.clues %}
-<ul class="clues">
-{% for c in who.clues[:7] %}<li>{{ t('clue.' + c.key) }}{% if c.value %} <span class="dim">({{ c.value }})</span>{% endif %} <span class="tag">{{ t('actor.' + c.for) }}</span></li>{% endfor %}
-</ul>
-{% else %}<p class="dim">{{ t('actor.none') }}</p>{% endif %}
-</div>
-</div>
+</ol>
 </section>
-
-<section>
-<h2>{{ t('session.replay') }}</h2>
+<section class="beside">
+<h2>{{ t('story.terminal') }}{% if not s.ended %} <small class="now">{{ t('story.live') }}</small>{% endif %}</h2>
 {% if frames or not s.ended %}
-<div class="player" id="player" data-session="{{ s.id }}" data-play="{{ t('play') }}" data-pause="{{ t('pause') }}" data-follow="{{ t('follow') }}">
-  <pre tabindex="0" aria-label="{{ t('session.replay') }}"></pre>
+<div class="player" id="player" data-session="{{ s.id }}" data-play="{{ t('play') }}" data-pause="{{ t('pause') }}" data-loading="{{ t('loading') }}">
+  <pre class="screen" tabindex="0" aria-label="{{ t('session.replay') }}">{{ t('loading') }}</pre>
   <div class="controls">
-    <button type="button" data-toggle>{{ t('play') }}</button>
+    {{ m.rhythm('', t('col.rhythm')) }}
     <input type="range" min="0" max="1000" value="1000" aria-label="{{ t('position') }}">
+    <button type="button" data-toggle>{{ t('play') }}</button>
     <span class="clock" aria-hidden="true">0:00</span>
     <label>{{ t('speed') }} <select data-speed><option value="1">1×</option><option value="2" selected>2×</option><option value="5">5×</option><option value="10">10×</option></select></label>
   </div>
 </div>
 {% else %}<p class="empty">{{ t('session.noreplay') }}</p>{% endif %}
 </section>
+</div>
 
+<div class="told">
 <section>
-<h2>{{ t('session.techniques') }}</h2>
-<div class="scroll"><table class="rows stack">
-<thead><tr><th>{{ t('col.tactic') }}</th><th>{{ t('col.technique') }}</th><th class="n">{{ t('col.count') }}</th><th>{{ t('col.evidence') }}</th></tr></thead>
-<tbody>
-{% for x in r.techniques %}
-<tr><td class="main-cell">{{ x.tactic }}</td><td data-label="{{ t('col.technique') }}">{{ x.id }}<br><span class="dim">{{ x.name }}</span></td><td class="n" data-label="{{ t('col.count') }}">{{ num(x.count) }}</td><td data-label="{{ t('col.evidence') }}"><code class="evidence">{{ x.evidence[0] | visible }}</code></td></tr>
-{% endfor %}
-</tbody></table></div>
+<h2>{{ t('else.title') }}</h2>
+{% if other.path %}
+<p class="soft">{{ t('else.path') }}</p>
+<ol class="trail">
+{% for x in other.path.steps %}<li{% if x.id == s.id %} aria-current="true"{% endif %}>{% if x.id == s.id %}<strong>{{ m.sensor(x.sensor, t) }}</strong> <span class="dim">{{ t('else.here') }}</span>{% else %}<a href="/sessions/{{ x.id }}">{{ m.sensor(x.sensor, t) }}</a>{% endif %}<span class="dim">{{ x.ip | visible }}, {{ (x.started | when)[:16] }}{% for u in x.used %}, {{ t('lure.' + u.lure) }}{% endfor %}</span></li>{% endfor %}
+</ol>
+{% endif %}
+{% if other.same %}
+<p class="soft">{{ t('else.same') }}</p>
+<ul class="trail">{% for x in other.same %}<li><a href="/sessions/{{ x.id }}">{{ (x.started | when)[:16] }}</a><span class="dim">{{ m.sensor(x.sensor, t) }}</span></li>{% endfor %}</ul>
+{% if other.count > other.same | length %}<p><a href="/sessions?q={{ s.ip | urlencode }}">{{ t('watch.rest.all') }} ({{ num(other.count) }})</a></p>{% endif %}
+{% endif %}
+{% if campaign %}<p class="soft">{{ t('else.campaign') }} <a href="/campaigns/{{ campaign.id }}">{{ t('intent.' + campaign.intent) }}, {{ num(campaign.count) }} {{ t('journeys.visits') }}</a></p>{% endif %}
+{% if not other.path and not other.same and not campaign %}<p class="soft">{{ t('else.none') }}</p>{% endif %}
+<p class="soft">{{ t('session.kept', n=num(left)) }}</p>
 </section>
-
 <section>
-<h2>{{ t('session.indicators') }}</h2>
-<p class="note">{{ t('session.defang') }}</p>
-<div class="scroll"><table class="rows stack">
-<thead><tr><th>{{ t('col.type') }}</th><th>{{ t('col.value') }}</th><th>{{ t('col.note') }}</th></tr></thead>
-<tbody>
-{% for i in r.indicators %}
-<tr><td class="main-cell">{{ i.kind }}</td><td data-label="{{ t('col.value') }}"><code class="evidence">{{ i.value | defang }}</code></td><td data-label="{{ t('col.note') }}">{{ i.note | visible or '–' }}</td></tr>
+<h2>{{ t('actor.title') }}</h2>
+<table class="bars who">
+{% for k in ['agent', 'human', 'script'] %}
+<tr><th scope="row">{{ t('actor.' + k) }}</th><td>{{ m.meter(who.probabilities[k] * 100) }}</td><td class="n">{{ num(who.probabilities[k] * 100) }} %</td></tr>
 {% endfor %}
-</tbody></table></div>
+</table>
+{% if who.clues %}<ul class="clues">
+{% for c in who.clues[:6] %}<li>{{ t('clue.' + c.key) }}{% if c.value %} ({{ c.value }}){% endif %} <span class="dim">{{ t('actor.points') | lower }} : {{ t('actor.' + c.for) }}</span></li>{% endfor %}
+</ul>{% else %}<p class="soft">{{ t('actor.none') }}</p>{% endif %}
+<p class="note">{{ t('actor.sub') }}</p>
 </section>
+</div>
 
 <section>
-<h2>{{ t('session.commands') }}</h2>
-{% if r.commands %}
+<h2>{{ t('evidence.title') }}</h2>
+{% set body %}{% if r.commands %}
 <ol class="commands">
 {% for c in r.commands %}
 <li>
-  <details{% if loop.length < 4 %} open{% endif %}>
+  <details>
     <summary><code class="evidence">{{ c.line | visible }}</code><span class="meta"><span>{{ t('source.' + c.source) }}</span><span>{{ ms(c.duration_ms) }}</span><span>{{ t('col.status') }} {{ c.status if c.status is not none else '–' }}</span></span></summary>
     <pre>{{ c.output | visible or '–' }}</pre>
   </details>
 </li>
 {% endfor %}
 </ol>
-{% else %}<p class="empty">{{ t('session.nocommands') }}</p>{% endif %}
-</section>
-
-<section>
-<h2>{{ t('session.auth') }}</h2>
-{% if r.auth %}
+{% else %}<p class="empty">{{ t('session.nocommands') }}</p>{% endif %}{% endset %}{{ fold(t('session.commands'), num(r.commands | length), body) }}
+{% set body %}<p class="note">{{ t('session.defang') }}</p>
+<div class="scroll"><table class="rows stack">
+<thead><tr><th>{{ t('col.type') }}</th><th>{{ t('col.value') }}</th><th>{{ t('col.note') }}</th></tr></thead>
+<tbody>
+{% for i in r.indicators %}
+<tr><td class="main-cell">{{ i.kind }}</td><td data-label="{{ t('col.value') }}"><code class="evidence">{{ i.value | defang }}</code></td><td data-label="{{ t('col.note') }}">{{ i.note | visible or '–' }}</td></tr>
+{% endfor %}
+</tbody></table></div>{% endset %}{{ fold(t('session.indicators'), num(r.indicators | length), body) }}
+{% set body %}<div class="scroll"><table class="rows stack">
+<thead><tr><th>{{ t('col.tactic') }}</th><th>{{ t('col.technique') }}</th><th class="n">{{ t('col.count') }}</th><th>{{ t('col.evidence') }}</th></tr></thead>
+<tbody>
+{% for x in r.techniques %}
+<tr><td class="main-cell">{{ x.tactic }}</td><td data-label="{{ t('col.technique') }}">{{ x.id }}<br><span class="dim">{{ x.name }}</span></td><td class="n" data-label="{{ t('col.count') }}">{{ num(x.count) }}</td><td data-label="{{ t('col.evidence') }}"><code class="evidence">{{ x.evidence[0] | visible }}</code></td></tr>
+{% endfor %}
+</tbody></table></div>{% endset %}{{ fold(t('session.techniques'), num(r.techniques | length), body) }}
+{% set body %}{% if r.auth %}
 <div class="scroll"><table class="rows stack">
 <thead><tr><th>{{ t('col.time') }}</th><th>{{ t('col.method') }}</th><th>{{ t('col.user') }}</th><th>{{ t('col.password') }}</th><th>{{ t('col.accepted') }}</th></tr></thead>
 <tbody>
@@ -111,12 +121,12 @@
 {% endfor %}
 </tbody></table></div>
 {% else %}<p class="empty">{{ t('cred.none') }}</p>{% endif %}
+<dl class="facts">
+  <div><dt>{{ t('col.sensor') }}</dt><dd>{{ m.sensor(s.sensor, t) }} <span class="dim">{{ s.protocol | upper }}, {{ s.engine }}</span></dd></div>
+  <div><dt>{{ t('session.client') }}</dt><dd><code>{{ s.client | visible or '–' }}</code></dd></div>
+  <div><dt>{{ t('session.fingerprint') }}</dt><dd><code>{{ s.hassh | visible or '–' }}</code></dd></div>
+</dl>{% endset %}{{ fold(t('session.auth'), num(r.auth | length), body) }}
+{% if runs %}{% set body %}{{ m.run_table(runs, t, num, money, false) }}{% endset %}{{ fold(t('nav.director'), num(runs | length), body) }}{% endif %}
+{% if decisions %}{% set body %}{{ m.decision_table(decisions, t, ms, why, false) }}{% endset %}{{ fold(t('session.decisions'), num(decisions | length), body) }}{% endif %}
 </section>
-
-{% if runs %}
-<section><h2>{{ t('nav.director') }}</h2>{{ m.run_table(runs, t, num, money, false) }}</section>
-{% endif %}
-{% if decisions %}
-<section><h2>{{ t('session.decisions') }}</h2>{{ m.decision_table(decisions, t, ms, why, false) }}</section>
-{% endif %}
 {% endblock %}

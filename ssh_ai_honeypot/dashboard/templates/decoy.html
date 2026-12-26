@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ t('nav.decoy') }}{% endblock %}
+{% macro cap(label, spent, limit) %}<tr><th scope="row">{{ label }}</th><td>{{ m.meter(spent / limit * 100 if limit else 100) }}</td><td class="n">{{ money(spent) }} {{ t('fig.of') }} {{ money(limit) }}</td></tr>{% endmacro %}
+{% block main %}
+{{ m.decoy_tabs(path, t) }}
+{% if health %}
+<h1>{{ t('health.one') if health | length == 1 else t('health.many', n=health | length) }}</h1>
+<ul class="checks">{% for h in health %}<li>{{ t(h.key) }} {% if h.value %}<strong>{{ h.value }}</strong> {% endif %}<a href="{{ h.href }}">{{ t('health.see') }}</a></li>{% endfor %}</ul>
+{% else %}
+<h1>{{ t('health.good') }}</h1>
+<p class="soft">{{ t('health.good.sub') }}</p>
+{% endif %}
+<div class="told">
+<section>
+<h2>{{ t('decoy.spend') }}</h2>
+<table class="bars wide">{{ cap(t('decoy.today'), figures.cost, settings.budget_global_day) }}{{ cap(t('decoy.month'), figures.cost_month, settings.budget_global_month) }}</table>
+</section>
+<section>
+<h2>{{ t('sources.title') }} <small>{{ t('sources.sub') }}</small></h2>
+<table class="bars wide">
+{% for s in sources %}<tr><th scope="row">{{ t('source.' + s.key) }}</th><td>{{ m.meter(s.share * 100) }}</td><td class="n">{{ num(s.n) }}, {{ num(s.share * 100) }} %</td></tr>{% endfor %}
+</table>
+</section>
+</div>
+<div class="told">
+<section>
+<h2>{{ t('sensors.title') }}</h2>
+{% if sensors %}<table class="key">{% for x in sensors %}<tr><th scope="row">{{ x.name }}</th><td class="n">{{ t('ago', d=(now - x.last_seen) | duration) if x.last_seen else t('decoy.never') }}</td></tr>{% endfor %}</table>
+{% else %}<p class="soft">{{ t('decoy.nosensor') }}</p>{% endif %}
+</section>
+<section>
+<h2>{{ t('decoy.parts') }}</h2>
+<table class="key">{% for x in parts %}<tr><th scope="row"><a href="{{ x.href }}">{{ t(x.key) }}</a></th><td class="n">{{ t('decoy.lastuse', d=(now - x.last) | duration) if x.last else t('decoy.never') }}</td></tr>{% endfor %}</table>
+</section>
+</div>
+{% endblock %}

@@ -1,7 +1,9 @@
 {% extends "base.html" %}
+{% import "_macros.html" as m %}
 {% block title %}{{ t('nav.experiment') }}{% endblock %}
 {% macro pc(v) %}{{ num(v * 100) }} %{% endmacro %}
 {% block main %}
+{{ m.trends_tabs(path, t) }}
 <h1>{{ t('nav.experiment') }}</h1>
 <p class="note">{{ t('experiment.sub') }}</p>
 {% if x.arms %}

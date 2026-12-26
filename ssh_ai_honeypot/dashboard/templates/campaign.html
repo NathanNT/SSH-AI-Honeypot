@@ -2,10 +2,11 @@
 {% import "_macros.html" as m %}
 {% block title %}{{ t('col.campaign') }} {{ c.id }}{% endblock %}
 {% block main %}
+{{ m.visits_tabs(path, t) }}
 <div class="head">
   <div>
     <h1>{{ t('intent.' + c.intent) }}</h1>
-    <p>{{ m.severity(c.severity, t) }} <span class="dim">{{ c.id }}</span>{% if c.demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</p>
+    <p>{{ m.severity(c.severity, t) }} <span class="dim">{{ c.id }}</span></p>
   </div>
   <div class="actions">
     <a class="button" href="/campaigns/{{ c.id }}/report.md">{{ t('campaigns.report') }}</a>
@@ -17,7 +18,7 @@
 <dl class="facts">
   <div><dt>{{ t('col.sessions') }}</dt><dd>{{ num(c.count) }}</dd></div>
   <div><dt>{{ t('col.addresses') }}</dt><dd>{{ num(c.addresses) }}</dd></div>
-  <div><dt>{{ t('col.sensor') }}</dt><dd>{{ c.sensors | join(', ') | visible }}</dd></div>
+  <div><dt>{{ t('col.sensor') }}</dt><dd>{% for x in c.sensors %}{{ m.sensor(x, t) }}{{ ', ' if not loop.last }}{% endfor %}</dd></div>
   <div><dt>{{ t('col.period') }}</dt><dd>{{ (c.first | when)[:16] }} – {{ (c.last | when)[:16] }}</dd></div>
   <div><dt>{{ t('col.actor') }}</dt><dd>{% for k, n in c.actors.items() %}{{ t('actor.' + k) }} {{ num(n) }}{{ ', ' if not loop.last }}{% endfor %}</dd></div>
 </dl>
@@ -54,7 +55,7 @@
 <h2>{{ t('nav.sessions') }}</h2>
 <div class="scroll"><table class="rows stack">
 <thead><tr><th>{{ t('col.start') }}</th><th>{{ t('col.sensor') }}</th><th>{{ t('col.address') }}</th></tr></thead>
-<tbody>{% for s in (c.sessions | reverse | list)[:50] %}<tr><td class="main-cell"><a href="/sessions/{{ s.id }}">{{ s.started | when }}</a></td><td data-label="{{ t('col.sensor') }}">{{ s.sensor | visible }}</td><td data-label="{{ t('col.address') }}"><code>{{ s.ip | visible }}</code></td></tr>{% endfor %}</tbody>
+<tbody>{% for s in (c.sessions | reverse | list)[:50] %}<tr><td class="main-cell"><a href="/sessions/{{ s.id }}">{{ s.started | when }}</a></td><td data-label="{{ t('col.sensor') }}">{{ m.sensor(s.sensor, t) }}</td><td data-label="{{ t('col.address') }}"><code>{{ s.ip | visible }}</code></td></tr>{% endfor %}</tbody>
 </table></div>
 </section>
 {% endblock %}

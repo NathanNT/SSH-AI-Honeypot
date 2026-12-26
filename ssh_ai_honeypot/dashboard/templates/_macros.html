@@ -2,26 +2,42 @@
 
 {% macro place(s, t) %}{% if s.country %}{{ s.city | visible ~ ', ' if s.city else '' }}{{ s.country | visible }}{% else %}<span class="dim">{{ t('unknown') }}</span>{% endif %}{% endmacro %}
 
+{% macro tabs(links, path, t) %}
+<nav class="tabs" aria-label="{{ t('nav.inside') }}">
+{% for href, key in links %}<a href="{{ href }}"{% if path.startswith(href) %} aria-current="{{ 'page' if path == href else 'true' }}"{% endif %}>{{ t(key) }}</a>{% endfor %}
+</nav>
+{% endmacro %}
+{% macro visits_tabs(path, t) %}{{ tabs([('/sessions', 'nav.sessions'), ('/journeys', 'nav.journeys'), ('/campaigns', 'nav.campaigns')], path, t) }}{% endmacro %}
+{% macro trends_tabs(path, t) %}{{ tabs([('/trends', 'nav.general'), ('/credentials', 'nav.credentials'), ('/experiment', 'nav.experiment')], path, t) }}{% endmacro %}
+{% macro decoy_tabs(path, t) %}{{ tabs([('/decoy', 'nav.state'), ('/answers', 'nav.answers'), ('/sandbox', 'nav.sandbox'), ('/director', 'nav.director'), ('/data', 'nav.data')], path, t) }}{% endmacro %}
+
+{% macro rhythm(path, label) %}<svg class="rhythm" viewBox="0 0 100 16" preserveAspectRatio="none" role="img" aria-label="{{ label }}"><path class="base" d="M0 8H100"/><path class="beat" d="{{ path }}"/></svg>{% endmacro %}
+
+{% macro sensor(name, t) %}{{ t('sensor.local') if name == 'local' else name | visible }}{% endmacro %}
+
+{% macro meter(value) %}<svg class="meter" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="4"/><rect width="{{ [value, 100] | min }}" height="4"/></svg>{% endmacro %}
+
 {% macro session_table(rows, t, num) %}
-<div class="scroll">
-<table class="rows stack">
-<thead><tr><th>{{ t('col.start') }}</th><th>{{ t('col.sensor') }}</th><th>{{ t('col.address') }}</th><th>{{ t('col.user') }}</th><th class="n">{{ t('col.commands') }}</th><th>{{ t('col.actor') }}</th><th>{{ t('col.intent') }}</th><th>{{ t('col.severity') }}</th></tr></thead>
+<table class="rows stack visits">
+<thead><tr><th>{{ t('col.time') }}</th><th>{{ t('col.intent') }}</th><th>{{ t('col.actor') }}</th><th>{{ t('col.rhythm') }}</th><th class="n">{{ t('col.commands') }}</th><th>{{ t('col.address') }}</th><th>{{ t('col.sensor') }}</th><th>{{ t('col.severity') }}</th></tr></thead>
+{% for day, items in rows | groupby('day') | reverse %}
 <tbody>
-{% for s in rows %}
+<tr class="day"><th colspan="8" scope="rowgroup">{{ day }}</th></tr>
+{% for s in items | sort(attribute='started', reverse=true) %}
 <tr>
-  <td class="main-cell"><a href="/sessions/{{ s.id }}">{{ s.started | when }}</a>{% if not s.ended %} <span class="tag live">{{ t('live') }}</span>{% endif %}{% if s.demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</td>
-  <td class="nowrap" data-label="{{ t('col.sensor') }}">{{ s.sensor | visible }} <span class="dim">{{ s.protocol | upper }}</span></td>
-  <td data-label="{{ t('col.address') }}"><code>{{ s.ip | visible }}</code>{% if s.country %} <span class="dim">{{ s.country | visible }}</span>{% endif %}</td>
-  <td data-label="{{ t('col.user') }}"><code class="clip">{{ s.username | visible }}</code></td>
+  <td class="dim" data-label="{{ t('col.time') }}">{{ (s.started | when)[11:] }}</td>
+  <td class="main-cell"><a href="/sessions/{{ s.id }}">{{ t('intent.' + s.intent) }}</a>{% if s.invented %} <span class="dim">{{ t('demo') }}</span>{% endif %}{% if not s.ended %} <span class="now">{{ t('live') }}</span>{% endif %}</td>
+  <td data-label="{{ t('col.actor') }}"{% if s.actor == 'unknown' %} class="dim"{% endif %}>{{ t('actor.' + s.actor) }}</td>
+  <td data-label="{{ t('col.rhythm') }}" class="beat-cell">{% if s.commands %}{{ rhythm(s.rhythm, num(s.commands) ~ ' ' ~ t('col.commands')) }}{% else %}<span class="dim">–</span>{% endif %}</td>
   <td data-label="{{ t('col.commands') }}" class="n">{{ num(s.commands) }}</td>
-  <td data-label="{{ t('col.actor') }}">{{ t('actor.' + s.actor) }}</td>
-  <td data-label="{{ t('col.intent') }}">{{ t('intent.' + s.intent) }}</td>
+  <td data-label="{{ t('col.address') }}">{{ s.ip | visible }}{% if s.country %} <span class="dim clip">{{ s.country | visible }}</span>{% endif %}</td>
+  <td data-label="{{ t('col.sensor') }}" class="dim">{{ sensor(s.sensor, t) }}</td>
   <td data-label="{{ t('col.severity') }}">{{ severity(s.severity, t) }}</td>
 </tr>
 {% endfor %}
 </tbody>
+{% endfor %}
 </table>
-</div>
 {% endmacro %}
 
 {% macro decision_table(rows, t, ms, why, with_session) %}
@@ -54,7 +70,7 @@
 <tbody>
 {% for r in rows %}
 <tr>
-  <td class="main-cell"><a href="/director/{{ r.id }}">{{ r.started | when }}</a>{% if r.demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</td>
+  <td class="main-cell"><a href="/director/{{ r.id }}">{{ r.started | when }}</a></td>
   {% if with_session %}<td data-label="{{ t('col.session') }}"><a href="/sessions/{{ r.session_id }}"><code>{{ r.ip | visible }}</code></a></td>{% endif %}
   <td data-label="{{ t('director.why') }}">{% for x in r.reasons %}{{ t('trigger.' + x) | visible }}{{ ', ' if not loop.last }}{% endfor %}</td>
   <td data-label="{{ t('col.director') }}">{{ t('director.scripted') if r.harness == 'fake' else (r.harness ~ ', ' ~ r.model) | visible }}</td>

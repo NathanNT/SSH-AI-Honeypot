@@ -1,16 +1,18 @@
 {% extends "base.html" %}
+{% import "_macros.html" as m %}
 {% block title %}{{ t('nav.journeys') }}{% endblock %}
 {% block main %}
-<h1>{{ t('nav.journeys') }}</h1>
-<p class="note">{{ t('journeys.sub') }}</p>
+{{ m.visits_tabs(path, t) }}
+<h1 class="sr">{{ t('nav.journeys') }}</h1>
+<p class="intro">{{ t('journeys.sub') }}</p>
 {% for j in journeys %}
 <section class="journey">
-<h2>{{ j.first | when }} <small>{{ num(j.steps | length) }} {{ t('journeys.steps') }}, {{ num(j.addresses) }} {{ t('journeys.addresses') if j.addresses > 1 else t('journeys.address') }}{% if j.steps[0].demo %} <span class="tag">{{ t('demo') }}</span>{% endif %}</small></h2>
+<h2>{{ (j.first | when)[:16] }} <small>{{ num(j.steps | length) }} {{ t('journeys.steps') }}, {{ num(j.addresses) }} {{ t('journeys.addresses') if j.addresses > 1 else t('journeys.address') }}</small></h2>
 <ol class="path">
 {% for s in j.steps %}
 <li>
-  {% for u in s.used %}<p class="via"><svg viewBox="0 0 24 12" aria-hidden="true"><path d="M0 6h21M16 1.5L21 6l-5 4.5"/></svg>{{ t('lure.' + u.lure) }}{% if not u.from %}, {{ t('journeys.origin') }}{% elif not u.same_ip %}, {{ t('journeys.newip') }}{% endif %}{% if not u.accepted %}, {{ t('journeys.refused') }}{% endif %}</p>{% endfor %}
-  <a class="stop" href="/sessions/{{ s.id }}"><strong>{{ s.sensor | visible }}</strong> <span class="dim">{{ s.protocol | upper }}</span><br><code>{{ s.ip | visible }}</code><br><span class="dim">{{ s.started | when }}</span></a>
+  {% if not loop.first %}<p class="via"><span>{% for u in s.used %}{{ t('lure.' + u.lure) }}{% if not u.from %}, {{ t('journeys.origin') }}{% endif %}{% if not u.accepted %}, {{ t('journeys.refused') }}{% endif %}{{ ', ' if not loop.last }}{% endfor %}</span><span class="wire" aria-hidden="true"></span><span class="dim">{{ t('else.after', d=(s.started - loop.previtem.started) | duration) }}</span></p>{% endif %}
+  <a class="stop" href="/sessions/{{ s.id }}"><strong>{{ m.sensor(s.sensor, t) }}</strong> <span class="dim">{{ s.protocol | upper }}</span><br><span{% if not loop.first and s.ip != loop.previtem.ip %} class="typed"{% endif %}>{{ s.ip | visible }}</span>{% if not loop.first and s.ip != loop.previtem.ip %}<br><span class="dim">{{ t('journeys.newip') }}</span>{% endif %}</a>
 </li>
 {% endfor %}
 </ol>

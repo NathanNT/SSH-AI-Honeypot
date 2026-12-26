@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{ lang }}">
+<html lang="{{ lang }}" data-theme="{{ theme }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,28 +12,33 @@
 <body>
 <a class="skip" href="#main">{{ t('skip') }}</a>
 <header class="top">
-  <a class="brand" href="/"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5l4.5 4.5L3 14.5M10 15h7"/></svg>{{ t('app') }}</a>
-  <nav aria-label="{{ t('app') }}">
-  {% for href, key in [('/', 'nav.overview'), ('/sessions', 'nav.sessions'), ('/journeys', 'nav.journeys'), ('/campaigns', 'nav.campaigns'), ('/credentials', 'nav.credentials'), ('/answers', 'nav.answers'), ('/experiment', 'nav.experiment'), ('/sandbox', 'nav.vm'), ('/director', 'nav.director'), ('/data', 'nav.data')] %}
-    <a href="{{ href }}"{% if path == href or (href != '/' and path.startswith(href)) %} aria-current="page"{% endif %}>{{ t(key) }}</a>
+  <a class="brand" href="/"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 4l5 5-5 5M9 14h7"/></svg>{{ t('app') }}</a>
+  <nav class="menu" aria-label="{{ t('nav.main') }}">
+  {% for href, key in [('/', 'watch'), ('/sessions', 'visits'), ('/trends', 'trends'), ('/decoy', 'decoy')] %}
+    <a href="{{ href }}"{% if part == key %} aria-current="{{ 'page' if path == href else 'true' }}"{% endif %}>{{ t('nav.' + key) }}</a>
   {% endfor %}
   </nav>
-  <div class="account">
-    <form method="post" action="/language">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="back" value="{{ path }}">
-      {% set other = 'en' if lang == 'fr' else 'fr' %}
-      <button class="plain" name="lang" value="{{ other }}" lang="{{ other }}">{{ 'English' if other == 'en' else 'Français' }}</button>
-    </form>
-    <form method="post" action="/logout">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="plain">{{ t('logout') }}</button>
-    </form>
-  </div>
+  <a class="health{{ ' bad' if health }}" href="/decoy">{% if not health %}{{ t('health.good') }}{% elif health | length == 1 %}{{ t('health.one') }}{% else %}{{ t('health.many', n=health | length) }}{% endif %}</a>
 </header>
 {% if has_demo %}<p class="strip">{{ t('demo.banner') }}</p>{% endif %}
+<p class="offline" id="offline" role="status" hidden>{{ t('offline') }}</p>
 <main id="main">
 {% block main %}{% endblock %}
 </main>
+<footer class="foot">
+  <form method="post" action="/language">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ path }}">
+    <span class="dim">{{ t('theme') }}</span>
+    {% for k in ['dark', 'light', 'auto'] %}<button class="plain" name="theme" value="{{ k }}"{% if theme == k %} aria-pressed="true"{% endif %}>{{ t('theme.' + k) }}</button>{% endfor %}
+  </form>
+  <form method="post" action="/language">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ path }}">
+    {% set other = 'en' if lang == 'fr' else 'fr' %}
+    <button class="plain" name="lang" value="{{ other }}" lang="{{ other }}">{{ 'English' if other == 'en' else 'Français' }}</button>
+  </form>
+  <form method="post" action="/logout">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button class="plain">{{ t('logout') }}</button>
+  </form>
+</footer>
 </body>
 </html>

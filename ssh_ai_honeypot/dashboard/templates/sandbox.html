@@ -2,6 +2,7 @@
 {% import "_macros.html" as m %}
 {% block title %}{{ t('nav.sandbox') }}{% endblock %}
 {% block main %}
+{{ m.decoy_tabs(path, t) }}
 <h1>{{ t('nav.sandbox') }}</h1>
 <p class="note">{{ t('sandbox.sub') }}</p>
 {% if decisions %}{{ m.decision_table(decisions, t, ms, why, true) }}{% else %}<p class="empty">{{ t('sandbox.none') }}</p>{% endif %}
