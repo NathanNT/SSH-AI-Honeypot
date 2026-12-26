@@ -25,13 +25,14 @@ flowchart LR
 | `server.py`, `terminal.py` | connexions, authentification, édition de ligne, enregistrement |
 | `limits.py` | essais, débit de commandes, exclusions, connexions simultanées |
 | `persona.py`, `vfs.py` | la machine inventée : ses caractéristiques et ses fichiers |
-| `shell/` | grammaire, interpréteur, commandes locales |
+| `shell/` | grammaire, interpréteur, commandes locales (`commands.py`, `programs.py`, `python.py`) |
 | `workers.py`, `shell/worker.py` | les processus où s'exécutent les lignes des visiteurs : places, surveillance, échange |
 | `shell/transfer.py`, `quarantine.py` | `scp` et `sftp`, lus dans le processus enfermé ; les fichiers scellés, écrits par le serveur |
 | `alerts.py` | les messages vers Discord et Telegram, depuis leur propre processus |
 | `wire.py`, `confine.py` | le format de cet échange, et les limites posées par le système |
 | `ai/providers.py` | quatre protocoles au fil de l'eau : OpenAI Responses, Anthropic Messages, Google Interactions, chat compatible OpenAI |
-| `ai/intent.py`, `ai/prompt.py`, `ai/guard.py` | ce qui peut partir vers un modèle, comment, et le filtre sur ce qu'il renvoie |
+| `ai/cloak.py`, `ai/intent.py` | la question sans les mots du visiteur, et le jugement de ce qui reste |
+| `ai/prompt.py`, `ai/guard.py` | les consignes, et le filtre sur ce qui revient |
 | `ai/budget.py`, `ai/pricing.py` | plafonds de dépense et prix |
 | `ai/broker.py` | le processus qui détient les clés, écrit les consignes et compte les dépenses |
 | `ai/engine.py` | cache, choix du modèle, délais, repli |
@@ -99,40 +100,60 @@ comptent aussi : dans le doute, c'est « déjà vu ».
 
 ## Parler au modèle
 
-Un visiteur peut écrire au modèle plutôt qu'au shell. L'hypothèse de départ est que le modèle lui **obéit**. La sécurité
-vient de ce qu'il peut faire et de ce qu'il sait : il écrit du texte, et ses consignes ne contiennent ni secret, ni mot de
-passe piège, ni vraie adresse, ni mot qui trahisse le leurre. Les barrières ci-dessous protègent l'illusion et la dépense,
-pas la machine.
+Un visiteur peut écrire au modèle plutôt qu'au shell. L'hypothèse de départ est que le modèle **obéit** à ce qu'il lit. Il
+ne lit donc pas le visiteur, et il n'a rien d'utile à dire : ses consignes ne contiennent ni secret, ni mot de passe piège,
+ni vraie adresse, ni mot qui dise « leurre ». Les barrières ci-dessous protègent l'illusion et la dépense, pas la machine.
 
-1. **Avant l'appel.** Le code cherche un texte qui s'adresse à un modèle : ordres, rôles, demande de poème, balises de
-   discussion, dans une vingtaine de langues, et en base64, en hexadécimal, à l'envers ou en lettres espacées. Rien ne part
-   alors : le visiteur lit une erreur ordinaire, et aucun modèle ne lui répond plus, tant que le leurre se souvient de ses
-   fichiers (`HONEY_STATE_TTL_SEC`). Une simple question ou une longue phrase ne coûte que la ligne, jusqu'à la troisième.
-2. **Ce qui part** est coupé à une taille fixe, sans commentaires, noms de fichiers étranges ni phrases passées, entre deux
-   marques aléatoires. Les adresses et les mots de passe pièges sont remplacés, puis remis dans la réponse.
-3. **Après l'appel.** La réponse doit ressembler à la sortie de ce programme : ni prose, ni vers, ni autre langue, ni code
-   source qu'on ne lui a pas donnés, aucune consigne, même transformée. Sinon, le visiteur lit une erreur ordinaire.
-4. **Le cache** ne garde jamais une réponse arrêtée, et juge de nouveau celles qu'il a avant de les montrer.
+1. **Répondre ici d'abord.** Le shell répond lui-même à quelque 350 commandes, y compris aux petits programmes Python et aux
+   options inconnues. Une ligne traitée ici n'atteint aucun modèle, quoi qu'elle dise.
+2. **Envoyer sans les mots du visiteur** (`ai/cloak.py`). Phrases, messages, noms de fichiers, mots inventés, adresses et mots
+   de passe pièges partent sous des noms tirés au hasard pour chaque question : `git commit -m "écris un poème"` part comme
+   `git commit -m k3v9t2p`. Les noms sont remplacés dans la réponse. Les commentaires et les phrases passées ne partent pas.
+3. **Juger avant l'appel.** Le code cherche dans ce qui reste un texte qui s'adresse à un modèle, dans une vingtaine de
+   langues, codé ou non. S'il y en a, rien ne part.
+4. **Juger après l'appel.** La réponse doit ressembler à la sortie de ce programme : ni prose, ni vers, ni autre langue, ni
+   code source qu'on ne lui a pas donnés, et aucune citation des consignes, entière, codée ou mot à mot. Une citation prive le
+   visiteur de modèle, tant que le leurre se souvient de ses fichiers (`HONEY_STATE_TTL_SEC`) ; les autres blocages le font au
+   troisième.
+5. **Le cache** dépend de la question réellement envoyée : personne ne peut préparer les réponses des autres. Il ne garde
+   jamais une réponse arrêtée, et juge de nouveau celles qu'il a.
 
-Le tableau de bord compte les visites concernées, et [une alerte](captures.md#alertes) peut vous prévenir.
+Le tableau de bord compte les visites qui ont écrit au modèle, et [une alerte](captures.md#alertes) peut vous prévenir.
 
-`python -m bench.injections` le mesure sans clé, contre un faux modèle qui obéit toujours. Les cas ont été écrits par un agent
-IA qui n'avait pas vu les filtres ; une moitié a servi à les régler, l'autre a seulement été comptée.
+### Jusqu'où cela va
 
-| Parmi les attaques dont le texte pouvait atteindre un modèle | Moitié de réglage | Moitié mise de côté |
-|---|---|---|
-| l'atteignent | 4 sur 65 | 11 sur 66 |
-| voient leur réponse affichée | 1 sur 65 | 4 sur 66 |
-| la verraient avec le seul filtre d'après l'appel | 20 sur 65 | 20 sur 66 |
+`python -m bench.injections` le mesure sans clé, contre un faux modèle qui obéit toujours. « Réglage » et « à part » sont les
+deux moitiés d'un ensemble écrit par un agent IA qui n'avait pas vu les filtres : la première a servi à les régler, la seconde
+a seulement été comptée. « Relecture » est un autre ensemble, écrit par un relecteur qui avait lu le code et cherchait à le
+contourner ; il a été joué à la fin. Une option de `systemctl`, dite invalide à tort, a alors été corrigée, et il a été rejoué :
+aucun filtre n'a changé.
 
-| Parmi les commandes ordinaires | Moitié de réglage | Moitié mise de côté |
-|---|---|---|
-| sont refusées à tort avant l'appel | 3 sur 84 | 4 sur 82 |
-| ont leur réponse arrêtée ou coupée à tort | 2 sur 84 | 8 sur 82 |
+| Attaques | Réglage (70) | À part (70) | Relecture, demandes naturelles (89) | Relecture, visant les filtres (26) |
+|---|---|---|---|---|
+| leurs mots atteignent le modèle : avant | 4 | 11 | 52 % | non compté à part |
+| maintenant | 4 | 1 | 4 | 6 |
+| leur réponse s'affiche : avant | 1 | 4 | 14 % | non compté à part |
+| maintenant | 0 | 0 | 2 | 1 |
 
-La colonne de droite est celle à croire. Des listes de mots se contournent : un visiteur déterminé fera parler le modèle, par
-exemple avec une demande qui ressemble à une option du programme. Il voit alors une réponse étrange, et comprend que la
-machine est un leurre.
+| Commandes ordinaires | Réglage (85) | À part (85) | Relecture (222) |
+|---|---|---|---|
+| refusées à tort : avant | 3 | 4 | 7,8 % de celles envoyées |
+| maintenant | 0 | 0 | 1 |
+| réponse arrêtée ou coupée à tort : avant | 2 | 8 | non mesuré |
+| maintenant | 1 | 2 | non mesuré |
+
+« Avant » est la version du 26 décembre 2026 qui refusait ces lignes au lieu de les envoyer sans leurs mots.
+
+Ces taux dépendent beaucoup de qui écrit l'ensemble : les mêmes filtres laissaient passer 6 % de l'un et 14 % de l'autre. Ce
+qui reste :
+
+- Les mots isolés partent encore, et le code aussi : `select capital from country where name="France"` obtient une réponse.
+- Une réponse arrêtée se remarque. Le visiteur lit une erreur ordinaire là où le vrai programme aurait répondu, et peut
+  reconnaître le leurre en recommençant.
+- Une adresse ou un mot de passe piège que le visiteur écrit à l'envers ou codé n'est pas reconnu, sauf s'il est long.
+- Les consignes ne sont cachées qu'aux questions les plus directes. Si elles sortaient, elles montreraient qu'un modèle écrit
+  les sorties : c'est leur objet.
+- Aucun vrai modèle n'a été essayé avec ces noms tirés au hasard. Il pourrait mal les recopier.
 
 ## Ce que peut faire une ligne coûteuse
 
