@@ -110,7 +110,7 @@ dc exec collector ssh-ai-honeypot forget 203.0.113.9
 ```
 
 The `clean` line removes, from the logs of both engines, the lines of that address and of its sessions, and the terminal
-recordings. `--force-recreate` drops the containers' output. Files that the visitor sent to Cowrie are kept under the name of
+recordings. A recording that another visitor shares stays: Cowrie names them after their content. `--force-recreate` drops the containers' output. Files that the visitor sent to Cowrie are kept under the name of
 their fingerprint, without an address: delete them from the `cowrie` volume if you must.
 
 On another machine, run the same there: `ssh-ai-honeypot forget` next to our engine, and

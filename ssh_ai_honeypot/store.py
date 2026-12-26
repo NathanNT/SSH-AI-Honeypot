@@ -125,6 +125,10 @@ def clip(value, limit: int = MAX_FIELD):
     return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
+# Tables that a forwarder reads by row number (sensors/native.py).
+FOLLOWED = ("sessions", "auth", "commands", "answers", "frames", "lure_uses", "events", "decisions", "director_actions")  # fmt: skip
+
+
 class Store:
     def __init__(self, settings: Settings, path: str | None = None):
         self.settings = settings
@@ -357,7 +361,9 @@ class Store:
         now = now or time.time()
         limit = now - self.settings.retention_days * 86400
         with self.lock:
+            last = self._last_rows()
             count = self.db.execute("DELETE FROM sessions WHERE started<?", (limit,)).rowcount
+            self._erased(last)
             day = time.strftime("%Y-%m-%d", time.gmtime(limit))
             # Per-IP counters are personal data; global totals are not and stay for the accounts.
             self.db.execute("DELETE FROM spend WHERE scope!='global' AND day<?", (day,))
@@ -376,6 +382,8 @@ class Store:
     def enforce_size(self) -> int:
         """Drop the oldest sessions while the data exceeds HONEY_DB_MAX_MB."""
         removed, limit = 0, self.settings.db_max_mb * 1024 * 1024
+        with self.lock:
+            last = self._last_rows()
         for _ in range(100):
             with self.lock:
                 pages, free, size = (self.db.execute(f"PRAGMA {p}").fetchone()[0] for p in ("page_count", "freelist_count", "page_size"))  # fmt: skip
@@ -392,7 +400,7 @@ class Store:
                 break
         if removed:
             with self.lock:
-                self._erased()
+                self._erased(last)
                 self.db.commit()
             self._compact()
         return removed
@@ -430,8 +438,16 @@ class Store:
         self._compact()
         return count
 
-    def _erased(self) -> None:
-        """Rows are gone and their numbers will be used again: whoever follows them must know."""
+    def _last_rows(self) -> list[int]:
+        return [self.db.execute(f"SELECT COALESCE(MAX(rowid),0) FROM {t}").fetchone()[0] for t in FOLLOWED]  # fmt: skip  # noqa: S608 - constant names
+
+    def _erased(self, before: list[int] | None = None) -> None:
+        """Rows are gone and their numbers will be used again: whoever follows them must know.
+
+        With the last numbers from before, says nothing when all of them are still there.
+        """
+        if before and not any(a > b for a, b in zip(before, self._last_rows(), strict=True)):
+            return
         self.db.execute("INSERT INTO meta VALUES('erasures','1') ON CONFLICT(key) DO UPDATE SET value=value+1")  # fmt: skip
 
     def _compact(self) -> None:

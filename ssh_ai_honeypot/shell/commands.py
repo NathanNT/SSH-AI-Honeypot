@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 import re2
 
+from ..meter import work
 from ..persona import (
     BIN_NAMES,
     CPU_COUNT,
@@ -639,13 +640,21 @@ def xargs(sh, args, io):
         elif letter == "I":
             mark = value or "{}"
     args, text, status = args or ["echo"], io.stdin or "", 0
+    size = sum(map(len, args))
     if mark:
-        rounds = [[a.replace(mark, line.strip()) for a in args] for line in lines_of(text)[:500]]
-    else:
-        words = text.split()[:2000]
-        rounds = [args + words[i : i + each] for i in range(0, len(words), each)][:500] if each else [args + words]  # fmt: skip
-    for made in rounds:
-        sh.meter.charge(sum(map(len, made)))
+        marks = sum(a.count(mark) for a in args)
+        for line in map(str.strip, lines_of(text)[:500]):
+            if size + marks * len(line) > MAX_XARGS:
+                io.err.write("xargs: argument line too long\n")
+                return 1
+            sh.meter.charge(size + marks * len(line))  # before it is built
+            made = [a.replace(mark, line) for a in args]
+            status = sh.execute(made, IO("", io.out, io.err, io.piped)) or status
+        return status
+    words = text.split()[:2000]
+    for i in range(0, max(1, len(words)), each or max(1, len(words))):
+        sh.meter.charge(size + 1)
+        made = args + words[i : i + each if each else None]
         status = sh.execute(made, IO("", io.out, io.err, io.piped)) or status
     return status
 
@@ -1041,16 +1050,20 @@ def chown(sh, argv, io):
     if len(args) < 2:
         io.err.write(f"{argv[0]}: missing operand\n")
         return 1
-    status, (owner, _, group) = 0, args[0].partition(":")
+    status, (owner, colon, group) = 0, args[0].partition(":")
+    if argv[0] == "chown" and not colon and not known_account(sh, "user", owner):
+        owner, colon, group = owner.partition(".")  # the old form, still accepted
     for kind, name in (("group" if argv[0] == "chgrp" else "user", owner), ("group", group)):
         if name and not known_account(sh, kind, name):
             io.err.write(f"{argv[0]}: invalid {kind}: ‘{args[0][:200]}’\n")
             return 1
+    changes = {"owner": owner, "group": group or (owner if colon else "")} if argv[0] == "chown" else {"group": owner}  # fmt: skip
+    changes = {key: value for key, value in changes.items() if value}
     for name in args[1:]:
         try:
             if sh.user != "root":
                 raise VfsError("Operation not permitted")
-            sh.vfs.chattr(sh.path(name), sh.user, **({"owner": owner, "group": group or owner} if argv[0] == "chown" else {"group": owner}))  # fmt: skip
+            sh.vfs.chattr(sh.path(name), sh.user, **changes)
         except VfsError as exc:
             io.err.write(f"{argv[0]}: changing ownership of '{name}': {exc.message}\n")
             status = 1
@@ -1387,6 +1400,7 @@ def wc(sh, argv, io):
 
 
 MAX_PROGRAM = 2000  # characters of a sed or awk program
+MAX_XARGS = 128 * 1024  # characters of a command that xargs builds, as GNU
 MAX_REGEX = 3000  # size of a compiled expression: the time per character grows with it
 
 
@@ -1402,16 +1416,27 @@ class Pattern:
         if self.compiled.programsize > MAX_REGEX or self.compiled.groups > 9:
             raise re2.error("Regular expression too big")
 
+    def cost(self, size: int) -> int:
+        return (size + 20) * self.compiled.programsize
+
     def search(self, line: str):
-        return self.compiled.search(encodable(line[:4000]))
+        head = encodable(line[:4000])
+        work(self.cost(len(head)))
+        return self.compiled.search(head)
+
+    def each(self, head: str):
+        """Every match. The search for the next one can read the whole rest of the line."""
+        for m in self.compiled.finditer(head):
+            work(self.cost(len(head) - m.end()))
+            yield m
 
     def pieces(self, line: str) -> list[str]:
-        return [m[0] for m in self.compiled.finditer(encodable(line[:4000])) if m[0]]
+        return [m[0] for m in self.each(encodable(line[:4000])) if m[0]]
 
     def replace(self, pieces: list, line: str, every: bool, meter) -> str:
         """Substitution whose size is counted before it is built."""
         head, out, last = encodable(line[:4000]), [], 0
-        for m in self.compiled.finditer(head):
+        for m in self.each(head):
             groups = [m[p] or "" if isinstance(p, int) else p for p in pieces]
             meter.charge(sum(map(len, groups)) + len(groups))
             out += (head[last : m.start()], *groups)
@@ -1422,7 +1447,7 @@ class Pattern:
 
     def split(self, line: str) -> list[str]:
         cells, last = [], 0
-        for m in self.compiled.finditer(encodable(line[:4000])):
+        for m in self.each(encodable(line[:4000])):
             if m.end() > m.start():
                 cells.append(line[last : m.start()])
                 last = m.end()
@@ -2211,6 +2236,7 @@ def reboot(sh, argv, io):
         io.err.write("Failed to set wall message, ignoring: Interactive authentication required.\nCall to Reboot failed: Interactive authentication required.\n")  # fmt: skip
         return 1
     sh.stack.clear()
+    sh.halted = True
     raise ExitShell(0)
 
 

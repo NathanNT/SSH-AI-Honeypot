@@ -42,6 +42,8 @@ Les choix de la phase 2 (plusieurs leurres, entreprise fictive, estimations, cam
 un outil d'empreinte le voit. Les processus, la charge et les journaux bougent à peine. Un fichier
 téléchargé avec `wget` est accepté mais vide. `vi`, `top` et les autres programmes en plein écran ne sont
 pas interactifs. Le shell ne connaît ni `case`, ni les fonctions, ni `[[ ]]`, confiés en bloc au modèle.
+Un calcul mal écrit donne 0 au lieu d'une erreur, `reboot` dans un tube laisse d'abord finir la ligne, et une ligne trop
+coûteuse s'arrête plus tôt que sur une vraie machine.
 
 **Ce qui n'est pas enregistré.** Les fichiers envoyés par `scp` ou `sftp` : les deux sont refusés, et seule
 la tentative est notée. Pour un fichier transmis par `cat >`, l'empreinte (SHA-256) et la taille sont

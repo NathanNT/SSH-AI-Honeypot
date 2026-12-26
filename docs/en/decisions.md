@@ -41,7 +41,8 @@ The choices of phase 2 (several decoys, fictional company, estimates, campaigns)
 **What can give the honeypot away.** The SSH library does not offer the same algorithms as OpenSSH 9.2:
 a fingerprinting tool sees it. Processes, load and logs barely move. A file downloaded with `wget` is
 accepted but empty. `vi`, `top` and other full-screen programs are not interactive. The shell does not know
-`case`, functions or `[[ ]]`, handed to the model as a whole.
+`case`, functions or `[[ ]]`, handed to the model as a whole. Wrong arithmetic gives 0 instead of an error, `reboot` in a
+pipe lets the rest of the line run first, and a line that costs too much ends sooner than on a real machine.
 
 **What is not recorded.** Files sent with `scp` or `sftp`: both are refused, and only the attempt is noted.
 For a file piped through `cat >`, the fingerprint (SHA-256) and size are recorded, not the content.

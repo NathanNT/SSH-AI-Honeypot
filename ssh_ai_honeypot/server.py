@@ -48,6 +48,7 @@ WINDOW = 256 * 1024  # data that a client may send ahead on a channel
 MAX_COMMAND = 128 * 1024  # as Linux: one argument cannot be longer
 MAX_SUBSYSTEMS = 10
 MAX_HISTORY = 200_000  # characters, for one visitor
+MESSAGE_WORK = 0.05  # seconds of processor for reading messages, between two accounts
 TAB_CPU = 0.1  # seconds to look for the end of a name
 MAX_LINES = 6  # running at the same time for one visitor
 USERNAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
@@ -88,6 +89,22 @@ class HoneyPacketizer(Packetizer):
         if n > MAX_PACKET:
             raise paramiko.SSHException("packet too large")
         return super().read_all(n, check_rekey)
+
+    used = 0.0
+    on_work = staticmethod(lambda seconds: 0.0)  # told the processor time, returns how long to wait
+
+    def read_message(self):
+        """Every message costs time here, even before a login: key exchanges, requests, keepalives.
+
+        A visitor over their share is read more slowly. What the messages cost is measured, not counted.
+        """
+        now = time.thread_time()
+        if now - self.used > MESSAGE_WORK:
+            wait = self.on_work(now - self.used) if self.used else 0.0
+            self.used = now
+            if wait > 0.5:
+                time.sleep(min(wait, 2.0))
+        return super().read_message()
 
 
 def bounded(feed):
@@ -338,6 +355,7 @@ class HoneypotServer:
         self.store.open_session(sid, ip, port, self.geo.find(ip), started=started)
         client.settimeout(LOGIN_GRACE)
         transport = HoneyTransport(client, default_window_size=WINDOW, packetizer_class=HoneyPacketizer)  # fmt: skip
+        transport.packetizer.on_work = lambda seconds: self.share.spend(ip_unit(ip), seconds)
         transport.local_version = self.settings.ssh_version
         options = transport.get_security_options()
         options.kex, options.ciphers, options.digests = KEX, CIPHERS, MACS
@@ -565,9 +583,13 @@ class HoneypotServer:
             raise Disconnected  # as a dropped connection: a message would give the game away
         if self.wings:
             self.backstage("refresh", shell.vfs, visitor.ip)
-        self.pace(visitor, term, 0)  # a debt from before, on this connection or another
         status, unit = 130, ip_unit(visitor.ip)
-        while not self.lines.enter(unit):
+        while True:
+            self.pace(visitor, term, 0)  # a debt from before, on this connection or another
+            if self.lines.enter(unit):
+                if self.share.spend(unit, 0) <= 0.5:
+                    break
+                self.lines.leave(unit)  # spent by the lines that ran in the meantime
             term.sleep(0.1)
         io = IO(term.read_all, term, term.err, piped=not term.pty, tty_in=term.pty)
         try:
@@ -577,9 +599,7 @@ class HoneypotServer:
             if mode == "shell":
                 logged = False
                 raise
-            wanted = "'" if exc.wanted == "'" else '"' if exc.wanted == '"' else ""
-            what = f"unexpected EOF while looking for matching `{wanted}'" if wanted else "syntax error: unexpected end of file"  # fmt: skip
-            term.err.write(f"bash: -c: line 1: {what}\n")
+            term.err.write(f"bash: -c: line 1: {exc.message}\n")
             status = 2
             return status
         except ExitShell as exc:

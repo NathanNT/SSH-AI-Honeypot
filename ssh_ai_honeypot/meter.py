@@ -11,6 +11,7 @@ import time
 
 MAX_BUILT = 4 * 1024 * 1024  # characters read, written and expanded by one line
 MAX_CPU = 1.5  # seconds
+STEPS = 2_000_000  # of an expression on a text, between two looks at the clock: some milliseconds
 
 
 class Control(Exception):
@@ -31,9 +32,19 @@ def watch() -> None:
         meter.charge()
 
 
+def work(units: int) -> None:
+    """Steps of a library that cannot be interrupted, told before it runs."""
+    meter = getattr(active, "meter", None)
+    if meter is not None:
+        meter.steps += units
+        if meter.steps > STEPS:
+            meter.steps, meter.calls = 0, meter.calls | 31  # look at the clock now
+            meter.charge()
+
+
 class Meter:
     def __init__(self, cpu: float = MAX_CPU) -> None:
-        self.calls, self.cpu = 0, cpu
+        self.calls, self.steps, self.cpu = 0, 0, cpu
         self.renew()
 
     def renew(self) -> float:

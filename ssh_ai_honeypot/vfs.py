@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import hashlib
 import posixpath
+import sys
 import time
 from dataclasses import dataclass, field, replace
 
 from .meter import watch
 
 MAX_FILE_BYTES = 256 * 1024
-MAX_OVERLAY_BYTES = 2 * 1024 * 1024
+MAX_OVERLAY_BYTES = 4 * 1024 * 1024
 MAX_OVERLAY_NODES = 2000
 MAX_PATH = 1024
 
@@ -43,9 +44,8 @@ class Node:
 
     @property
     def weight(self) -> int:
-        """Memory it takes, roughly: a character outside ASCII may cost four bytes."""
-        names = len(self.owner) + len(self.group) + len(self.target) + len(self.origin)
-        return names + len(self.content) * (1 if self.content.isascii() else 4)
+        """Memory it takes. A character costs 1, 2 or 4 bytes, by the widest one of its text."""
+        return sum(map(sys.getsizeof, (self.content, self.target, self.owner, self.group, self.origin)))  # fmt: skip
 
     @property
     def print(self) -> str:
@@ -101,6 +101,7 @@ class Vfs:
     base: dict[str, Node]
     overlay: dict[str, Node | None] = field(default_factory=dict)  # None = deleted
     used: int = 0
+    costs: dict[str, int] = field(default_factory=dict)  # what each path counts in `used`
     # Between the two: what the director prepared for this visitor (director/scene.py).
     stage: object | None = None
     prepared: dict[str, Node] = field(default_factory=dict)
@@ -196,14 +197,14 @@ class Vfs:
 
     # --- changes
     def _put(self, path: str, node: Node | None) -> None:
-        old = self.overlay.get(path)
-        delta = (node.weight if node else 0) - (old.weight if old else 0)
-        delta += 0 if path in self.overlay else len(path)
+        cost = sys.getsizeof(path) + (node.weight if node else 0)
+        delta = cost - self.costs.get(path, 0)
         if self.used + delta > MAX_OVERLAY_BYTES or (
             path not in self.overlay and len(self.overlay) >= MAX_OVERLAY_NODES
         ):
             raise VfsError("No space left on device")
         self.overlay[path] = node
+        self.costs[path] = cost
         self.used += delta
         self.seen.add("own", path)
 

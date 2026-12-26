@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import os
 import re
@@ -17,6 +16,7 @@ from ..persona import BASE_USERS, Persona
 from ..vfs import Vfs, VfsError
 from . import globs
 from . import parser as P
+from .arith import Arith
 
 MAX_STEPS = 3000
 MAX_OUTPUT = 256 * 1024
@@ -79,19 +79,6 @@ class Buffer:
 
     def value(self) -> str:
         return "".join(self.parts)
-
-
-def ternary(text: str, depth: int = 0) -> str:
-    """a ? b : c, written as Python does. Outside parentheses only."""
-    level, mark = 0, -1
-    for i, c in enumerate(text):
-        level += {"(": 1, ")": -1}.get(c, 0)
-        if c == "?" and not level and mark < 0:
-            mark = i
-        elif c == ":" and not level and mark >= 0 and depth < 8:
-            yes, no = text[mark + 1 : i], ternary(text[i + 1 :], depth + 1)
-            return f"({yes}) if ({text[:mark]}) else ({no})"
-    return text
 
 
 def replace(value: str, old: str, new: str, every: bool) -> str:
@@ -211,6 +198,7 @@ class Shell:
     steps: int = 0
     depth: int = 0
     captured: int | None = None  # status of the last $(...) of a command
+    halted: bool = False  # the machine restarts: nothing survives this line
     forks: int = 0  # subshells around the current command
     loops: int = 0  # around the current command, in the same process
     stack: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
@@ -365,14 +353,16 @@ class Shell:
         screen = io.err
         io = IO(io.source, Metered(io.out, self.meter), Metered(io.err, self.meter), io.piped, io.tty_in)  # fmt: skip
         try:
-            return self.run_text(text, io)
+            status = self.run_text(text, io)
+            if self.halted:  # rebooted from a subshell
+                raise ExitShell(0)
+            return status
         except LoopControl:  # from a place that is not a loop after all
             return 0
         except P.Incomplete as exc:
             if not self.steps:
                 raise  # the line itself is not finished: the visitor goes on typing
-            what = f"looking for matching `{exc.wanted}'" if exc.wanted else "reading"
-            screen.write(f"{self.prefix}: unexpected EOF while {what}\n")
+            screen.write(f"{self.prefix}: {exc.message}\n")
             self.status = 2
             return 2
         except VfsError as exc:
@@ -539,13 +529,13 @@ class Shell:
         if isinstance(node, P.Group):
             if not node.subshell:
                 return self.script(node.body, io)
-            saved = (self.cwd, dict(self.env), self.user, list(self.stack))
+            saved = (self.cwd, dict(self.env), self.user, list(self.stack), self.args)
             try:
                 return self.script(node.body, io)
             except ExitShell as exc:
                 return exc.status
             finally:
-                self.cwd, self.env, self.user, self.stack = saved
+                self.cwd, self.env, self.user, self.stack, self.args = saved
         if isinstance(node, P.If):
             for test, body in node.branches:
                 if self.script(test, io) == 0:
@@ -706,8 +696,8 @@ class Shell:
                 raise LimitReached
             self.args, self.interactive, self.loops = list(argv), False, 0
             return self.run_text(text, io)
-        except P.Incomplete:
-            io.err.write(f"{argv[0]}: line 1: syntax error: unexpected end of file\n")
+        except P.Incomplete as exc:
+            io.err.write(f"{argv[0]}: line 1: {exc.message}\n")
             return 2
         except ExitShell as exc:
             return exc.status
@@ -718,7 +708,7 @@ class Shell:
     def capture(self, text: str) -> str:
         """$(...) and backquotes."""
         self.depth += 1
-        saved = (self.cwd, dict(self.env), self.user, self.loops)
+        saved = (self.cwd, dict(self.env), self.user, self.loops, self.args)
         self.loops = 0
         buffer = Buffer(meter=self.meter)
         try:
@@ -730,7 +720,7 @@ class Shell:
         except ExitShell as exc:
             self.status = exc.status
         finally:
-            self.cwd, self.env, self.user, self.loops = saved
+            self.cwd, self.env, self.user, self.loops, self.args = saved
             self.depth -= 1
         self.captured = self.status
         return buffer.value().rstrip("\n")
@@ -963,69 +953,10 @@ class Shell:
         return sorted(f.rstrip("/") or "/" for f in found)
 
     def arith(self, text: str) -> str:
-        """Integer arithmetic through a whitelisted syntax tree, never eval()."""
         text = self.expand_text(text)
         if len(text) > MAX_ARITH:
             raise LimitReached
-        step = re.fullmatch(
-            r"\s*(?:(\+\+|--)\s*([A-Za-z_]\w*)|([A-Za-z_]\w*)\s*(\+\+|--))\s*", text
-        )
-        if step:
-            name, before = step[2] or step[3], self.arith(step[2] or step[3])
-            after = str(int(before) + (1 if "+" in (step[1] or step[4]) else -1))
-            self.assign({name: after})
-            return after if step[1] else before
-        change = re.fullmatch(r"\s*([A-Za-z_]\w*)\s*([-+*/%]?)=(?!=)(.*)", text, re.S)
-        if change:
-            value = self.arith(f"{change[1]}{change[2]}({change[3]})" if change[2] else change[3])
-            self.assign({change[1]: value})
-            return value
-        text = re.sub(r"(?<!\w)[A-Za-z_]\w*", lambda m: self.variable(m[0])[:64] or "0", text)
-        text = re.sub(r"\b0([0-7]+)\b", r"0o\1", text)
-        if len(text) > 200:
-            return "0"
-        text = re.sub(r"!(?!=)", " not ", text.replace("&&", " and ").replace("||", " or "))
-        text = ternary(text.split(",")[-1] if "(" not in text else text)
-
-        def ev(node):
-            if isinstance(node, ast.Expression):
-                return ev(node.body)
-            if isinstance(node, ast.Constant) and isinstance(node.value, int):
-                return node.value
-            if isinstance(node, ast.UnaryOp):
-                v = ev(node.operand)
-                return {ast.USub: -v, ast.UAdd: v, ast.Invert: ~v, ast.Not: int(not v)}[
-                    type(node.op)
-                ]
-            if isinstance(node, ast.IfExp):
-                return ev(node.body) if ev(node.test) else ev(node.orelse)
-            if isinstance(node, ast.Tuple) and node.elts:
-                return [ev(n) for n in node.elts][-1]
-            if isinstance(node, ast.BoolOp):
-                vals = [bool(ev(v)) for v in node.values]
-                return int(all(vals) if isinstance(node.op, ast.And) else any(vals))
-            if isinstance(node, ast.Compare) and len(node.ops) == 1:
-                a, b = ev(node.left), ev(node.comparators[0])
-                table = {ast.Lt: a < b, ast.Gt: a > b, ast.LtE: a <= b, ast.GtE: a >= b}
-                table |= {ast.Eq: a == b, ast.NotEq: a != b}
-                return int(table[type(node.ops[0])])
-            if isinstance(node, ast.BinOp):
-                a, b, op = ev(node.left), ev(node.right), type(node.op)
-                if op in (ast.Div, ast.FloorDiv, ast.Mod):
-                    q = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
-                    return a - q * b if op is ast.Mod else q
-                if op is ast.Pow:
-                    return a**b if 0 <= b <= 64 and abs(a) < 2**32 else 0
-                if op in (ast.LShift, ast.RShift):
-                    b &= 63
-                    return a << b if op is ast.LShift else a >> b
-                simple = {ast.Add: a + b, ast.Sub: a - b, ast.Mult: a * b}
-                simple |= {ast.BitAnd: a & b, ast.BitOr: a | b, ast.BitXor: a ^ b}
-                return simple[op]
-            raise ValueError
-
         try:
-            value = ev(ast.parse(text.strip() or "0", mode="eval"))
-        except (ValueError, SyntaxError, KeyError, ZeroDivisionError, RecursionError, MemoryError):
+            return str(Arith(self.variable, lambda k, v: self.assign({k: v})).value(text))
+        except (ValueError, ZeroDivisionError, RecursionError):
             return "0"
-        return str((value + 2**63) % 2**64 - 2**63)

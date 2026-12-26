@@ -197,5 +197,5 @@ def test_memory_is_bounded(sh):
     big = "x" * 200_000
     for i in range(20):
         sh(f"cat > /tmp/b{i}", stdin=big)
-    assert sh.shell.vfs.used <= 2 * 1024 * 1024 and len(sh.shell.vfs.overlay) <= 2000
+    assert sh.shell.vfs.used <= 4 * 1024 * 1024 and len(sh.shell.vfs.overlay) <= 2000
     assert "No space left on device" in sh("cat > /tmp/zz", stdin=big)

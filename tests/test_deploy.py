@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -185,6 +186,110 @@ def test_old_lines_are_erased(logs):
     clean(logs, days=10, now=now)
     text = everything(logs)
     assert "old-b" not in text and "p-of-b" in text and "p-of-a" in text
+
+
+def record(session, ip="198.51.100.9", day=21, **more):
+    return json.dumps({"session": session, "src_ip": ip, "timestamp": f"2026-12-{day:02d}T10:00:00Z", **more}, ensure_ascii=False)  # fmt: skip
+
+
+NOW = 1798243200.0  # 26 December 2026
+
+
+@pytest.mark.parametrize("cut", ["\r", "\x85", "\x0c", "\u2028"])
+def test_a_visitor_cannot_choose_what_is_erased(logs, cut):
+    """Only a line feed ends a line: what a visitor typed is not a record of its own."""
+    log = logs / "log/cowrie/cowrie.log"
+    fake = '{"session":"cccccccccccc","timestamp":"2001-01-01T00:00:00Z","ttylog":"tty/other"}'
+    log.write_text(f"2026-12-21T10:00:00.000000Z [HoneyPotSSHTransport,1,192.0.2.7] CMD: echo {cut}{fake}\n", "utf-8", newline="")  # fmt: skip
+    clean(logs, days=10, now=NOW)
+    assert "p-of-b" in everything(logs) and (logs / "lib/cowrie/tty/other").exists()
+
+
+def test_the_whole_line_is_erased(logs):
+    web = {"event": {"DateTime": "2026-12-21T10:00:00Z", "SourceIp": "203.0.113.40", "Password": "one\x85secret-end"}}  # fmt: skip
+    (logs / "beelzebub.log").write_text(json.dumps(web, ensure_ascii=False) + "\n", "utf-8")
+    clean(logs, ip="203.0.113.40")
+    assert "secret-end" not in everything(logs)
+
+
+def test_a_hostile_line_does_not_stop_the_cleaning(logs):
+    with (logs / "log/cowrie/cowrie.json").open("a", newline="") as f:
+        f.write('{"a":' + "[" * 200_000 + "\n" + "[" * 200_000 + "\n")
+    clean(logs, ip="203.0.113.40")
+    assert "p-of-a" not in everything(logs)
+
+
+def test_a_shared_recording_stays(logs):
+    """Cowrie names recordings after their content: two visitors can have the same one."""
+    with (logs / "log/cowrie/cowrie.json").open("a") as f:
+        f.write(record("cccccccccccc", ttylog="tty/feed01") + "\n")
+    assert clean(logs, ip="203.0.113.40")["files"] == 0
+    assert (logs / "lib/cowrie/tty/feed01").exists()
+
+
+def test_mapped_addresses_are_the_same(logs):
+    with (logs / "log/cowrie/cowrie.json").open("a") as f:
+        f.write(record("eeeeeeeeeeee", "::ffff:203.0.113.40", password="p-mapped") + "\n")
+    (logs / "log/cowrie/cowrie.log").write_text("from ::ffff:203.0.113.40 here\nfrom 1203.0.113.40\n")  # fmt: skip
+    clean(logs, ip="::ffff:203.0.113.40")
+    text = everything(logs)
+    assert "p-mapped" not in text and "p-of-a" not in text and text.count("113.40") == 1
+
+
+def test_old_text_lines_are_erased_with_what_follows(logs):
+    """The text log names no session in most lines, and shows the passwords."""
+    (logs / "log/cowrie/cowrie.log").write_text(
+        "2026-12-01T10:00:00.000000Z [HoneyPotSSHTransport,1,192.0.2.7] login attempt [b'x'/b'old-pass'] failed\n"
+        "rest-of-it\n"
+        "2026-12-21T10:00:00+0000 [HoneyPotSSHTransport,1,192.0.2.7] login attempt [b'x'/b'new-pass'] failed\n"
+    )  # fmt: skip
+    clean(logs, days=10, now=NOW)
+    text = everything(logs)
+    assert "old-pass" not in text and "rest-of-it" not in text and "new-pass" in text
+
+
+def test_large_logs_do_not_fill_the_memory(logs):
+    import tracemalloc
+
+    row = record("cccccccccccc", password="x" * 200) + "\n"
+    with (logs / "log/cowrie/cowrie.json").open("a") as f:
+        for i in range(30_000):
+            f.write(row if i % 3 else row.replace("198.51.100.9", "203.0.113.40"))
+    size = (logs / "log/cowrie/cowrie.json").stat().st_size
+    tracemalloc.start()
+    done = clean(logs, ip="192.0.2.200")
+    assert done["lines"] == 0 and (logs / "log/cowrie/cowrie.json").stat().st_size == size
+    done = clean(logs, days=300, now=NOW)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 3_000_000 and done["lines"] == 0
+
+
+def test_the_forwarder_reads_on_after_the_retention(tmp_path):
+    """When every session is erased, SQLite numbers the next ones from 1 again."""
+    path = str(tmp_path / "decoy.db")
+    store, now = Store(Settings(db_path=path)), time.time()
+    reader = NativeReader(path, "web01-ssh")
+
+    def visit(sid, started):
+        store.open_session(sid, "203.0.113.5", 1, {}, started=started)
+        store.add_command(sid, "exec", f"echo {sid}", 0, "local", 1.0, "", started)
+
+    for i in range(5):
+        visit(f"old{i}", now - 90 * 86400)
+    _events, cursor = reader.read({})
+    assert store.purge() == 5
+    for i in range(3):
+        visit(f"new{i}", now)
+    events, cursor = reader.read(cursor)
+    assert {e["session"] for e in events} == {"new0", "new1", "new2"}
+    visit("older", now - 90 * 86400)
+    reader.read(cursor)
+    before = store.meta("erasures")
+    visit("last", now)
+    store.purge()  # what remains is newer: nothing to send again
+    assert store.meta("erasures") == before
+    store.close()
 
 
 def test_the_forwarder_carries_on_after_a_cleaning(logs):

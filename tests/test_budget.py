@@ -513,3 +513,114 @@ def test_closer_to_bash(shell):
         "x=; echo [${x-d}] [${x:-d}] [${y-d}]": "[] [d] [d]\n", "cat <<E\n`echo in`\nE": "in\n",
     }.items():  # fmt: skip
         assert out(shell, line)[1] == wanted, line
+
+
+# --- second review
+
+
+def test_xargs_counts_before_building(shell):
+    import tracemalloc
+
+    double = "a=xxxxxxxxxxxxxxxx; " + "a=$a$a; " * 9  # 8192 characters
+    tracemalloc.start()
+    assert "too long" in out(shell, double + "echo $a | xargs -Ix echo $a")[1]
+    status, _ = out(shell, "for i in {1..400}; do echo $a; done | cut -c1-900 | xargs -Iy echo " + "y" * 100)  # fmt: skip
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert status == 254 and peak < 20 * MB
+
+
+@pytest.mark.parametrize("tool", ["grep -oE '{0}' /tmp/f", "awk -F '{0}' '{{print $1}}' /tmp/f", "grep -E '{0}c' /tmp/f"])  # fmt: skip
+def test_an_expression_that_matches_everywhere(shell, tool):
+    run(shell, "a=$(printf '%01500d' 0); echo z > /tmp/f; for i in 1 2 3 4; do echo $a >> /tmp/f; done")  # fmt: skip
+    began = time.process_time()
+    run(shell, tool.format("(0?){700}b|0"))
+    assert time.process_time() - began < 2.5
+
+
+def test_a_burst_of_lines_waits_too(start):  # noqa: F811
+    """The debt is looked at when a line starts, not only when it arrives."""
+    server = start()
+    server.share.burst, server.share.rate = 0.2, 0.0001  # what is used never comes back
+    ran = []
+    real = Shell.run_line
+
+    def costly(self, text, io):
+        ran.append(text)
+        time.sleep(1)
+        server.share.spend("127.0.0.1", 1)
+        return real(self, "true", io)
+
+    client = login(server)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Shell, "run_line", costly)
+        channels = [client.get_transport().open_session() for _ in range(9)]
+        for channel in channels:  # kept: a channel nobody holds is closed
+            channel.exec_command("x")
+        time.sleep(2.5)
+        assert 1 <= len(ran) <= 6  # MAX_LINES at the same time, then nobody
+        client.close()
+
+
+@pytest.mark.parametrize("flood", ["keys", "requests"])
+def test_floods_of_protocol_messages_are_slowed(start, flood):  # noqa: F811
+    import paramiko
+
+    server = start()
+    server.share.burst, server.share.rate = 0.1, 0.05
+    client = login(server) if flood == "requests" else None
+    transport = client.get_transport() if client else paramiko.Transport(("127.0.0.1", server.port))
+    if not client:
+        transport.start_client(timeout=20)
+    before, end = time.process_time(), time.time() + 3
+    try:
+        while time.time() < end and transport.is_active():
+            if flood == "keys":
+                transport.renegotiate_keys()
+            else:
+                transport.global_request("x", wait=True)
+    except (paramiko.SSHException, EOFError, OSError):
+        pass
+    used = time.process_time() - before  # client and server together
+    transport.close()
+    assert used < 1.5
+
+
+def test_a_binary_counts_for_its_real_size(shell):
+    data = "\udcff" * 262144
+    for name in ("a", "b", "c", "d"):  # two architectures, twice
+        shell.vfs.write(f"/tmp/{name}", data, "root", origin="attacker")
+    assert shell.vfs.used < 2.5 * MB
+    for name in ("a", "b", "c", "d"):
+        shell.vfs.remove(f"/tmp/{name}", "root")
+    assert shell.vfs.used < 20_000
+
+
+def test_closer_to_bash_again(shell):
+    end = "unexpected end of file"
+    for line, wanted in {
+        "echo $((a=1,b=2)) $a $b": "2 1 2\n", "echo $(((1?2:3)+1)) $((1?0?4:5:6))": "3 5\n", "x=5; echo $((x+=2)) $((x++)) $x $((--x)) $((x<<2|1))": "7 7 8 7 29\n",
+        "echo $((2**3**2)) $((-2**2)) $((~0)) $((010)) $((0x1f)) $((16#ff)) $((7/-2)) $((-7%3))": "512 4 -1 8 31 255 -3 -1\n", "y=z+1; z=4; echo $((y*2))": "10\n",
+        "echo $((0&&(q=9))) [$q] $((1||1/0)) $((9223372036854775807+1))": "0 [] 1 -9223372036854775808\n", "echo $((1--1)) $((3>2>1)) $((5!=5))": "2 0 0\n", "b=5; echo $((---b)) $b $((b*=(b=3)))": "-4 4 12\n",
+        "(set -- x y; echo $1); echo [$1]": "x\n[]\n", "touch /tmp/o; chown nobody /tmp/o; chown :mail /tmp/o; ls -l /tmp/o | cut -d ' ' -f 3,4; chown bin. /tmp/o; ls -l /tmp/o | cut -d ' ' -f 3,4": "nobody mail\nbin bin\n",
+    }.items():  # fmt: skip
+        assert out(shell, line)[1] == wanted, line
+    assert end in out(shell, "echo RUN; eval 'if true; then echo a'")[1]
+    assert end in out(shell, "echo RUN; eval 'cat <<E'")[1]
+
+
+@pytest.mark.parametrize("line", ["reboot | cat", "reboot &", "(reboot)", "echo $(reboot)", "bash -c reboot"])  # fmt: skip
+def test_a_reboot_from_a_subshell_disconnects(shell, line):
+    from ssh_ai_honeypot.shell import ExitShell
+
+    with pytest.raises(ExitShell):
+        out(shell, line)
+
+
+def test_arithmetic_is_bounded(shell):
+    began = time.process_time()
+    run(shell, "a=b+b; b=c+c; c=d+d; d=e+e; e=f+f; f=g+g; g=h+h; h=i+i; i=j+j; j=k+k; k=l+l; l=m+m; m=n+n; n=o+o; o=p+p; p=q+q; q=r+r; r=s+s; s=t+t; t=1; echo $((a))")  # fmt: skip
+    run(shell, "a=a+a; echo $((a))")
+    for text in ("(" * 900 + "1" + ")" * 900, "-" * 1900 + "1", "1?" * 900 + "1", "a=" * 900 + "1", "2**" * 600 + "2", "9" * 1900):  # fmt: skip
+        assert out(shell, f"echo $(({text}))")[0] in (0, 1, 254)
+    assert time.process_time() - began < 4

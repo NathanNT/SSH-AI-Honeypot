@@ -35,6 +35,13 @@ class Incomplete(Control):
         super().__init__(wanted)
         self.wanted = wanted
 
+    @property
+    def message(self) -> str:
+        """What bash says when there is no more input."""
+        if self.wanted and self.wanted in "'\"`)}":
+            return f"unexpected EOF while looking for matching `{self.wanted}'"
+        return "syntax error: unexpected end of file"
+
 
 class Unsupported(Control):
     """Valid shell that this grammar does not cover."""
