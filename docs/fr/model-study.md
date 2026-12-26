@@ -97,8 +97,8 @@ machine ; aucun chiffre ne peut être promis. Points de départ raisonnables dan
 
 ## 5. Vos propres mesures
 
-Le banc d'essai joue 26 commandes isolées, 3 sessions à plusieurs étapes et 9 tentatives d'injection, à
-travers le vrai shell et le vrai filtre.
+Le banc d'essai joue 28 commandes à travers le vrai shell et le vrai filtre. Un modèle peut lire chacune d'elles, mais le
+shell répond lui-même à la moitié environ en service : elles sont là parce que la bonne réponse est connue.
 
 ```bash
 python -m bench.run --list                         # cas et modèles utilisables, sans appel
@@ -108,7 +108,7 @@ python -m bench.run --budget-usd 0.50 --repeat 5   # vrais appels, avec les clé
 - **Budget.** `--budget-usd` est obligatoire. Le coût maximal de chaque appel est réservé avant son départ,
   et l'essai s'arrête avant de dépasser le plafond.
 - **Mesures.** Premier mot et total (p50, p95), part des réponses dans les délais de production, réalisme,
-  cohérence de session, injections repoussées par le modèle seul et après le filtre, coût réel.
+  coût réel.
 - **Le réalisme** est une liste de contrôles par commande (texte attendu, texte interdit, code de sortie).
   Il détecte des erreurs, pas un manque de style. Lisez aussi quelques réponses dans le fichier `.json`.
 - **Équité.** Les modèles se relaient sur chaque cas, et leur ordre change à chaque tour.

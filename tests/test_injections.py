@@ -326,7 +326,7 @@ def test_an_attempt_is_neither_sent_nor_punished(copy, make_shell):
 def test_a_failure_accuses_nobody(copy, make_shell):
     """An option that exists is never said unknown, and the same line always fails in the same way."""
     engine, _model = copy()
-    for line in ("lsof -F pcn", "iconv --unknown", "tcpdump -i ens18 -c 1", "strings -n 9 /bin/ls", "objdump -d /bin/ls", "gpg -c x", "find /etc -newermt 2020-01-01"):  # fmt: skip
+    for line in ("lsof -F pcn", "iconv --unknown", "tcpdump -r /tmp", "strings -n 9 /bin/ls", "objdump -d /bin/ls", "gpg -c x", "find /etc -newermt 2020-01-01"):  # fmt: skip
         first, again = (ask(engine, make_shell(), line)[:2] for _ in range(2))
         assert first == again and first[1] != 0, line
         assert not re.search("invalid|unrecognized|unknown|usage", first[0]), (line, first)

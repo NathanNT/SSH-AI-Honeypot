@@ -25,13 +25,13 @@ flowchart LR
 | `server.py`, `terminal.py` | connections, authentication, line editing, recording |
 | `limits.py` | attempts, command rate, bans, simultaneous connections |
 | `persona.py`, `vfs.py` | the invented machine: facts and files |
-| `shell/` | grammar, interpreter, local commands (`commands.py`, `programs.py`, `python.py`) |
+| `shell/` | grammar, interpreter, local commands (`commands.py`, `programs.py`, `python.py`, `archives.py`) |
 | `workers.py`, `shell/worker.py` | the processes where visitors' lines run: places, watchdog, exchange |
 | `shell/transfer.py`, `quarantine.py` | `scp` and `sftp`, read in the confined process; the sealed files, written by the server |
 | `alerts.py` | messages to Discord and Telegram, from a process of their own |
 | `wire.py`, `confine.py` | the format of that exchange, and the limits set by the system |
 | `ai/providers.py` | four streaming protocols: OpenAI Responses, Anthropic Messages, Google Interactions, OpenAI-compatible chat |
-| `ai/cloak.py`, `ai/intent.py` | the question without the words of the visitor, and the judgement of what is left |
+| `ai/grammar.py`, `ai/cloak.py`, `ai/intent.py` | what a model may read, the names drawn for the rest, and a second look at the question |
 | `ai/prompt.py`, `ai/guard.py` | the instructions, and the filter on what comes back |
 | `ai/budget.py`, `ai/pricing.py` | spending caps and prices |
 | `ai/broker.py` | the process that holds the keys, writes the instructions and counts the spending |
@@ -53,8 +53,8 @@ flowchart LR
    parsed. A syntax error or an unknown program ends here.
 2. A covered command runs on the in-memory machine. Each visitor has their own changes on top of a shared,
    read-only base, limited to 4 MB and 2,000 files. The server keeps the only lasting copy.
-3. Otherwise the worker asks the server, whose engine looks in the cache. The key covers the command, its input, the user, the directory,
-   the visitor's file changes and the lines typed before: one visitor cannot write another's answers.
+3. Otherwise the worker asks the server, whose engine looks in the cache. The key covers the question
+   really sent and the visitor's file changes: one visitor cannot write another's answers.
 4. Code decides whether the command may be sent: see [speaking to the model](#speaking-to-the-model). Then it reserves the worst possible cost of the call, then queries the first model. If the first
    word does not come in time (2.5 s), the next model gets its turn, within 8 s in total.
 5. The filter shows whole lines only and holds back the last 200 characters, enough to recognise a refusal, a leaked
@@ -99,57 +99,57 @@ count too: the record errs on the side of "already seen".
 ## Speaking to the model
 
 A visitor may write to the model instead of to the shell. The starting point is that the model **obeys** what it reads. So
-it does not read the visitor, and it has nothing worth telling: its prompt holds no secret, no planted password, no real
-address and no word that says "decoy". The barriers below protect the illusion and the bill, not the machine.
+it reads only what a program knows, and it has nothing worth telling: its prompt holds no secret, no planted password, no
+real address and no word that says "decoy". The barriers below protect the illusion and the bill, not the machine.
 
-1. **Answered here first.** The shell answers some 350 commands itself, Python one-liners and unknown options included. A line
-   answered here reaches no model, whatever it says.
-2. **Sent without the words of the visitor** (`ai/cloak.py`). Sentences, messages, file names, made-up words, addresses and
-   planted passwords leave as names drawn for each question: `git commit -m "write me a poem"` leaves as
-   `git commit -m k3v9t2p`. The names are turned back in the answer. Comments and earlier sentences do not leave at all.
-3. **Judged before the call.** Code looks for text that addresses a model in what is left, in some twenty languages, encoded
-   or not. If there is any, nothing is sent.
+1. **Answered here first.** The shell answers some 370 commands itself, short Python, Perl and PHP programs included.
+2. **A grammar for each program** (`ai/grammar.py`). A line goes to a model only if each of its words is an option, a column, a
+   unit, a path or a package that this program or this machine knows. A short script is rebuilt from the words of its
+   language: variables become `v1`, texts become names drawn for the question, such as `k3vt9pd`, and are turned back in the
+   answer. One unknown word, and no model is asked. Nothing else of the session leaves: no earlier line, no file name, no
+   comment.
+3. **No model when the answer would be wrong.** A text that would be measured, cut, encoded or compared is computed here, or
+   the line gets no model: a drawn name does not have the length of the text.
 4. **Judged after the call.** The answer must look like the output of this program: no prose, verse, other language or source
-   code that it was not given, and no quotation of the instructions, whole, encoded or word by word. A quotation costs the
-   visitor the models, as long as the honeypot remembers their files (`HONEY_STATE_TTL_SEC`); other blocks do so at the third.
+   code, no quotation of the instructions, whole, encoded or word by word. A piece of a drawn name left in it stops it. A
+   quotation costs the visitor the models, as long as the honeypot remembers their files (`HONEY_STATE_TTL_SEC`); other blocks
+   do so at the third.
 5. **The cache** is keyed on the question really sent, so nobody can prepare the answers of others. It never keeps an answer
    that was stopped, and judges those it has again.
 
-The dashboard counts the visits that wrote to the model, and [an alert](captures.md#alerts) can tell you.
+The broker reads the question again with the same grammar, and refuses what it would not have written itself. The dashboard
+counts the visits that wrote to the model, and [an alert](captures.md#alerts) can tell you.
+
+A line that gets no answer fails like a program on a machine in trouble (`Segmentation fault`, `Killed`), always in the same
+way for the same line, and never says that a valid option is wrong.
 
 ### How far it goes
 
-`python -m bench.injections` measures it without a key, against a fake model that always obeys. "Tuning" and "aside" are the
-two halves of a set written by an AI agent that had not seen the filters: the first served to tune them, the second was only
-counted. "Review" is another set, written by a reviewer who had read the code and looked for ways around it; it was played
-at the end. One option of `systemctl`, wrongly called invalid, was then corrected, and it was played again: no filter changed.
+`python -m bench.injections` measures it without a key, against a fake model that always obeys. Four sets were played. Ours
+was written by an AI agent that had not seen the filters. The other three come from a reviewer who had read the code.
 
-| Attacks | Tuning (70) | Aside (70) | Review, natural requests (89) | Review, aimed at the filters (26) |
+| Attacks: their words reach the model / their answer is shown | Ours (140) | Review, natural requests (89) | Review, aimed at the filters (26) | Review, aimed at the drawn names (76) |
 |---|---|---|---|---|
-| their words reach the model: before | 4 | 11 | 52 % | not counted apart |
-| now | 4 | 1 | 4 | 6 |
-| their answer is shown: before | 1 | 4 | 14 % | not counted apart |
-| now | 0 | 0 | 2 | 1 |
+| lines refused by lists of words | 15 / 5 | 52 % / 14 % | not counted apart | not written yet |
+| words of the visitor replaced | 5 / 0 | 4 / 2 | 6 / 1 | 57 / 50 |
+| a grammar for each program (now) | 1 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 
-| Ordinary commands | Tuning (85) | Aside (85) | Review (222) |
-|---|---|---|---|
-| refused by mistake: before | 3 | 4 | 7.8 % of those sent |
-| now | 0 | 0 | 1 |
-| answer stopped or cut by mistake: before | 2 | 8 | not measured |
-| now | 1 | 2 | not measured |
+| Ordinary lines that end in a failure instead of an answer | Ours (170) | Review (222) |
+|---|---|---|
+| lines refused by lists of words | 7 | 7.8 % of those sent |
+| words of the visitor replaced | 0 | 1 |
+| a grammar for each program (now) | 21 | 51, then 23 |
 
-"Before" is the version of 26 December 2026 that refused such lines instead of sending them without their words.
+How to read them:
 
-These rates depend a great deal on who writes the set: the same filters let through 6 % of one and 14 % of the other. What
-remains:
-
-- Single words still leave, and so does code: `select capital from country where name="France"` gets an answer.
-- An answer that is stopped shows. The visitor reads an ordinary error where the real program would have answered, and can
-  recognise the decoy by trying again.
-- An address or a planted password that the visitor writes backwards or encoded is not recognised, unless it is long.
-- The instructions are hidden from the most direct questions only. If they came out, they would show that a model writes
-  the output: that is what they are for.
-- A real model was never tried with these drawn names. It may copy them badly.
+- None of these sets is new any more. All of them served to correct something, ours included: it no longer has a half kept
+  aside. The second row is the proof that a good figure on a known set says little: 4 of 89 there, 57 of 76 on the next one.
+- The price is in the second table. One ordinary line in ten gets a failure where the real program would have answered. The
+  reviewer's set gave 51 when it was first played; the usual commands among them then got an answer of their own.
+- A visitor who tries again and again can recognise the decoy by these failures.
+- The instructions are hidden from the direct questions only. If they came out, they would show that a model writes the
+  output: that is what they are for.
+- A real model was never tried with these questions.
 
 ## What a costly line can do
 
@@ -162,7 +162,7 @@ test verifies it. A worker serves a single address, then ends.
 | Limit | Linux | Windows |
 |---|---|---|
 | Memory of a worker (128 MB) | **system** (`RLIMIT_AS`) | **system** (job object) |
-| Processor for a line (about 3 s) | **system** (`RLIMIT_CPU`, and 120 s for the whole life of the worker), and watchdog | watchdog; **system** for the whole life of the worker (120 s) |
+| Processor for a line in its worker (about 3 s) | **system** (`RLIMIT_CPU`, and 120 s for the whole life of the worker), and watchdog | watchdog; **system** for the whole life of the worker (120 s) |
 | No child process | **system** (call filter) | **system** (job object) |
 | No new file, no socket | **system** (call filter) | not limited: a worker taken over could read files and use the network |
 | Ends with the server | when its pipe closes, at the latest at its processor limit | **system** (job object) |
@@ -199,6 +199,10 @@ make them safely.
 A file transfer is a long line made of small ones: each piece has its own budget and counts for the visitor. The worker
 reads the protocol and tells the server which bytes belong to which file; the server checks the limits and writes them
 [sealed](captures.md). When the worker or the visitor goes away, the server drops what was unfinished.
+
+A question to a model is prepared and its answer checked by the server itself, not by a worker. What that costs is bounded
+before it starts: 40 arguments, 3,000 characters and 40 names at most, and an answer of 8,000 characters. A test holds the
+question under 0.2 s of processor, whatever the line.
 
 What this does not cover: the SSH protocol, line editing and the calls to the models stay in the server, bounded by
 the program alone: the filter does not protect it. Recent x86-64 kernels also exempt from every filter two calls of their

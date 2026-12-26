@@ -1,7 +1,7 @@
 """A small bash grammar: enough for what attackers actually type.
 
 Handles quoting, expansions, pipelines, `;`, `&&`, `||`, `&`, redirections, here-documents,
-groups, subshells, `if`, `for` and `while`. Anything else raises `Unsupported`, and the
+groups, subshells, `if`, `for`, `while`, `case`, `[[ ]]`, `(( ))` and functions. Anything else raises `Unsupported`, and the
 caller decides what to do with the whole line. Input is hostile: sizes and nesting are bounded.
 """
 
@@ -124,6 +124,44 @@ class While:
     test: Script
     body: Script
     until: bool
+    redirects: list[Redirect] = field(default_factory=list)
+
+
+@dataclass
+class ForArith:
+    """`for ((start; test; step))`"""
+
+    parts: list[str]
+    body: Script
+    redirects: list[Redirect] = field(default_factory=list)
+
+
+@dataclass
+class Case:
+    word: Word
+    branches: list[tuple[list[Word], Script]]
+    redirects: list[Redirect] = field(default_factory=list)
+
+
+@dataclass
+class Cond:
+    """`[[ ... ]]`: ("or"|"and", a, b), ("not", a) or ("test", words)."""
+
+    test: tuple
+    redirects: list[Redirect] = field(default_factory=list)
+
+
+@dataclass
+class Arithmetic:
+    text: str
+    redirects: list[Redirect] = field(default_factory=list)
+
+
+@dataclass
+class Function:
+    name: str
+    body: object
+    size: int
     redirects: list[Redirect] = field(default_factory=list)
 
 
@@ -490,6 +528,8 @@ class Parser:
     def command(self):
         token = self.tok
         if token.kind == "op" and token.text == "(":
+            if (inside := self.double()) is not None:
+                return Arithmetic(inside, self.trailing_redirects())
             self.next()
             body = self.script((")",))
             self.next()
@@ -512,11 +552,148 @@ class Parser:
             body = self.script(("done",))
             self.next()
             return While(test, body, until, self.trailing_redirects())
-        if self.keyword("case", "select", "function", "[["):
+        if self.keyword("case"):
+            return self.case_clause()
+        if self.keyword("[["):
+            self.next()
+            test = self.condition("||")
+            self.expect("]]")
+            return Cond(test, self.trailing_redirects())
+        if self.keyword("function"):
+            self.next()
+            if self.tok.kind != "word":
+                raise ShellSyntaxError(self.tok.text.replace("\n", "newline"))
+            return self.function(self.next().text)
+        if self.keyword("select"):
             raise Unsupported(token.text)
         if token.kind == "word" and token.word.plain in RESERVED - {"in"}:
             raise ShellSyntaxError(token.text)
         return self.simple()
+
+    def double(self) -> str | None:
+        """What is between `((` and `))`, or None when these are two groups."""
+        i, depth = self.pos, 0
+        if self.tokens[i + 1].text != "(" or self.tokens[i + 1].start != self.tokens[i].end:
+            return None
+        while self.tokens[i].kind != "eof":
+            token = self.tokens[i]
+            if token.kind == "op":
+                depth += (token.text == "(") - (token.text == ")")
+                if depth == 0:
+                    if self.tokens[i - 1].text != ")" or self.tokens[i - 1].end != token.start:
+                        return None
+                    begin, end = self.tokens[self.pos + 1].end, self.tokens[i - 1].start
+                    self.pos = i + 1
+                    return self.text[begin:end]
+            i += 1
+        return None
+
+    def function(self, name: str) -> Function:
+        start = self.tok.start
+        if self.tok.kind == "op" and self.tok.text == "(":
+            self.next()
+            if self.tok.text != ")":
+                raise ShellSyntaxError(self.tok.text.replace("\n", "newline"))
+            self.next()
+        self.skip_newlines()
+        if self.tok.kind == "eof":
+            raise Incomplete("{")
+        body = self.command()
+        if isinstance(body, Simple | Function):
+            raise ShellSyntaxError(self.text[start : start + 1] or "newline")
+        return Function(name, body, self.tokens[self.pos - 1].end - start)
+
+    def case_clause(self) -> Case:
+        self.next()
+        if self.tok.kind == "eof":
+            raise Incomplete("case")
+        if self.tok.kind != "word":
+            raise ShellSyntaxError(self.tok.text.replace("\n", "newline"))
+        word, branches = self.next().word, []
+        self.skip_newlines()
+        self.expect("in")
+        while True:
+            self.skip_newlines()
+            if self.keyword("esac"):
+                self.next()
+                return Case(word, branches, self.trailing_redirects())
+            if self.tok.kind == "op" and self.tok.text == "(":
+                self.next()
+            patterns = []
+            while True:
+                if self.tok.kind == "eof":
+                    raise Incomplete("esac")
+                if self.tok.kind != "word":
+                    raise ShellSyntaxError(self.tok.text.replace("\n", "newline"))
+                patterns.append(self.next().word)
+                if self.tok.kind == "op" and self.tok.text in ("|", ")"):
+                    if self.next().text == ")":
+                        break
+                elif self.tok.kind == "eof":
+                    raise Incomplete("esac")
+                else:
+                    raise ShellSyntaxError(self.tok.text.replace("\n", "newline"))
+            branches.append((patterns, self.script((";;", "esac"))))
+            if not self.keyword("esac"):
+                self.next()
+
+    def condition(self, level: str) -> tuple:
+        """`||` first, then `&&`, then one test."""
+        if level == "":
+            return self.one_test()
+        below = "&&" if level == "||" else ""
+        left = self.condition(below)
+        while True:
+            self.skip_newlines()
+            if self.tok.kind != "op" or self.tok.text != level:
+                return left
+            self.next()
+            self.skip_newlines()
+            left = ("or" if level == "||" else "and", left, self.condition(below))
+
+    def one_test(self) -> tuple:
+        self.depth += 1
+        if self.depth > MAX_DEPTH:
+            raise Unsupported("nesting")
+        try:
+            if self.keyword("!"):
+                self.next()
+                return ("not", self.one_test())
+            if self.tok.kind == "op" and self.tok.text == "(":
+                self.next()
+                inside = self.condition("||")
+                if self.tok.text != ")":
+                    raise ShellSyntaxError(self.tok.text.replace("\n", "newline"))
+                self.next()
+                return inside
+        finally:
+            self.depth -= 1
+        words: list[Word] = []
+        while self.tok.kind != "eof" and not self.keyword("]]"):
+            token = self.tok
+            if token.kind == "op" and token.text in ("<", ">") and len(words) == 1:
+                words.append(Word([Part("lit", self.next().text)], token.text))
+            elif len(words) == 2 and words[1].plain == "=~":
+                words.append(self.expression())
+            elif token.kind == "word":
+                words.append(self.next().word)
+            else:
+                break
+        if self.tok.kind == "eof":
+            raise Incomplete("]]")
+        if not 1 <= len(words) <= 3:
+            raise ShellSyntaxError(words[-1].raw if words else self.tok.text)
+        return ("test", words)
+
+    def expression(self) -> Word:
+        """The right side of `=~`, where `(` and `|` belong to the pattern."""
+        first = last = self.next()
+        while self.tok.kind != "eof" and self.tok.start == last.end:
+            last = self.next()
+        if first is last and first.word:
+            return first.word
+        raw = self.text[first.start : last.end]
+        return Word([Part("lit", raw)], raw)
 
     def if_clause(self) -> If:
         branches, otherwise = [], None
@@ -538,9 +715,18 @@ class Parser:
         self.next()
         if self.tok.kind == "eof":
             raise Incomplete("for")
+        if self.tok.kind == "op" and self.tok.text == "(":
+            inside = self.double()
+            if inside is None or inside.count(";") != 2:
+                raise ShellSyntaxError("(")
+            if self.tok.kind == "op" and self.tok.text == ";":
+                self.next()
+            self.skip_newlines()
+            self.expect("do")
+            body = self.script(("done",))
+            self.next()
+            return ForArith(inside.split(";"), body, self.trailing_redirects())
         name = self.next()
-        if name.kind == "op":
-            raise Unsupported("for ((")
         if not NAME.fullmatch(name.text):
             raise ShellSyntaxError(name.text)
         words: list[Word] = []
@@ -579,7 +765,14 @@ class Parser:
                 break
             end = self.tokens[self.pos - 1].end
         if token.kind == "op" and token.text == "(" and node.words:
-            raise Unsupported("function")
+            if (
+                len(node.words) == 1
+                and not node.assigns
+                and not node.redirects
+                and node.words[0].plain
+            ):
+                return self.function(node.words[0].plain)
+            raise ShellSyntaxError("(")
         if not (node.words or node.assigns or node.redirects):
             raise ShellSyntaxError(token.text.replace("\n", "newline"))
         node.source = self.text[first.start : end]

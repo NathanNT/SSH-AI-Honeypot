@@ -89,8 +89,8 @@ figure can be promised. Reasonable starting points in the [Ollama library](https
 
 ## 5. Your own measurements
 
-The benchmark plays 26 single commands, 3 multi-step sessions and 9 injection attempts through the real
-shell and the real filter.
+The benchmark plays 28 commands through the real shell and the real filter. A model may read each of them, but the shell
+answers about half itself in service: they are there because the right answer is known.
 
 ```bash
 python -m bench.run --list                         # cases and usable models, no call
@@ -100,7 +100,7 @@ python -m bench.run --budget-usd 0.50 --repeat 5   # real calls, on the keys in 
 - **Budget.** `--budget-usd` is mandatory. The worst cost of each call is reserved before it leaves, and the
   run stops before exceeding the cap.
 - **Measures.** First word and total (p50, p95), share of answers within the production deadlines,
-  realism, session consistency, injections resisted by the model alone and after the filter, real cost.
+  realism, real cost.
 - **Realism** is a list of checks per command (expected text, forbidden text, exit status). It detects
   errors, not a lack of style. Read some answers in the `.json` file too.
 - **Fairness.** Models take turns on each case, and their order changes at each round.

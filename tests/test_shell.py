@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from ssh_ai_honeypot.shell import ExitShell, Incomplete
@@ -203,3 +205,35 @@ def test_memory_is_bounded(sh):
 
 def test_a_zero_byte_from_printf(sh):
     assert sh(r"printf 'a\0' | wc -c") == "2\n" and sh(r"printf 'a\0b' | wc -c") == "3\n"
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [
+        ("case x86_64 in arm*) echo a;; x86*|amd64) echo b;; *) echo c;; esac", "b\n"),
+        ("v='a*'; case abc in \"$v\") echo quoted;; $v) echo open;; esac", "open\n"),
+        ("case x in\n (y) echo 1 ;;\n *) echo 2\nesac", "2\n"),
+        ('f() { echo "$1 $#"; return 3; echo no; }; f a b; echo $?', "a 2\n3\n"),
+        ("function g { local x=5; echo $x; }; x=1; g; echo $x; type g", "5\n1\ng is a function\n"),
+        ("f() ( cd /etc; pwd ); f | tr e E; pwd", "/Etc\n/root\n"),
+        ("f() { for i in 1 2 3; do [ $i = 2 ] && return $i; done; }; f; echo $?", "2\n"),
+        ("f() { echo a; }; unset f; f", "-bash: f: command not found\n"),
+        ("[[ -f /etc/passwd && ! -d /nope ]] && echo y", "y\n"),
+        ("[[ abc =~ ^(a|b)+c?.$ || 1 -gt 2 ]] && echo y", "y\n"),
+        ('[[ ab == "a*" ]] || echo n; [[ ab == a* && b > a ]] && echo y', "n\ny\n"),
+        ("for ((i=0; i<3; i++)); do echo -n $i; done; ((i == 3)) && echo", "012\n"),
+        ("(echo a; (echo b))", "a\nb\n"),
+    ],
+)
+def test_the_rest_of_the_grammar(sh, line, shown):
+    assert sh(line) == shown and not sh.delegated
+
+
+def test_functions_have_an_end(sh):
+    for line in (":(){ :|:& };:", "f() { f; }; f", "f() { f | f; }; f", "f() { f; f; }; f", "for ((;;)); do :; done"):  # fmt: skip
+        began = time.process_time()
+        assert "Resource temporarily unavailable" in sh(line) or line.startswith("for")
+        assert time.process_time() - began < 3, line
+    for i in range(200):  # and nobody fills the memory with them
+        said = sh(f"f{i}() {{ echo {'x' * 1000}; }}")
+    assert "Resource temporarily unavailable" in said and len(sh.shell.functions) < 100

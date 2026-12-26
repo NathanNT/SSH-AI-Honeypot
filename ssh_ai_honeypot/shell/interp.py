@@ -25,6 +25,7 @@ MAX_NESTED = 100  # programs that start one another: sudo sudo sudo...
 MAX_LOOP = 4000
 MAX_VAR = 32 * 1024
 MAX_VARS = 1000
+MAX_FUNCTIONS = 64 * 1024  # characters of source kept by a session
 MAX_ENV = 256 * 1024  # names, values and arguments kept from one line to the next, all shells
 MAX_WORD = 128 * 1024  # as Linux: one argument cannot be longer
 MAX_ARGV = 512 * 1024
@@ -46,6 +47,14 @@ class LoopControl(P.Control):
     def __init__(self, kind: str):
         super().__init__(kind)
         self.kind = kind
+
+
+class ReturnControl(P.Control):
+    """`return`, inside a function."""
+
+    def __init__(self, status: int):
+        super().__init__(status)
+        self.status = status
 
 
 DELEGATE = object()  # a local command returns this when it cannot answer faithfully
@@ -233,6 +242,8 @@ class Shell:
     loops: int = 0  # around the current command, in the same process
     stack: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
     args: list[str] = field(default_factory=lambda: ["-bash"])
+    functions: dict[str, P.Function] = field(default_factory=dict)
+    frames: list[dict[str, str | None]] = field(default_factory=list)  # `local` of each call
     line_no: int = 1
     current: str = ""  # the line being run, which `history` shows too
     meter: Meter = field(default_factory=Meter)
@@ -590,6 +601,12 @@ class Shell:
         self.tick()
         if isinstance(node, P.Simple):
             return self.simple(node, io, in_pipe)
+        if isinstance(node, P.Function):
+            kept = {**self.functions, node.name: node}
+            if sum(f.size + 100 for f in kept.values()) > MAX_FUNCTIONS:
+                raise LimitReached
+            self.functions = kept
+            return 0
         self.depth += 1
         try:
             if self.depth > MAX_CALL_DEPTH:
@@ -609,6 +626,19 @@ class Shell:
                 return exc.status
             finally:
                 self.cwd, self.env, self.user, self.stack, self.args = saved
+        if isinstance(node, P.Case):
+            text = "".join(self.expand(node.word, split=False))
+            for patterns, body in node.branches:
+                for word in patterns:
+                    self.tick()
+                    if self.like(text, word):
+                        self.status = 0
+                        return self.script(body, io)
+            return 0
+        if isinstance(node, P.Cond):
+            return 0 if self.condition(node.test, io) else 1
+        if isinstance(node, P.Arithmetic):
+            return 0 if self.arith(node.text) != "0" else 1
         if isinstance(node, P.If):
             for test, body in node.branches:
                 if self.script(test, io) == 0:
@@ -622,8 +652,71 @@ class Shell:
         finally:
             self.loops -= 1
 
+    def like(self, text: str, word: P.Word) -> bool:
+        """Against a pattern, whose quoted parts mean themselves."""
+        pattern = self.expand(word, split=False, pattern=True)
+        self.meter.charge(len(text) + sum(map(len, pattern)))
+        return globs.matches(text, "".join(pattern))
+
+    def condition(self, test: tuple, io: IO) -> bool:
+        self.tick()
+        kind = test[0]
+        if kind == "not":
+            return not self.condition(test[1], io)
+        if kind != "test":
+            left = self.condition(test[1], io)
+            return left if left == (kind == "or") else self.condition(test[2], io)
+        from .commands import matched
+        from .commands import test as single
+
+        words = test[1]
+        op = words[1].plain if len(words) == 3 else ""
+        if op in ("=", "==", "!="):
+            return self.like("".join(self.expand(words[0], split=False)), words[2]) == (op != "!=")
+        values = ["".join(self.expand(w, split=False)) for w in words]
+        if op == "=~":
+            return matched(values[2], values[0])
+        if op in ("<", ">"):
+            return values[0] != values[2] and (values[0] < values[2]) == (op == "<")
+        if op in ("-eq", "-ne", "-lt", "-le", "-gt", "-ge"):
+            values[0], values[2] = self.arith(values[0]), self.arith(values[2])
+        return single(self, ["test", *values], io) == 0
+
+    def call(self, function: P.Function, argv: list[str], io: IO) -> int:
+        saved, frame = self.args, {}
+        self.args = [saved[0], *argv[1:]]
+        self.frames.append(frame)
+        try:
+            self.hold()
+            return self.command(function.body, io)
+        except ReturnControl as exc:
+            return exc.status
+        finally:
+            self.args = saved
+            self.frames.pop()
+            for name, old in frame.items():
+                if old is None:
+                    self.env.pop(name, None)
+                else:
+                    self.env[name] = old
+
     def loop(self, node, io: IO) -> int:
         status = 0
+        if isinstance(node, P.ForArith):
+            start, test, step = node.parts
+            self.arith(start or "0")
+            for _ in range(MAX_LOOP):
+                self.tick()
+                if test.strip() and self.arith(test) == "0":
+                    return status
+                try:
+                    status = self.script(node.body, io)
+                except LoopControl as exc:
+                    if exc.kind == "break":
+                        return status
+                self.arith(step or "0")
+            self.sleep(self.persona.settings.max_sleep)
+            return status
         if isinstance(node, P.For):
             values = [v for w in node.words for v in self.expand(w)]
             for value in values[:MAX_LOOP]:
@@ -699,6 +792,8 @@ class Shell:
             io.err.write(f"{self.prefix}: : command not found\n")
             return 127
         handler = None
+        if name in self.functions and io is not None:
+            return self.call(self.functions[name], argv, io)
         if "/" in name:
             status = self.run_path(argv, io)
             if status is not None:
@@ -780,6 +875,8 @@ class Shell:
     def run_script(self, text: str, argv: list[str], io: IO) -> int:
         self.depth += 1
         saved = (self.cwd, dict(self.env), self.user, self.args, self.interactive, self.loops)
+        around, self.functions = self.functions, {}
+        frames, self.frames = self.frames, []
         try:
             if self.depth > MAX_CALL_DEPTH:
                 raise LimitReached
@@ -792,6 +889,7 @@ class Shell:
             return exc.status
         finally:
             self.cwd, self.env, self.user, self.args, self.interactive, self.loops = saved
+            self.functions, self.frames = around, frames
             self.depth -= 1
 
     def capture(self, text: str) -> str:
@@ -911,10 +1009,11 @@ class Shell:
                 i += 1
         return "".join(out)[:MAX_VAR]
 
-    def expand(self, word: P.Word, split: bool = True) -> list[str]:
+    def expand(self, word: P.Word, split: bool = True, pattern: bool = False) -> list[str]:
+        """The words that come out. `pattern`: as one pattern, where quoted text means itself."""
         fields: list[tuple[str, str]] = []  # (text, glob pattern)
         current: list[str] = []
-        pattern: list[str] = []
+        shape: list[str] = []
         open_field, size = False, 0
         # Brace expansion only applies when the braces themselves are unquoted literals.
         bracey = any(p.kind == "lit" and not p.quoted and "{" in p.text for p in word.parts)
@@ -924,9 +1023,9 @@ class Shell:
             nonlocal open_field, size
             if open_field:
                 self.meter.charge(size + 16)
-                fields.append(("".join(current), "".join(pattern)))
+                fields.append(("".join(current), "".join(shape)))
             current.clear()
-            pattern.clear()
+            shape.clear()
             open_field, size = False, 0
 
         def escape(text: str) -> str:
@@ -938,7 +1037,7 @@ class Shell:
             if size > MAX_WORD:
                 raise LimitReached
             current.append(text)
-            pattern.append(glob)
+            shape.append(glob)
 
         for index, part in enumerate(word.parts):
             if part.kind == "lit":
@@ -954,7 +1053,7 @@ class Shell:
                 continue
             value = self.part_value(part)[:MAX_VAR]
             if part.quoted or not split:
-                add(value, escape(value))
+                add(value, value if pattern and not part.quoted else escape(value))
                 open_field = open_field or part.quoted or bool(value)
                 continue
             pieces = re.split(r"[ \t\n]+", value)
@@ -966,7 +1065,7 @@ class Shell:
                     open_field = True
         close()
         if not split:
-            return [text for text, _ in fields]
+            return [glob if pattern else text for text, glob in fields]
         out: list[str] = []
         for text, pat in fields:
             self.tick()

@@ -317,3 +317,17 @@ def test_programs_end_as_they_say(sh):
     for line, status in (("perl -e 'exit 42'", 42), ("php -r 'exit(42);'", 42), ("python3 -c 'exit(42)'", 42), ("perl -e 'die \"no\\n\"'", 255), ("perl -e 'system(\"id -u\")'", 0)):  # fmt: skip
         sh(line)
         assert sh.shell.status == status, line
+
+
+def test_what_a_later_review_found_missing(sh):
+    """Lines that robots type, answered as the real programs do."""
+    for line, wanted in (
+        ("openssl passwd -1 -salt abc123 hunter2", "$1$abc123$Nps8e4psqsZJOrCcOykUR/"), ("echo 'scale=2; 1024*768/3' | bc", "262144.00"), ("echo 'scale=3; 1/3' | bc", ".333"),
+        ("iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE; echo $?", "0\n"), ("timedatectl set-timezone Mars/Base", "Invalid or not installed time zone"), ("screen -dmS x ./nope; echo $?", "0\n"),
+        ("tar xzf /tmp/no.tar.gz -C /tmp --strip 1", "Cannot open: No such file"), ("python3 -m venv /opt/v", "apt install python3.11-venv"), ("lsof -nP -iTCP -sTCP:LISTEN", "nginx"), ("fuser 80/tcp", "604"),
+        ("mysql -e 'CREATE TABLE a(id INT)'", "No database selected"), ("mysqldump shop", "Unknown database 'shop'"), ("ssh-keygen -R 10.0.0.12", "known_hosts"), ("gpg --import /tmp/KEY", "can't open '/tmp/KEY'"),
+        ("journalctl --vacuum-time=7d", "freed 0B"), ("tcpdump -i nope", "No such device"), ("strace -f -p 1", "Operation not permitted"),
+        ("python3 -c 'import socket\ns=socket.socket()\ns.connect((\"198.51.100.7\",4444))'", "line 3, in <module>\nTimeoutError: [Errno 110]"),
+    ):  # fmt: skip
+        assert wanted in sh(line), line
+    assert not sh.delegated

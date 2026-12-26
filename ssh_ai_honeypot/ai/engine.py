@@ -110,7 +110,7 @@ def load_models(
     return models, notes
 
 
-TERMINAL = {"vi", "vim", "vim.tiny", "nano", "editor", "visudo", "vipw", "watch", "screen", "script", "slabtop", "top"}  # fmt: skip
+TERMINAL = {"crontab", "vi", "vim", "vim.tiny", "nano", "editor", "visudo", "vipw", "watch", "screen", "script", "slabtop", "top"}  # fmt: skip
 COMPILERS = {"gcc": "cc1", "cc": "cc1", "g++": "cc1plus", "c++": "cc1plus"}
 
 
@@ -143,6 +143,25 @@ def fallback(argv: list[str], persona: Persona, prefix: str = "-bash") -> tuple[
         return f"{crash}\n", status
     line = " ".join(argv)[:300].split("\n")[0]
     return f"{prefix}: line 1: {stable_int(line, 2000, 30000):5d} {crash:<23} {line}\n", status
+
+
+READERS = {"objdump", "strings", "od", "xxd", "hexdump", "logrotate", "gpg", "iconv", "file", "nl", "pr", "fold", "tsort", "join", "readelf", "patch", "php", "nm", "size", "strip", "ldd", "sed", "awk", "sort", "uniq", "cut", "find", "sha1sum", "cmp"}  # fmt: skip
+
+
+def absent(shell: Shell, argv: list[str]) -> tuple[str, int] | None:
+    """A program that reads files, and one that does not exist: the true error, whatever the options."""
+    name = argv[0].rsplit("/", 1)[-1]
+    if name not in READERS:
+        return None
+    for word in argv[1:20]:
+        if word.startswith(("/", "./", "../", "~")) and len(word) < 300 and "*" not in word:
+            try:
+                there = shell.vfs.exists(shell.path(word))
+            except OSError:
+                there = True
+            if not there:
+                return f"{name}: {word}: No such file or directory\n", 1
+    return None
 
 
 def parse_arms(text: str) -> dict[str, str]:
@@ -310,7 +329,9 @@ class Engine:
 
     def alone(self, shell: Shell, request: External, visitor: Visitor, kept: str = "") -> int:
         """The last resort: a plausible error, without asking anybody. `kept`: why no model was asked."""
-        text, status = fallback(request.argv, self.persona, shell.prefix)
+        text, status = absent(shell, request.argv) or fallback(
+            request.argv, self.persona, shell.prefix
+        )
         visitor.source = "fallback"
         if kept:  # as long as a model would take, or the refusal would show by its speed
             wait = stable_int(self.canary + request.line, 500, 1700) / 1000

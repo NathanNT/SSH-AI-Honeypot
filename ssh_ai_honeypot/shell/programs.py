@@ -12,6 +12,7 @@ import difflib
 import hashlib
 import os
 import re
+import shlex
 from datetime import UTC, datetime, timedelta
 
 from ..persona import CPU_COUNT, CPU_MODEL, KERNEL, KERNEL_BUILD, MEM_KB, PROCESSES, stable_int
@@ -28,7 +29,7 @@ from .commands import (
     stopped,
     to_bytes,
 )
-from .interp import DELEGATE
+from .interp import DELEGATE, IO
 
 MAX_FILE = 200_000  # characters of a file that these small tools go through
 
@@ -304,6 +305,12 @@ def journalctl(sh, argv, io):
         elif m := re.fullmatch(r"(?:-u|--unit=)(\S*)", arg):
             only = unit(m[1] or (argv[i + 1] if i + 1 < len(argv) else ""))
             i += not m[1]
+        elif arg.startswith("--vacuum-"):
+            return fail(
+                io, "Vacuuming done, freed 0B of archived journals from /var/log/journal.", 0
+            )
+        elif arg in ("-t", "--identifier") and i + 1 < len(argv):
+            only, i = argv[i + 1], i + 1
         elif not re.fullmatch(r"-[xefrkb]+|--no-pager|--quiet|-q", arg):
             return DELEGATE
         i += 1
@@ -328,6 +335,16 @@ def controls(sh, argv, io):
         known = {"hostnamectl": "hostname icon-name chassis deployment location set-hostname", "timedatectl": "show set-time set-timezone list-timezones set-local-rtc set-ntp timesync-status", "localectl": "set-locale list-locales set-keymap", "loginctl": "session-status show-session list-users user-status", "networkctl": "lldp label delete up down renew"}  # fmt: skip
         if argv[1].startswith("-"):
             return fail(io, bad_option(name, argv, "hHMlap", ("help", "version", "no-pager", "all", "host=", "machine=", "property=", "static", "pretty", "transient", "json=", "value")) or f"{name}: invalid argument")  # fmt: skip
+        if argv[1] in ("set-hostname", "hostname", "set-timezone", "set-locale", "set-ntp", "set-keymap", "set-time") and len(argv) > 2:  # fmt: skip
+            if sh.user != "root":
+                return fail(io, "Could not set property: Access denied")
+            if argv[1] == "set-timezone" and not re.fullmatch(r"(?:Etc/)?(?:UTC|GMT)|(?:Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)/[A-Z]\w+(?:/\w+)?", argv[2]):  # fmt: skip
+                return fail(
+                    io, f"Failed to set time zone: Invalid or not installed time zone '{argv[2]}'"
+                )
+            if argv[1] in ("set-hostname", "hostname"):
+                keep(sh, "/etc/hostname", argv[2][:64] + "\n")
+            return 0
         return DELEGATE if argv[1] in known[name].split() else fail(io, f"Unknown command verb {argv[1]}.")  # fmt: skip
     if name == "hostnamectl":
         machine = sh.read("/etc/machine-id").strip()
@@ -788,6 +805,9 @@ def network(sh, argv, io):
             rules.append(joined.replace("-I ", "-A ")[:300])
             keep(sh, table, "".join(f"{x}\n" for x in rules[-50:]))
             return 0
+        if re.fullmatch(r"(?:-[ADI] \w+(?: \d+)?|-[NXFZ](?: \w+)?)(?: !? ?-{1,2}[\w-]+(?: [\w./:,=!\"'-]+)*)*", joined) and re.search(r"-[ADI] (?:INPUT|OUTPUT|FORWARD|PREROUTING|POSTROUTING)\b", joined):  # fmt: skip
+            keep(sh, table, "".join(f"{x}\n" for x in [*rules, joined.replace("-I ", "-A ")[:300]][-50:]))  # fmt: skip
+            return 0
         return fail(io, f"{name} v1.8.9 (nf_tables): no command specified\nTry `{name} -h' or '{name} --help' for more information.", 2) if not flat else DELEGATE  # fmt: skip
     if name == "nft":
         return 0 if words in (["list", "ruleset"], ["list", "tables"], ["flush", "ruleset"]) else DELEGATE  # fmt: skip
@@ -799,7 +819,7 @@ def network(sh, argv, io):
         if len(words) == 1 and words[0] in ("ens18", "lo"):
             return say(io, f"Settings for {words[0]}:\n\tSupported ports: [  ]\n\tSupported link modes:   Not reported\n\tSpeed: Unknown!\n\tDuplex: Unknown! (255)\n\tAuto-negotiation: off\n\tPort: Other\n\tPHYAD: 0\n\tTransceiver: internal\n\tLink detected: yes\n")  # fmt: skip
         return fail(io, "netlink error: No such device" if words and not words[0].startswith("-") else "ethtool: bad command line argument(s)\nFor more information run ethtool -h", 1)  # fmt: skip
-    if name == "lsof" and words and all(w == "-i" or re.fullmatch(r"-[nP]+i?|-i[46]?(?:tcp|TCP)?(?::\d{1,5})?|:\d{1,5}", w) for w in words) and "i" in "".join(words):  # fmt: skip
+    if name == "lsof" and words and all(w == "-i" or re.fullmatch(r"-[nP]+i?|-i[46]?(?:tcp|TCP)?(?::\d{1,5})?|:\d{1,5}|-sTCP:LISTEN", w) for w in words) and "i" in "".join(words):  # fmt: skip
         ports = [int(m[1]) for w in words if (m := re.search(r":(\d+)$", w))]
         plain = "P" in "".join(words)
         rows = [("sshd", 571, "root", 3, 22, "ssh", "*", "ssh"), ("nginx", 604, "root", 6, 80, "http", "*", "nginx"), ("nginx", 605, "www-data", 6, 80, "http", "*", "nginx"), ("nginx", 604, "root", 7, 443, "https", "*", "nginx"), ("nginx", 605, "www-data", 7, 443, "https", "*", "nginx"), ("mariadbd", 688, "mysql", 20, 3306, "mysql", "localhost", "mariadb")]  # fmt: skip
@@ -807,6 +827,16 @@ def network(sh, argv, io):
         if not rows:
             return 1
         return say(io, "COMMAND  PID     USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\n" + "".join(f"{c:<8} {p:>3} {u:>8} {f:>4}u  IPv4  {14000 + p + f:>5}      0t0  TCP {h if h == '*' or 'n' not in ''.join(words) else '127.0.0.1'}:{n if plain else s_} (LISTEN)\n" for c, p, u, f, n, s_, h, _x in rows))  # fmt: skip
+    if name == "tcpdump" and "-r" not in words and "-D" not in words:
+        device = words[words.index("-i") + 1] if "-i" in words[:-1] else "ens18"
+        if device not in ("any", "ens18", "lo"):
+            return fail(
+                io, f"tcpdump: {device}: No such device exists\n(SIOCGIFHWADDR: No such device)"
+            )
+        kind = "LINUX_SLL2 (Linux cooked v2)" if device == "any" else "EN10MB (Ethernet)"
+        io.err.write(f"tcpdump: verbose output suppressed, use -v[v]... for full protocol decode\nlistening on {device}, link-type {kind}, snapshot length 262144 bytes\n")  # fmt: skip
+        sh.sleep(20)
+        return fail(io, "\n0 packets captured\n0 packets received by filter\n0 packets dropped by kernel", 0)  # fmt: skip
     if name == "traceroute" and words:
         host = words[-1]
         if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host):
@@ -897,6 +927,12 @@ def odds(sh, argv, io):
         if "-u" not in words:
             sh.vfs.mkdir(sh.path(path), sh.user) if "-d" in words else sh.vfs.write(sh.path(path), "", sh.user)  # fmt: skip
         return say(io, path + "\n")
+    if name == "screen" and any(re.fullmatch(r"-d?m\w*|-dmS", w) for w in words):
+        at = next((i for i, w in enumerate(words) if i and not w.startswith("-") and words[i - 1] not in ("-S", "-dmS", "-L", "-c", "-t", "-s")), len(words))  # fmt: skip
+        if at < len(words):
+            quiet = type("Quiet", (), {"write": staticmethod(lambda text: None)})
+            COMMANDS["bash"](sh, ["bash", "-c", shlex.join(words[at:])], IO(None, quiet, quiet))
+        return 0
     if name == "screen":
         return say(io, f"No Sockets found in /run/screen/S-{sh.user}.\n\n", 1) if words in (["-ls"], ["-list"]) else fail(io, "Must be connected to a terminal.") if not io.tty_in else DELEGATE  # fmt: skip
     if name == "umount":
@@ -1052,6 +1088,17 @@ def bc(io, flags: list[str]) -> int:
     for line in lines_of(io.stdin or "")[:100]:
         line = line.strip()
         if not line or line in ("quit", "halt"):
+            continue
+        if m := re.fullmatch(
+            r"(?:scale\s*=\s*(\d{1,2})\s*;\s*)([\d\s()+*-]{1,150})/\s*(\d{1,15})", line
+        ):
+            top, places = arithmetic(m[2]), int(m[1])
+            if top is None or not int(m[3]):
+                return DELEGATE
+            whole = abs(top) * 10**places // int(m[3])
+            digits = str(whole).rjust(places + 1, "0")
+            left = digits[: len(digits) - places].lstrip("0") if places else digits
+            io.out.write(("-" if top < 0 else "") + left + ("." + digits[len(digits) - places :] if places else "") + "\n")  # fmt: skip
             continue
         if not re.fullmatch(r"[\d\s()+*/%-]{1,200}", line):
             return DELEGATE if re.search(r"scale|[a-z]\(|\.|\^|=|if|for", line) else fail(io, "(standard_in) 1: syntax error", 0)  # fmt: skip
@@ -1364,6 +1411,27 @@ def repository(sh, verb: str, words: list[str], io, root: str) -> int:
     return DELEGATE
 
 
+@cmd("fuser", "apt-key")
+def two_more(sh, argv, io):
+    if argv[0] == "apt-key":
+        if "adv" in argv:
+            sh.sleep(6)
+            io.err.write("Warning: apt-key is deprecated. Manage keyring files in trusted.gpg.d instead (see apt-key(8)).\n")  # fmt: skip
+            return fail(io, "Executing: /tmp/apt-key-gpghome.q7wJ2m/gpg.1.sh " + " ".join(argv[2:]) + "\ngpg: keyserver receive failed: Connection timed out", 2)  # fmt: skip
+        return DELEGATE
+    ports = {"22": ("ssh", 571), "80": ("nginx", 604), "443": ("nginx", 604), "3306": ("mariadb", 688)}  # fmt: skip
+    status = 1
+    for a in argv[1:]:
+        m = re.fullmatch(r"(\d{1,5})/tcp", a)
+        if m and m[1] in ports and not stopped(sh, ports[m[1]][0]) and sh.user == "root":
+            io.err.write(f"{a}:{'':<{max(1, 20 - len(a))}}")
+            io.out.write(f"{ports[m[1]][1]:>6}")
+            status = 0
+        elif not m and not a.startswith("-"):
+            return DELEGATE
+    return status
+
+
 CHARSETS = {"utf8": "utf-8", "latin1": "iso8859-1", "iso88591": "iso8859-1", "iso885915": "iso8859-15", "ascii": "ascii", "usascii": "ascii", "utf16": "utf-16", "utf16le": "utf-16-le", "utf16be": "utf-16-be", "utf32": "utf-32", "cp1252": "cp1252", "windows1252": "cp1252", "cp437": "cp437", "cp850": "cp850", "koi8r": "koi8-r", "cp1251": "cp1251", "windows1251": "cp1251", "shiftjis": "shift_jis", "eucjp": "euc-jp", "gb2312": "gb2312", "gbk": "gbk", "big5": "big5"}  # fmt: skip
 
 
@@ -1390,13 +1458,15 @@ def encodings(sh, argv, io):
         known = ["437//", "ANSI_X3.4-1968// ANSI_X3.4-1986// ASCII// CP367// CSASCII// ISO646-US// US-ASCII// US//", "BIG5// BIG-5// BIG-FIVE// CN-BIG5//", "CP437// IBM437//", "CP850// IBM850//", "CP1250// MS-EE// WINDOWS-1250//", "CP1251// MS-CYRL// WINDOWS-1251//", "CP1252// MS-ANSI// WINDOWS-1252//", "EUC-JP// EUCJP// UJIS//", "GB2312// EUC-CN//", "GBK// CP936// MS936//", "ISO-8859-1// ISO8859-1// ISO88591// L1// LATIN1//", "ISO-8859-2// ISO8859-2// L2// LATIN2//", "ISO-8859-15// ISO8859-15// LATIN-9//", "KOI8-R//", "SHIFT_JIS// SJIS// MS_KANJI//", "UTF-7//", "UTF-8// UTF8//", "UTF-16// UTF16//", "UTF-16BE//", "UTF-16LE//", "UTF-32// UTF32//"]  # fmt: skip
         head = "" if io.piped else "The following list contains all the coded character sets known.  This does\nnot necessarily mean that all combinations of these names can be used for\nthe FROM and TO command line parameters.  One coded character set can be\nlisted with several different names (aliases).\n\n  "  # fmt: skip
         return say(io, head + ("\n" if io.piped else "\n  ").join(known) + "\n")
-    values, files = {"f": "utf-8", "t": "utf-8"}, []
+    values, files, target = {"f": "utf-8", "t": "utf-8"}, [], ""
     rest = list(words)
     while rest:
         w = rest.pop(0)
         m = re.fullmatch(r"(?:-([ft])|--(from|to)-code=)(.*)", w)
         if m:
             values[m[1] or m[2][0]] = m[3] or (rest.pop(0) if rest else "")
+        elif w == "-o" and rest:
+            target = rest.pop(0)
         elif w.startswith("-") and w not in ("-c", "-"):
             return DELEGATE
         else:
@@ -1410,7 +1480,11 @@ def encodings(sh, argv, io):
     for label, text in inputs(sh, files, io, "iconv") if not files or all(sh.vfs.exists(sh.path(f)) for f in files) else []:  # fmt: skip
         try:
             plain = to_bytes(text or "").decode(sets["f"], "ignore" if "-c" in words else "strict")
-            io.out.write(plain.encode(sets["t"], "ignore" if "-c" in words or "//" in values["t"] else "strict").decode("utf-8", "surrogateescape"))  # fmt: skip
+            made = plain.encode(sets["t"], "ignore" if "-c" in words or "//" in values["t"] else "strict").decode("utf-8", "surrogateescape")  # fmt: skip
+            if target:
+                sh.vfs.write(sh.path(target), made, sh.user)
+            else:
+                io.out.write(made)
         except UnicodeError as exc:
             return fail(io, f"iconv: illegal input sequence at position {getattr(exc, 'start', 0)}")
         del label
@@ -1454,6 +1528,15 @@ def servers(sh, argv, io):
         return script(sh, name, words, io)
     if name == "ssh-keygen":
         return keygen(sh, words, io)
+    if name == "gpg" and "--import" in words:
+        gone = [w for w in words if not w.startswith("-") and not sh.vfs.exists(sh.path(w))]
+        if gone:
+            return fail(io, "".join(f"gpg: can't open '{w}': No such file or directory\n" for w in gone) + "gpg: Total number processed: 0", 2)  # fmt: skip
+        return fail(io, "gpg: no valid OpenPGP data found.\ngpg: Total number processed: 0", 2)
+    if name == "gpg" and "--export" in words:
+        return fail(io, "gpg: WARNING: nothing exported", 0)
+    if name == "strace" and "-p" in words:
+        return fail(io, f"strace: attach: ptrace(PTRACE_SEIZE, {words[words.index('-p') + 1] if words[-1] != '-p' else '0'}): Operation not permitted")  # fmt: skip
     if name == "strace" and not words:
         return fail(io, "strace: must have PROG [ARGS] or -p PID\nTry 'strace -h' for more information.")  # fmt: skip
     return DELEGATE
@@ -1462,7 +1545,61 @@ def servers(sh, argv, io):
 DIGESTS = {"md5": hashlib.md5, "sha1": hashlib.sha1, "sha256": hashlib.sha256, "sha384": hashlib.sha384, "sha512": hashlib.sha512, "sha224": hashlib.sha224}  # fmt: skip
 
 
+def md5_crypt(password: bytes, salt: bytes) -> str:
+    """The `$1$` format of old password files."""
+    make = lambda data: hashlib.md5(data, usedforsecurity=False).digest()  # noqa: E731
+    inner = make(password + salt + password)
+    data = password + b"$1$" + salt + (inner * (len(password) // 16 + 1))[: len(password)]
+    n = len(password)
+    while n:
+        data += b"\0" if n & 1 else password[:1]
+        n >>= 1
+    final = make(data)
+    for i in range(1000):
+        data = password if i & 1 else final
+        data += (salt if i % 3 else b"") + (password if i % 7 else b"")
+        final = make(data + (final if i & 1 else password))
+    letters = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    out = ""
+    for a, b, c in ((0, 6, 12), (1, 7, 13), (2, 8, 14), (3, 9, 15), (4, 10, 5)):
+        value = final[a] << 16 | final[b] << 8 | final[c]
+        out += "".join(letters[value >> 6 * i & 63] for i in range(4))
+    out += letters[final[11] & 63] + letters[final[11] >> 6]
+    return f"$1${salt.decode('latin-1')}${out}"
+
+
+def pem(kind: str, size: int) -> str:
+    data = base64.b64encode(b"0\x82" + os.urandom(size)).decode()
+    return f"-----BEGIN {kind}-----\n" + "".join(data[i : i + 64] + "\n" for i in range(0, len(data), 64)) + f"-----END {kind}-----\n"  # fmt: skip
+
+
 def openssl(sh, words: list[str], io) -> int:
+    if words[:2] == ["passwd", "-1"]:
+        salt, rest = "", words[2:]
+        if rest[:1] == ["-salt"] and len(rest) > 1:
+            salt, rest = rest[1][:8], rest[2:]
+        if len(rest) != 1 or len(rest[0]) > 200:
+            return DELEGATE
+        return say(io, md5_crypt(to_bytes(rest[0]), to_bytes(salt or base64.b64encode(os.urandom(6)).decode().replace("+", "."))) + "\n")  # fmt: skip
+    if words[:1] == ["s_client"]:
+        sh.sleep(8)
+        return fail(io, "40D7C2F1A47F0000:error:8000006E:system library:BIO_connect:Connection timed out:../crypto/bio/bio_sock2.c:127:calling connect()\n40D7C2F1A47F0000:error:10000067:BIO routines:BIO_connect:connect error:../crypto/bio/bio_sock2.c:129:\nconnect:errno=110")  # fmt: skip
+    if words[:1] == ["req"] and "-x509" in words and "-subj" in words or words[:1] == ["genrsa"]:
+        values = {w: words[i + 1] for i, w in enumerate(words[:-1]) if w in ("-keyout", "-out")}
+        key = pem("PRIVATE KEY", 1216)
+        if words[0] == "genrsa":
+            if "-out" not in values:
+                return say(io, key)
+            sh.vfs.write(sh.path(values["-out"]), key, sh.user)
+            return 0
+        io.err.write("." * 23 + "+" * 19 + "*......+..+....+" + "." * 31 + "+\n-----\n")
+        if "-keyout" in values:
+            sh.vfs.write(sh.path(values["-keyout"]), key, sh.user)
+            sh.vfs.chattr(sh.path(values["-keyout"]), sh.user, mode=0o600)
+        if "-out" in values:
+            sh.vfs.write(sh.path(values["-out"]), pem("CERTIFICATE", 960), sh.user)
+            return 0
+        return say(io, pem("CERTIFICATE", 960))
     kind = next((w.lstrip("-") for w in words if w.lstrip("-") in DIGESTS), "")
     if words and (words[0] in DIGESTS or words[0] == "dgst") and all(w in ("dgst", "-r") or w.lstrip("-") in DIGESTS or not w.startswith("-") for w in words):  # fmt: skip
         files, status = [w for w in words[1:] if w not in DIGESTS and not w.startswith("-")], 0
@@ -1502,6 +1639,11 @@ def openssl(sh, words: list[str], io) -> int:
 def keygen(sh, words: list[str], io) -> int:
     """`-t KIND -N '' -f FILE`: what scripts type. The key is made of invented bytes."""
     values = {w: words[i + 1] for i, w in enumerate(words[:-1]) if w in ("-t", "-b", "-N", "-f", "-C", "-P", "-lf")}  # fmt: skip
+    if words[:1] == ["-R"] and len(words) == 2:
+        path = (
+            "/root/.ssh/known_hosts" if sh.user == "root" else f"/home/{sh.user}/.ssh/known_hosts"
+        )
+        return fail(io, f"Cannot stat {path}: No such file or directory" if not sh.vfs.exists(path) else f"Host {words[1]} not found in {path}", 255)  # fmt: skip
     if "-lf" in values or "-l" in words and "-f" in values:
         path = values.get("-lf") or values["-f"]
         if not sh.vfs.exists(sh.path(path)):
@@ -1734,7 +1876,7 @@ def script(sh, name: str, words: list[str], io) -> int:
 
 def mysql(sh, argv, io):
     """The local server as root: the few statements that tell what is there."""
-    name, text, table, i = argv[0], None, io.tty_in, 1
+    name, text, table, i = argv[0], None, io.tty_in and not io.piped, 1
     user, password = sh.user, False
     while i < len(argv):
         w = argv[i]
@@ -1765,14 +1907,21 @@ def mysql(sh, argv, io):
     if sh.user != "root" or user != "root" or password:
         return fail(io, refused, 2 if name == "mysqldump" else 1)
     if name == "mysqldump":
+        base = next((a for a in argv[1:] if not a.startswith("-") and a != user), "")
+        if base and base not in ("mysql", "sys", "information_schema", "performance_schema"):
+            return fail(io, f"mysqldump: Got error: 1049: \"Unknown database '{base}'\" when selecting the database", 2)  # fmt: skip
         return DELEGATE
     if text is None:
-        if io.tty_in or not (io.stdin or "").strip():
+        if not io.tty_in and not (io.stdin or "").strip():
+            return 0
+        if io.tty_in:
             return DELEGATE
         text = io.stdin
     out = []
     for number_, statement in enumerate(sql_statements(text)[:50], 1):
-        rows = answer(statement)
+        rows = databases(sh, statement) or answer(statement)
+        if rows == ["done"]:
+            continue
         if rows is None:
             return DELEGATE
         if isinstance(rows, str):
@@ -1780,6 +1929,34 @@ def mysql(sh, argv, io):
             return fail(io, rows.replace("@", str(number_)))
         out.append(show_table(rows, table) if rows else "")
     return say(io, "".join(out))
+
+
+def databases(sh, statement: str) -> list | str | None:
+    """Those that the visitor made. Each is a folder, as for the real server."""
+    folder = "/var/lib/mysql"
+    if re.fullmatch(r"\s*show\s+(?:databases|schemas)\s*", statement, re.I):
+        own = [n for n in sh.vfs.listdir(folder) if sh.vfs.is_dir(f"{folder}/{n}")] if sh.vfs.is_dir(folder) else []  # fmt: skip
+        return [["Database"], *([n] for n in sorted({"information_schema", "mysql", "performance_schema", "sys", *own}))]  # fmt: skip
+    m = re.fullmatch(r"\s*(create|drop|use)(?:\s+(?:database|schema))?(\s+if\s+(?:not\s+)?exists)?\s+`?(\w{1,64})`?(?:\s+(?:default\s+)?(?:character\s+set|charset|collate)\b[\w\s=]*)?\s*", statement, re.I)  # fmt: skip
+    if not m or m[1].lower() != "use" and not re.match(r"\s*\w+\s+(?:database|schema)\b", statement, re.I):  # fmt: skip
+        return None
+    verb, name = m[1].lower(), m[3]
+    there = name in ("information_schema", "mysql", "performance_schema", "sys") or sh.vfs.is_dir(f"{folder}/{name}")  # fmt: skip
+    if verb == "use":
+        return ["done"] if there else f"ERROR 1049 (42000) at line @: Unknown database '{name}'"
+    if verb == "create":
+        if there and not m[2]:
+            return f"ERROR 1007 (HY000) at line @: Can't create database '{name}'; database exists"
+        if not there:
+            sh.vfs.mkdir(f"{folder}/{name}", "root", parents=True)
+        return ["done"]
+    if not there and not m[2]:
+        return f"ERROR 1008 (HY000) at line @: Can't drop database '{name}'; database doesn't exist"
+    if name in ("information_schema", "mysql", "performance_schema", "sys"):
+        return f"ERROR 1044 (42000) at line @: Access denied for user 'root'@'localhost' to database '{name}'"  # fmt: skip
+    if there:
+        sh.vfs.remove(f"{folder}/{name}", "root")
+    return ["done"]
 
 
 def sql_statements(text: str) -> list[str]:
@@ -1798,8 +1975,13 @@ def answer(statement: str) -> list[list[str]] | str | None:
         return fixed_[low]
     if low == "show tables":
         return "ERROR 1046 (3D000) at line @: No database selected"
-    if low == "flush privileges":
+    if low == "flush privileges" or re.match(r"(?:grant|revoke|create user|alter user|drop user|set password|set) ", low):  # fmt: skip
         return []
+    if (
+        low.startswith(("create table", "alter table", "drop table"))
+        and "." not in low.split("(")[0]
+    ):
+        return "ERROR 1046 (3D000) at line @: No database selected"
     first = low.split(" ")[0]
     if first not in "select show use create drop insert update delete alter grant revoke set flush describe desc explain lock unlock start begin commit rollback truncate rename call load optimize analyze check repair source help status with values replace kill do handler prepare execute deallocate".split():  # fmt: skip
         return f"ERROR 1064 (42000) at line @: You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near '{statement[:80]}' at line 1"  # fmt: skip

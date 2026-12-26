@@ -29,7 +29,7 @@ from ..persona import (
 from ..vfs import VfsError
 from . import globs
 from .blobs import FILL_TEXT, PIECE, ZEROS_TEXT, Blob
-from .interp import DELEGATE, IO, MAX_BINARY, ExitShell, LoopControl
+from .interp import DELEGATE, IO, MAX_BINARY, ExitShell, LoopControl, ReturnControl
 from .parser import byte_char
 
 COMMANDS: dict = {}
@@ -321,7 +321,7 @@ def true(sh, argv, io):
     return 0
 
 
-@cmd("false", builtin=True)
+@cmd("false", "getopts", builtin=True)
 def false(sh, argv, io):
     return 1
 
@@ -336,6 +336,22 @@ def loop_control(sh, argv, io):
     raise LoopControl(argv[0])
 
 
+@cmd("return", builtin=True)
+def return_(sh, argv, io):
+    if not sh.frames:
+        io.err.write(f"{sh.prefix}: return: can only `return' from a function or sourced script\n")
+        return 1
+    raise ReturnControl(int(argv[1]) % 256 if len(argv) > 1 and is_number(argv[1]) else sh.status)
+
+
+def matched(pattern: str, text: str) -> bool:
+    """`[[ text =~ pattern ]]`, in linear time."""
+    try:
+        return Pattern(pattern, False).search(text) is not None
+    except re2.error:
+        return False
+
+
 @cmd("export", "declare", "typeset", "readonly", "local", builtin=True)
 def export(sh, argv, io):
     names = [a for a in argv[1:] if not a.startswith("-")]
@@ -346,6 +362,8 @@ def export(sh, argv, io):
         if not re.fullmatch(r"[A-Za-z_]\w*", name):
             io.err.write(f"{sh.prefix}: {argv[0]}: `{item}': not a valid identifier\n")
             return 1
+        if argv[0] == "local" and sh.frames:
+            sh.frames[-1].setdefault(name, sh.env.get(name))
         if eq:
             sh.assign({name: value})
 
@@ -353,10 +371,12 @@ def export(sh, argv, io):
 @cmd("unset", builtin=True)
 def unset(sh, argv, io):
     for name in argv[1:]:
+        if name in sh.functions and name not in sh.env:
+            sh.functions = {k: v for k, v in sh.functions.items() if k != name}
         sh.env.pop(name, None)
 
 
-@cmd("set", "shopt", "alias", "unalias", "ulimit", "umask", "trap", "wait", "jobs", "bg", "fg", "disown", "bind", "complete", "enable", "hash", "builtin", "getopts", builtin=True)  # fmt: skip
+@cmd("set", "shopt", "alias", "unalias", "ulimit", "umask", "trap", "wait", "jobs", "bg", "fg", "disown", "bind", "complete", "enable", "hash", "builtin", builtin=True)  # fmt: skip
 def quiet_builtin(sh, argv, io):
     if argv[0] == "umask" and len(argv) == 1:
         io.out.write("0022\n")
@@ -403,7 +423,9 @@ def which(sh, argv, io):
     for name in names:
         path = sh.which(name)
         builtin = name in BUILTINS and argv[0] in ("type", "command")
-        if argv[0] == "whereis":
+        if name in sh.functions and argv[0] in ("type", "command"):
+            io.out.write(f"{name} is a function\n" if argv[0] == "type" else name + "\n")
+        elif argv[0] == "whereis":
             io.out.write(f"{name}:{' ' + path if path else ''}\n")
         elif builtin:
             io.out.write(f"{name} is a shell builtin\n" if argv[0] == "type" else name + "\n")

@@ -99,6 +99,17 @@ def tar(sh, argv, io):
     words = argv[1:]
     if not words:
         return fail(io, "tar: You must specify one of the '-Acdtrux', '--delete' or '--test-label' options\nTry 'tar --help' or 'tar --usage' for more information.", 2)  # fmt: skip
+    words, strip = list(words), 0
+    for i, w in reversed(list(enumerate(words))):
+        if m := re.fullmatch(r"--strip(?:-components)?(?:=(\d))?", w):
+            strip = int(
+                m[1] or (words[i + 1] if i + 1 < len(words) and is_number(words[i + 1]) else 0)
+            )
+            del words[i : i + (1 if m[1] else 2)]
+        elif re.match(r"--(?:exclude|wildcards|overwrite|no-same-owner|numeric-owner|totals|checkpoint)", w):  # fmt: skip
+            del words[i : i + (2 if w == "--exclude" else 1)]
+    if not words:
+        return DELEGATE
     mode, rest = words[0].lstrip("-"), words[1:]
     if words[0].startswith("--") or not re.fullmatch(r"[cxtzjJavfpPkmhSC]+", mode) or sum(c in mode for c in "cxt") != 1 or not mode.endswith(("f", "C")) and "f" in mode:  # fmt: skip
         return DELEGATE
@@ -115,7 +126,7 @@ def tar(sh, argv, io):
     if any(w.startswith("-") for w in rest):
         return DELEGATE
     try:
-        return pack(sh, io, mode, archive, place, rest) if "c" in mode else unpack(sh, io, mode, archive, place, rest)  # fmt: skip
+        return pack(sh, io, mode, archive, place, rest) if "c" in mode else unpack(sh, io, mode, archive, place, rest, strip)  # fmt: skip
     except TooMuch:
         return fail(io, "tar: Write error: No space left on device\ntar: Error is not recoverable: exiting now", 2)  # fmt: skip
 
@@ -173,7 +184,7 @@ def pack(sh, io, mode: str, archive: str, place: str, names: list[str]) -> int:
     return fail(io, "tar: Exiting with failure status due to previous errors", 2) if status else 0
 
 
-def unpack(sh, io, mode: str, archive: str, place: str, names: list[str]) -> int:
+def unpack(sh, io, mode: str, archive: str, place: str, names: list[str], strip: int = 0) -> int:
     squeezed = bool(set(mode) & set("zjJ"))
     if archive != "-" and not sh.vfs.exists(sh.path(archive)):
         who = "tar (child)" if squeezed else "tar"
@@ -211,8 +222,9 @@ def unpack(sh, io, mode: str, archive: str, place: str, names: list[str]) -> int
                     io.out.write(f"{rights} {who:<12} {info.size:>8} {stamp(info.mtime)} {shown}\n")
                 elif "t" in mode or "v" in mode:
                     io.out.write(shown + "\n")
-                if "x" in mode:
-                    path = sh.vfs.norm(f"{place.rstrip('/')}/{name.lstrip('/')}")
+                inside = "/".join(name.lstrip("/").split("/")[strip:])
+                if "x" in mode and inside:
+                    path = sh.vfs.norm(f"{place.rstrip('/')}/{inside}")
                     if info.isdir():
                         make_folder(sh, path)
                     elif info.isfile():

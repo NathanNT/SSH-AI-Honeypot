@@ -183,7 +183,7 @@ def test_answer_then_cache(engine_for, settings, api, store, make_shell):
 
 def test_output_is_streamed(engine_for, settings, api, make_shell):
     engine = engine_for(configured(settings, api, "groq"))
-    lines = [f"line number {i} of a long listing\n" for i in range(24)]
+    lines = [f"line number {i} of a long listing\n" for i in range(60)]
     api.reply = (200, [("message", {"choices": [{"delta": {"content": t}}]}) for t in lines])
     api.pause = 0.05
     runner, arrivals = make_shell(), []
@@ -255,7 +255,7 @@ def test_refusal_goes_to_the_next_model(engine_for, settings, api, make_shell):
 
 def test_no_model_at_all(engine_for, settings, make_shell):
     engine = engine_for(settings)
-    _text, status, source = ask(engine, make_shell(), "apt-cache policy nmap")
+    _text, status, source = ask(engine, make_shell(), "lsof -p 604")
     assert source == "fallback" and status == 139
     for argv in (["vim"], ["gcc", "x.c"], ["mysql"], ["lsof", "--odd"], ["lsof", "x"], ["tsort"], ["make"]):  # fmt: skip
         said, code = fallback(argv, engine.persona)

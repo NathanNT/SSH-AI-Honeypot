@@ -16,12 +16,12 @@ there on the next one, for an hour.
 Each line goes through three levels, in this order.
 
 1. **Local emulation.** A shell grammar (pipes, `;`, `&&`, `||`, redirections, loops, here-documents,
-   `$(...)`) and some 350 commands run on an in-memory machine: `systemctl`,
+   `$(...)`) and some 370 commands run on an in-memory machine: `systemctl`,
    `apt`, `git`, `lsblk` or a short `python3 -c` included. The answer takes a few milliseconds
    and costs nothing.
 2. **Cache.** The same command in the same situation gets the same answer, for 24 hours.
-3. **Model.** For an installed program that the emulation does not cover (`lsof -i`, a longer script in
-   Perl or Python), a language model writes the output, shown as it arrives.
+3. **Model.** For an installed program that the emulation does not cover (`ps` with columns of your choice,
+   `journalctl` with a date, a script), a language model writes the output, shown as it arrives.
 
 If no model answers in time, the visitor gets an ordinary shell error, such as a lock held by another
 `apt`. The program works without any key: the third level then always ends that way.

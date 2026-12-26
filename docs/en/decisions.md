@@ -23,7 +23,7 @@
 | A list of allowed system calls, not of forbidden ones | What nobody has thought of is refused too. Without the filter, the server does not start. |
 | Provider keys in a broker of its own | The process that receives strangers cannot give away what it does not know. The broker takes facts, never a prompt. |
 | Code, not a second model, decides what speaks to a model | A model that judges can be talked round as well, costs money and time, and cannot be tested line by line. |
-| Send no word of the visitor, rather than refuse the line | A refusal shows, and a list of forbidden words is never complete. A drawn name says nothing to a model. |
+| A model reads only what a program knows | A list of forbidden words is never complete, and one word left is enough to ask for something. Lines that do not fit get a failure: some ordinary ones pay for it. |
 | Common programs answered by code | Most decoys start without a model. `git status` must not fail there, and what stays here cannot be diverted. |
 | No link to an online antivirus in the dashboard | No page points outside. The fingerprint can be copied. |
 | SQLite, two processes | Enough for this traffic; the dashboard is not in the exposed process. |
@@ -51,7 +51,8 @@ The choices of phase 2 (several decoys, fictional company, estimates, campaigns)
 **What can give the honeypot away.** The SSH library does not offer the same algorithms as OpenSSH 9.2:
 a fingerprinting tool sees it. Processes, load and logs barely move. A file downloaded with `wget` is
 accepted but empty. `vi`, `top` and other full-screen programs are not interactive. The shell does not know
-`case`, functions or `[[ ]]`, handed to the model as a whole. Wrong arithmetic gives 0 instead of an error, `reboot` in a
+arrays or `select`: such a line ends in a failure. So does an ordinary program that neither the shell nor the grammar of the
+models knows. Wrong arithmetic gives 0 instead of an error, `reboot` in a
 pipe lets the rest of the line run first, and a line that costs too much ends sooner than on a real machine.
 
 **What is not recorded.** The content of a file piped through `cat >`: only its fingerprint (SHA-256) and size. Files sent

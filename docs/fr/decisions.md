@@ -23,7 +23,7 @@
 | Une liste d'appels système permis, pas d'appels interdits | Ce à quoi personne n'a pensé est refusé aussi. Sans le filtre, le serveur ne démarre pas. |
 | Les clés des fournisseurs chez un courtier à part | Le processus qui reçoit des inconnus ne peut pas livrer ce qu'il ignore. Le courtier reçoit des faits, jamais des consignes. |
 | Du code, pas un second modèle, décide de ce qui parle à un modèle | Un modèle qui juge se laisse convaincre aussi, coûte du temps et de l'argent, et ne se teste pas ligne par ligne. |
-| Ne pas envoyer les mots du visiteur, plutôt que refuser la ligne | Un refus se remarque, et une liste de mots interdits n'est jamais complète. Un nom tiré au hasard ne dit rien à un modèle. |
+| Un modèle ne lit que ce qu'un programme connaît | Une liste de mots interdits n'est jamais complète, et un seul mot qui reste suffit pour demander quelque chose. Les lignes qui n'entrent pas dans la grammaire reçoivent une panne : quelques lignes ordinaires en font les frais. |
 | Les programmes courants ont une réponse dans le code | La plupart des leurres démarrent sans modèle. `git status` ne doit pas y échouer, et ce qui reste ici ne peut pas être détourné. |
 | Aucun lien vers un antivirus en ligne dans le tableau de bord | Aucune page ne mène dehors. L'empreinte se copie. |
 | SQLite, deux processus | Suffisant pour ce trafic ; le tableau de bord n'est pas dans le processus exposé. |
@@ -51,7 +51,8 @@ Les choix de la phase 2 (plusieurs leurres, entreprise fictive, estimations, cam
 **Ce qui peut trahir le leurre.** La bibliothèque SSH ne propose pas les mêmes algorithmes qu'OpenSSH 9.2 :
 un outil d'empreinte le voit. Les processus, la charge et les journaux bougent à peine. Un fichier
 téléchargé avec `wget` est accepté mais vide. `vi`, `top` et les autres programmes en plein écran ne sont
-pas interactifs. Le shell ne connaît ni `case`, ni les fonctions, ni `[[ ]]`, confiés en bloc au modèle.
+pas interactifs. Le shell ne connaît ni les tableaux, ni `select` : une telle ligne finit en panne. De même
+pour un programme ordinaire que ni le shell ni la grammaire des modèles ne connaît.
 Un calcul mal écrit donne 0 au lieu d'une erreur, `reboot` dans un tube laisse d'abord finir la ligne, et une ligne trop
 coûteuse s'arrête plus tôt que sur une vraie machine.
 

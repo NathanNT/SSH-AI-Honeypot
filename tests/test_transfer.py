@@ -223,17 +223,17 @@ def test_the_content_goes_to_no_model(start, api, settings):
     models = configured(settings, api, "openai")
     server = start(ai_models=models.ai_models, secrets=models.secrets)
     client = login(server)
-    run(client, "lsof -c nginx")
+    run(client, "lsof -p 1")
     assert len(api.requests) == 1  # the model does answer, until then
     put(client.open_sftp(), SCRIPT, "/tmp/s.sh")
-    run(client, "sha256sum /tmp/s.sh; wc -c /tmp/s.sh; file /tmp/s.sh; /tmp/s.sh; lsof -c a")  # fmt: skip
+    run(client, "sha256sum /tmp/s.sh; wc -c /tmp/s.sh; file /tmp/s.sh; /tmp/s.sh; lsof -p 2")  # fmt: skip
     assert len(api.requests) == 2 and "SENT-BY-A-VISITOR" not in json.dumps(api.requests)
     assert server.store.one("SELECT private FROM sessions")["private"] == 0
-    assert run(client, "cat /tmp/s.sh | lsof -c b")[0] == 1  # in the very line that reads it
-    run(client, "lsof -c c")
+    assert run(client, "cat /tmp/s.sh | lsof -p 3")[0] == 139  # in the very line that reads it
+    run(client, "lsof -p 4")
     client.close()
     again = login(server)  # another session of the same visitor, who kept the files and variables
-    run(again, "lsof -c d")
+    run(again, "lsof -p 5")
     again.close()
     assert len(api.requests) == 2
     assert all(s["private"] for s in server.store.rows("SELECT private FROM sessions"))

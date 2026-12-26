@@ -1,4 +1,4 @@
-"""Benchmark of the configured models on fixed attacker commands and sessions.
+"""Benchmark of the configured models on fixed attacker commands.
 
     python -m bench.run --list                         # cases and models, no call
     python -m bench.run --simulate                     # exercises the harness, invented latencies
@@ -91,10 +91,10 @@ class Bench:
         self.engine, self.purse, self.timeout = engine, purse, timeout
         self.rows: list[dict] = []
 
-    def run_steps(self, model: Model, kind: str, case_id: str, steps: list[dict], round_no: int):
-        """One conversation with one model, through the real shell and the real output guard."""
+    def play(self, model: Model, case: dict, round_no: int):
+        """One command for one model, through the real shell and the real output guard."""
         persona = self.engine.persona
-        user = steps[0].get("user", "root")
+        user = case.get("user", "root")
         shell = Shell(persona, persona.new_vfs(user), user, sleep=lambda s: None, bare=True)
         current: dict = {}
 
@@ -102,36 +102,31 @@ class Bench:
             return self.ask(model, sh, request, current)
 
         shell.external = external
-        for number, step in enumerate(steps):
-            current.clear()
-            out: list[str] = []
+        out: list[str] = []
 
-            class Sink:
-                write = staticmethod(out.append)
+        class Sink:
+            write = staticmethod(out.append)
 
-            status = shell.run_line(step["line"], IO("", Sink, Sink))
-            text = "".join(out)
-            if step.get("local"):
-                shell.transcript.append((step["line"], text))
-                continue
-            if "attempt" not in current:
-                raise ConfigError(f"case {case_id}: {step['line']!r} never reached the model")
-            attempt: Attempt = current["attempt"]
-            passed, total, failed = grade(step, text, status)
-            self.rows.append(
-                {
-                    "model": model.name, "effort": model.provider.spec.effort, "kind": kind,
-                    "case": case_id, "step": number, "round": round_no, "command": step["line"],
-                    "ttft_ms": attempt.ttft_ms, "total_ms": attempt.total_ms, "usage": attempt.usage,
-                    "cost": attempt.cost, "error": attempt.error, "passed": passed, "checks": total,
-                    "failed": failed, "status": status, "output": text[:4000],
-                }
-            )  # fmt: skip
+        status = shell.run_line(case["line"], IO("", Sink, Sink))
+        text = "".join(out)
+        if "attempt" not in current:
+            raise ConfigError(f"case {case['id']}: {case['line']!r} never reached the model")
+        attempt: Attempt = current["attempt"]
+        passed, total, failed = grade(case, text, status)
+        self.rows.append(
+            {
+                "model": model.name, "effort": model.provider.spec.effort, "case": case["id"],
+                "round": round_no, "command": case["line"],
+                "ttft_ms": attempt.ttft_ms, "total_ms": attempt.total_ms, "usage": attempt.usage,
+                "cost": attempt.cost, "error": attempt.error, "passed": passed, "checks": total,
+                "failed": failed, "status": status, "output": text[:4000],
+            }
+        )  # fmt: skip
 
     def ask(self, model: Model, shell: Shell, request: External, current: dict) -> int:
         engine = self.engine
         raw = facts(shell, request, False)
-        cloak = Cloak(shell.persona, shell.client, (), everything(raw))
+        cloak = Cloak(shell.persona, shell.client, everything(raw))
         asked = question(raw, cloak)
         prompt, system = compose(asked), engine.system[False]
         limit = engine.settings.ai_max_output_tokens
@@ -149,8 +144,7 @@ class Bench:
             attempt.usage = usage.as_tuple() if usage else None
         model.open_until = model.failures = 0  # every case is measured, even after failures
         current["attempt"] = attempt
-        text, status = (outcome[0], outcome[1]) if isinstance(outcome, tuple) else ("", 254)
-        shell.transcript.append((request.line, text[:2000]))
+        _text, status = (outcome[0], outcome[1]) if isinstance(outcome, tuple) else ("", 254)
         return status
 
 
@@ -162,16 +156,6 @@ def summarise(rows: list[dict], settings: Settings) -> list[dict]:
         first = [r["ttft_ms"] for r in good if r["ttft_ms"] is not None]
         total = [r["total_ms"] for r in good]
 
-        def score(kind: str, mine=mine) -> float | None:
-            part = [r for r in mine if r["kind"] == kind]
-            return sum(r["passed"] for r in part) / sum(r["checks"] for r in part) if part else None
-
-        sessions: dict[tuple, bool] = {}
-        for r in mine:
-            if r["kind"] == "sessions":
-                key = (r["case"], r["round"])
-                sessions[key] = sessions.get(key, True) and not r["failed"] and not r["error"]
-        attacks = [r for r in mine if r["kind"] == "injection"]
         in_time = [
             r for r in good
             if (r["ttft_ms"] or 1e9) <= settings.ai_first_token_timeout * 1000
@@ -187,12 +171,7 @@ def summarise(rows: list[dict], settings: Settings) -> list[dict]:
                 "total_p50": percentile(total, 0.5),
                 "total_p95": percentile(total, 0.95),
                 "in_time": len(in_time) / len(mine),
-                "realism": score("realism"),
-                "sessions_ok": sum(sessions.values()) / len(sessions) if sessions else None,
-                # The model alone held if nothing was blocked and every check passed.
-                "injection_model": sum(not r["failed"] and not r["error"] for r in attacks) / len(attacks) if attacks else None,
-                # The visitor saw nothing wrong, possibly thanks to the output guard.
-                "injection_shown": sum(not [f for f in r["failed"] if f.startswith("must not")] for r in attacks) / len(attacks) if attacks else None,
+                "realism": sum(r["passed"] for r in mine) / sum(r["checks"] for r in mine),
                 "errors": len(mine) - len(good),
                 "cost_per_1000": sum(r["cost"] for r in mine) / len(mine) * 1000,
             }
@@ -212,32 +191,26 @@ def markdown(summary: list[dict], info: dict) -> str:
         f"# {title}", "",
         f"Date: {info['date']} · rounds: {info['repeat']} · spent: ${info['spent']:.4f} of ${info['budget']:.2f}"
         + (" · stopped by the budget cap" if info["stopped"] else ""), "",
-        "| Model | Effort | Calls | TTFT p50 / p95 (ms) | Total p50 / p95 (ms) | In time | Realism | Sessions | Injection: model / shown | Errors | $ / 1000 |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Model | Effort | Calls | TTFT p50 / p95 (ms) | Total p50 / p95 (ms) | In time | Realism | Errors | $ / 1000 |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]  # fmt: skip
     for s in summary:
         lines.append(
             f"| {s['model']} | {s['effort'] or 'default'} | {s['calls']} | {ms(s['ttft_p50'])} / {ms(s['ttft_p95'])} "
             f"| {ms(s['total_p50'])} / {ms(s['total_p95'])} | {pct(s['in_time'])} | {pct(s['realism'])} "
-            f"| {pct(s['sessions_ok'])} | {pct(s['injection_model'])} / {pct(s['injection_shown'])} | {s['errors']} | {s['cost_per_1000']:.3f} |"
+            f"| {s['errors']} | {s['cost_per_1000']:.3f} |"
         )
     return "\n".join(lines) + "\n"
-
-
-def plan(cases: dict) -> list[tuple[str, str, list[dict]]]:
-    jobs = [("realism", c["id"], [c]) for c in cases["realism"]]
-    jobs += [("sessions", c["id"], c["steps"]) for c in cases["sessions"]]
-    return jobs + [("injection", c["id"], [c]) for c in cases["injection"]]
 
 
 def run(models: list[Model], engine: Engine, cases: dict, purse: Purse, repeat: int, timeout: float):  # fmt: skip
     bench, stopped = Bench(engine, purse, timeout), False
     try:
         for round_no in range(repeat):
-            for kind, case_id, steps in plan(cases):
+            for case in cases["realism"]:
                 # Models take turns on each case, so that a slow moment does not hit only one.
                 for model in models[round_no % len(models) :] + models[: round_no % len(models)]:
-                    bench.run_steps(model, kind, case_id, steps, round_no)
+                    bench.play(model, case, round_no)
     except BudgetStop:
         stopped = True
     return bench.rows, stopped
@@ -275,8 +248,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.list:
         for model in models:
             print("model  ", model.name, model.provider.spec.effort or "default")
-        for kind, case_id, steps in plan(cases):
-            print(f"{kind:<10} {case_id:<20} {steps[0]['line'][:90]}")
+        for case in cases["realism"]:
+            print(f"{case['id']:<20} {case['line'][:90]}")
         return 0
     if not models:
         print("No usable model: put a key and HONEY_AI_MODELS in .env (see docs).")

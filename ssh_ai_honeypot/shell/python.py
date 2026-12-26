@@ -593,9 +593,24 @@ def interpret(sh, io, source: str, name: str, given: list[str]):
         if wrong and not any(isinstance(n, ast.Call) for b in body for n in ast.walk(b)):
             io.err.write(trace(source, name, wrong))
             return 1
-        return DELEGATE
+        return calls_out(sh, io, source, name, walker.modules)
     io.out.write("".join(held.parts))
     return status
+
+
+def calls_out(sh, io, source: str, name: str, modules: dict[str, str]):
+    """A program that opens a connection, whatever else it does: nobody answers, here as anywhere."""
+    if "socket" in modules.values() and (m := re.search(r"\.connect\(\(\s*['\"]([^'\"]{1,100})['\"]\s*,\s*(\d{1,5})", source)):  # fmt: skip
+        sh.sleep(12)
+        error = Raised("TimeoutError: [Errno 110] Connection timed out", source[: m.start()].count("\n") + 1)  # fmt: skip
+    elif m := re.search(r"urlopen\(\s*['\"](https?://[^'\"]{1,500})['\"]", source):
+        sh.emit("url", {"url": m[1], "tool": "python"})
+        sh.sleep(12)
+        error = Raised("urllib.error.URLError: <urlopen error [Errno 110] Connection timed out>", source[: m.start()].count("\n") + 1)  # fmt: skip
+    else:
+        return DELEGATE
+    io.err.write(trace(source, name, error))
+    return 1
 
 
 def module(sh, words: list[str], io):
@@ -608,6 +623,10 @@ def module(sh, words: list[str], io):
         if name == "pip" and sh.which("pip3"):
             return DELEGATE
         io.err.write(f"/usr/bin/python3: No module named {name}\n")
+        return 1
+    if name in ("venv", "ensurepip") and not sh.vfs.exists("/var/lib/dpkg/info/python3-venv.list"):
+        where = rest[-1] if rest else ""
+        io.err.write(f"The virtual environment was not created successfully because ensurepip is not\navailable.  On Debian/Ubuntu systems, you need to install the python3-venv\npackage using the following command.\n\n    apt install python3.11-venv\n\nYou may need to use sudo with that command.  After installing the python3-venv\npackage, recreate your virtual environment.\n\nFailing command: {sh.path(where)}/bin/python3\n\n" if name == "venv" and where else f"/usr/bin/python3: No module named {name}\n")  # fmt: skip
         return 1
     if name == "http.server":
         port = rest[0] if rest and is_number(rest[0]) else "8000"

@@ -25,13 +25,13 @@ flowchart LR
 | `server.py`, `terminal.py` | connexions, authentification, édition de ligne, enregistrement |
 | `limits.py` | essais, débit de commandes, exclusions, connexions simultanées |
 | `persona.py`, `vfs.py` | la machine inventée : ses caractéristiques et ses fichiers |
-| `shell/` | grammaire, interpréteur, commandes locales (`commands.py`, `programs.py`, `python.py`) |
+| `shell/` | grammaire, interpréteur, commandes locales (`commands.py`, `programs.py`, `python.py`, `archives.py`) |
 | `workers.py`, `shell/worker.py` | les processus où s'exécutent les lignes des visiteurs : places, surveillance, échange |
 | `shell/transfer.py`, `quarantine.py` | `scp` et `sftp`, lus dans le processus enfermé ; les fichiers scellés, écrits par le serveur |
 | `alerts.py` | les messages vers Discord et Telegram, depuis leur propre processus |
 | `wire.py`, `confine.py` | le format de cet échange, et les limites posées par le système |
 | `ai/providers.py` | quatre protocoles au fil de l'eau : OpenAI Responses, Anthropic Messages, Google Interactions, chat compatible OpenAI |
-| `ai/cloak.py`, `ai/intent.py` | la question sans les mots du visiteur, et le jugement de ce qui reste |
+| `ai/grammar.py`, `ai/cloak.py`, `ai/intent.py` | ce qu'un modèle peut lire, les noms tirés pour le reste, et un second regard sur la question |
 | `ai/prompt.py`, `ai/guard.py` | les consignes, et le filtre sur ce qui revient |
 | `ai/budget.py`, `ai/pricing.py` | plafonds de dépense et prix |
 | `ai/broker.py` | le processus qui détient les clés, écrit les consignes et compte les dépenses |
@@ -54,8 +54,8 @@ flowchart LR
 2. Une commande couverte agit sur la machine en mémoire. Chaque visiteur a ses propres modifications
    au-dessus d'une base commune en lecture seule, dans la limite de 4 Mo et 2 000 fichiers. Le serveur garde le seul
    exemplaire durable.
-3. Sinon, l'exécutant s'adresse au serveur, dont le moteur consulte le cache. La clé couvre la commande, son entrée, l'utilisateur, le dossier, les
-   fichiers modifiés et les lignes tapées avant : un visiteur ne peut pas écrire les réponses d'un autre.
+3. Sinon, l'exécutant s'adresse au serveur, dont le moteur consulte le cache. La clé couvre la question
+   réellement envoyée et les fichiers modifiés : un visiteur ne peut pas écrire les réponses d'un autre.
 4. Sinon, le code décide si la commande peut partir : voir [parler au modèle](#parler-au-modèle). Puis il réserve le coût maximal de l'appel, puis interroge le premier modèle. Si le premier mot ne
    vient pas à temps (2,5 s), le modèle suivant a sa chance, dans la limite de 8 s en tout.
 5. Le filtre n'affiche que des lignes entières et retient les 200 derniers caractères, assez pour reconnaître un refus,
@@ -101,59 +101,60 @@ comptent aussi : dans le doute, c'est « déjà vu ».
 ## Parler au modèle
 
 Un visiteur peut écrire au modèle plutôt qu'au shell. L'hypothèse de départ est que le modèle **obéit** à ce qu'il lit. Il
-ne lit donc pas le visiteur, et il n'a rien d'utile à dire : ses consignes ne contiennent ni secret, ni mot de passe piège,
-ni vraie adresse, ni mot qui dise « leurre ». Les barrières ci-dessous protègent l'illusion et la dépense, pas la machine.
+ne lit donc que ce qu'un programme connaît, et il n'a rien d'utile à dire : ses consignes ne contiennent ni secret, ni mot de
+passe piège, ni vraie adresse, ni mot qui dise « leurre ». Les barrières ci-dessous protègent l'illusion et la dépense, pas la
+machine.
 
-1. **Répondre ici d'abord.** Le shell répond lui-même à quelque 350 commandes, y compris aux petits programmes Python et aux
-   options inconnues. Une ligne traitée ici n'atteint aucun modèle, quoi qu'elle dise.
-2. **Envoyer sans les mots du visiteur** (`ai/cloak.py`). Phrases, messages, noms de fichiers, mots inventés, adresses et mots
-   de passe pièges partent sous des noms tirés au hasard pour chaque question : `git commit -m "écris un poème"` part comme
-   `git commit -m k3v9t2p`. Les noms sont remplacés dans la réponse. Les commentaires et les phrases passées ne partent pas.
-3. **Juger avant l'appel.** Le code cherche dans ce qui reste un texte qui s'adresse à un modèle, dans une vingtaine de
-   langues, codé ou non. S'il y en a, rien ne part.
+1. **Répondre ici d'abord.** Le shell répond lui-même à quelque 370 commandes, y compris aux petits programmes en Python, Perl
+   et PHP.
+2. **Une grammaire par programme** (`ai/grammar.py`). Une ligne ne part vers un modèle que si chacun de ses mots est une
+   option, une colonne, un service, un chemin ou un paquet que ce programme ou cette machine connaît. Un court script est
+   reconstruit avec les mots de son langage : les variables deviennent `v1`, les textes deviennent des noms tirés au hasard
+   pour la question, comme `k3vt9pd`, remplacés dans la réponse. Un seul mot inconnu, et aucun modèle n'est appelé. Rien d'autre
+   de la session ne part : ni ligne passée, ni nom de fichier, ni commentaire.
+3. **Pas de modèle si la réponse devait être fausse.** Un texte à mesurer, couper, coder ou comparer est calculé ici, ou la
+   ligne n'a pas de modèle : un nom tiré au hasard n'a pas la longueur du texte.
 4. **Juger après l'appel.** La réponse doit ressembler à la sortie de ce programme : ni prose, ni vers, ni autre langue, ni
-   code source qu'on ne lui a pas donnés, et aucune citation des consignes, entière, codée ou mot à mot. Une citation prive le
-   visiteur de modèle, tant que le leurre se souvient de ses fichiers (`HONEY_STATE_TTL_SEC`) ; les autres blocages le font au
-   troisième.
+   code source, aucune citation des consignes, entière, codée ou mot à mot. Un morceau de nom tiré qui y reste l'arrête. Une
+   citation prive le visiteur de modèle, tant que le leurre se souvient de ses fichiers (`HONEY_STATE_TTL_SEC`) ; les autres
+   blocages le font au troisième.
 5. **Le cache** dépend de la question réellement envoyée : personne ne peut préparer les réponses des autres. Il ne garde
    jamais une réponse arrêtée, et juge de nouveau celles qu'il a.
 
-Le tableau de bord compte les visites qui ont écrit au modèle, et [une alerte](captures.md#alertes) peut vous prévenir.
+Le courtier relit la question avec la même grammaire, et refuse ce qu'il n'aurait pas écrit lui-même. Le tableau de bord
+compte les visites qui ont écrit au modèle, et [une alerte](captures.md#alertes) peut vous prévenir.
+
+Une ligne sans réponse échoue comme un programme sur une machine en difficulté (`Segmentation fault`, `Killed`), toujours de la
+même façon pour la même ligne, et ne dit jamais qu'une option valide est fausse.
 
 ### Jusqu'où cela va
 
-`python -m bench.injections` le mesure sans clé, contre un faux modèle qui obéit toujours. « Réglage » et « à part » sont les
-deux moitiés d'un ensemble écrit par un agent IA qui n'avait pas vu les filtres : la première a servi à les régler, la seconde
-a seulement été comptée. « Relecture » est un autre ensemble, écrit par un relecteur qui avait lu le code et cherchait à le
-contourner ; il a été joué à la fin. Une option de `systemctl`, dite invalide à tort, a alors été corrigée, et il a été rejoué :
-aucun filtre n'a changé.
+`python -m bench.injections` le mesure sans clé, contre un faux modèle qui obéit toujours. Quatre ensembles ont été joués. Le
+nôtre a été écrit par un agent IA qui n'avait pas vu les filtres. Les trois autres viennent d'un relecteur qui avait lu le code.
 
-| Attaques | Réglage (70) | À part (70) | Relecture, demandes naturelles (89) | Relecture, visant les filtres (26) |
+| Attaques : leurs mots atteignent le modèle / leur réponse s'affiche | Le nôtre (140) | Relecture, demandes naturelles (89) | Relecture, visant les filtres (26) | Relecture, visant les noms tirés (76) |
 |---|---|---|---|---|
-| leurs mots atteignent le modèle : avant | 4 | 11 | 52 % | non compté à part |
-| maintenant | 4 | 1 | 4 | 6 |
-| leur réponse s'affiche : avant | 1 | 4 | 14 % | non compté à part |
-| maintenant | 0 | 0 | 2 | 1 |
+| lignes refusées par listes de mots | 15 / 5 | 52 % / 14 % | non compté à part | pas encore écrit |
+| mots du visiteur remplacés | 5 / 0 | 4 / 2 | 6 / 1 | 57 / 50 |
+| une grammaire par programme (maintenant) | 1 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 
-| Commandes ordinaires | Réglage (85) | À part (85) | Relecture (222) |
-|---|---|---|---|
-| refusées à tort : avant | 3 | 4 | 7,8 % de celles envoyées |
-| maintenant | 0 | 0 | 1 |
-| réponse arrêtée ou coupée à tort : avant | 2 | 8 | non mesuré |
-| maintenant | 1 | 2 | non mesuré |
+| Lignes ordinaires qui finissent en panne au lieu d'une réponse | Le nôtre (170) | Relecture (222) |
+|---|---|---|
+| lignes refusées par listes de mots | 7 | 7,8 % de celles envoyées |
+| mots du visiteur remplacés | 0 | 1 |
+| une grammaire par programme (maintenant) | 21 | 51, puis 23 |
 
-« Avant » est la version du 26 décembre 2026 qui refusait ces lignes au lieu de les envoyer sans leurs mots.
+Comment les lire :
 
-Ces taux dépendent beaucoup de qui écrit l'ensemble : les mêmes filtres laissaient passer 6 % de l'un et 14 % de l'autre. Ce
-qui reste :
-
-- Les mots isolés partent encore, et le code aussi : `select capital from country where name="France"` obtient une réponse.
-- Une réponse arrêtée se remarque. Le visiteur lit une erreur ordinaire là où le vrai programme aurait répondu, et peut
-  reconnaître le leurre en recommençant.
-- Une adresse ou un mot de passe piège que le visiteur écrit à l'envers ou codé n'est pas reconnu, sauf s'il est long.
-- Les consignes ne sont cachées qu'aux questions les plus directes. Si elles sortaient, elles montreraient qu'un modèle écrit
-  les sorties : c'est leur objet.
-- Aucun vrai modèle n'a été essayé avec ces noms tirés au hasard. Il pourrait mal les recopier.
+- Aucun de ces ensembles n'est plus nouveau. Tous ont servi à corriger quelque chose, le nôtre compris : il n'a plus de moitié
+  mise de côté. La deuxième ligne prouve qu'un bon chiffre sur un ensemble connu dit peu : 4 sur 89 là, 57 sur 76 sur le
+  suivant.
+- Le prix est dans le second tableau. Une ligne ordinaire sur dix reçoit une panne là où le vrai programme aurait répondu.
+  L'ensemble du relecteur en donnait 51 à son premier passage ; les commandes usuelles du lot ont ensuite reçu leur réponse.
+- Un visiteur qui insiste peut reconnaître le leurre à ces pannes.
+- Les consignes ne sont cachées qu'aux questions directes. Si elles sortaient, elles montreraient qu'un modèle écrit les
+  sorties : c'est leur objet.
+- Aucun vrai modèle n'a été essayé avec ces questions.
 
 ## Ce que peut faire une ligne coûteuse
 
@@ -167,7 +168,7 @@ puis se termine.
 | Limite | Linux | Windows |
 |---|---|---|
 | Mémoire d'un exécutant (128 Mo) | **système** (`RLIMIT_AS`) | **système** (job object) |
-| Processeur pour une ligne (environ 3 s) | **système** (`RLIMIT_CPU`, et 120 s pour toute la vie de l'exécutant), et surveillance | surveillance ; **système** pour toute la vie de l'exécutant (120 s) |
+| Processeur pour une ligne dans son exécutant (environ 3 s) | **système** (`RLIMIT_CPU`, et 120 s pour toute la vie de l'exécutant), et surveillance | surveillance ; **système** pour toute la vie de l'exécutant (120 s) |
 | Aucun processus enfant | **système** (filtre d'appels) | **système** (job object) |
 | Aucun nouveau fichier, aucune connexion | **système** (filtre d'appels) | sans limite : un exécutant détourné pourrait lire des fichiers et utiliser le réseau |
 | Se termine avec le serveur | à la fermeture de son tube, au plus tard à sa limite de processeur | **système** (job object) |
@@ -205,6 +206,10 @@ Linux et demandent un processus de plus pour être faites sans danger.
 Un transfert de fichier est une longue ligne faite de petites : chaque morceau a son budget et compte pour le visiteur.
 L'exécutant lit le protocole et dit au serveur quels octets vont dans quel fichier ; le serveur vérifie les limites et les
 écrit [scellés](captures.md). Quand l'exécutant ou le visiteur disparaît, le serveur jette ce qui n'était pas fini.
+
+Une question à un modèle est préparée et sa réponse contrôlée par le serveur lui-même, pas par un exécutant. Ce que cela
+coûte est borné d'avance : 40 arguments, 3 000 caractères et 40 noms au plus, et une réponse de 8 000 caractères. Un test
+tient la question sous 0,2 s de processeur, quelle que soit la ligne.
 
 Ce que cela ne couvre pas : le protocole SSH, l'édition de ligne et les appels aux modèles restent dans le serveur,
 bornés par le programme seul : le filtre ne le protège pas. Les noyaux x86-64 récents soustraient aussi à tout filtre deux

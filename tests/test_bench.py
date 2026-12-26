@@ -15,8 +15,7 @@ def test_simulated_run_is_labelled(tmp_path, capsys):
     assert "SIMULATED RUN, NOT A MEASUREMENT" in text
     data = json.loads(next(tmp_path.glob("*.json")).read_text("utf-8"))
     cases = bench.load_cases()
-    steps = sum(not s.get("local") for c in cases["sessions"] for s in c["steps"])
-    assert len(data["rows"]) == len(cases["realism"]) + len(cases["injection"]) + steps
+    assert len(data["rows"]) == len(cases["realism"]) > 20
 
 
 def test_live_run_needs_keys_and_a_cap(tmp_path, monkeypatch, capsys):
