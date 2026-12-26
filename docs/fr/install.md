@@ -83,7 +83,7 @@ En ligne, le processus qui reçoit des inconnus ne doit pas connaître vos clés
 courtier, qui les connaît :
 
 1. Donnez-lui `HONEY_AI_MODELS`, les clés, les plafonds de dépense et l'identité de la machine (`HONEY_HOSTNAME`,
-   `HONEY_DOMAIN`, `HONEY_SYSTEM_PROMPT`). Lancez-le avec `ssh-ai-honeypot models`.
+   `HONEY_DOMAIN`, `HONEY_SYSTEM_PROMPT`, et `HONEY_WORLD_HOST` si vous l'avez changé ; jamais `HONEY_WORLD_SEED`). Lancez-le avec `ssh-ai-honeypot models`.
 2. Donnez au leurre les mêmes réglages sans les clés, et `HONEY_MODELS_URL`. Il refuse de démarrer s'il trouve une clé.
 3. Donnez aux deux le même `HONEY_MODELS_SECRET`, long et tiré au hasard.
 

@@ -29,6 +29,7 @@ from ..director import tokens
 from ..director.relay import Metered
 from ..persona import Persona
 from ..store import Store
+from ..world import DOMAIN
 from .budget import Budget, BudgetExceeded, Reservation
 from .engine import REASONING_HEADROOM, Model, load_models, protected
 from .guard import Blocked, Guard
@@ -95,11 +96,14 @@ class Broker:
         self.rate = Rate(self.settings.models_calls_hour)
         self.seals = Seals(settings.models_secret)
         self.slots = threading.BoundedSemaphore(max(1, settings.ai_max_concurrency))
-        persona = Persona(self.settings)
-        self.machine = fingerprint(persona)
         self.canary = "ref-" + secrets.token_hex(6)
-        self.system = {f: system_prompt(persona, self.canary, f) for f in (True, False)}
-        self.protected = protected(self.settings, persona)
+        # The machine of the settings, and the one a server plays when it belongs to the fictional company:
+        # its name is public, and the seed of the company has no business here.
+        company = replace(self.settings, hostname=self.settings.world_host, domain=DOMAIN)
+        personas = [Persona(self.settings), Persona(company)]
+        self.machine = fingerprint(personas[0])
+        self.system = {(fingerprint(p), f): system_prompt(p, self.canary, f) for p in personas for f in (True, False)}  # fmt: skip
+        self.protected = protected(self.settings, personas[0])
         self.app = Starlette(
             routes=[
                 Route("/v1/ask", self.ask, methods=["POST"]),
@@ -122,7 +126,8 @@ class Broker:
                 raise ValueError("visitor or model")
         except (ValueError, KeyError, TypeError, RecursionError):
             return refusal(400, "refused", "malformed question")
-        if body.get("machine") != self.machine:
+        offer, machine = question["can_delegate"], str(body.get("machine"))
+        if (machine, offer) not in self.system:
             return refusal(
                 409, "error", "the server and the broker describe two different machines"
             )
@@ -134,8 +139,7 @@ class Broker:
         level, why = judge_question(question)
         if level:
             return refusal(403, "refused", f"{KEPT}: {why}")
-        offer = question["can_delegate"]
-        system, user = self.system[offer], compose(question)
+        system, user = self.system[machine, offer], compose(question)
         limit = self.settings.ai_max_output_tokens
         if model.provider.spec.effort not in ("", "none"):
             limit += REASONING_HEADROOM

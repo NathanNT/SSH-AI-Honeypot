@@ -229,6 +229,17 @@ def test_the_server_answers_through_the_broker(make, api, settings, store, make_
         engine.close()
 
 
+def test_the_fictional_company_needs_no_secret_here(make, api):
+    """With a seed, the server plays another machine than HONEY_HOSTNAME: the broker knows its name."""
+    from ssh_ai_honeypot.ai.prompt import fingerprint
+    from ssh_ai_honeypot.world import from_settings
+
+    b, exposed = make(hostname="mail3"), replace(Settings(), hostname="mail3", world_seed="s" * 40)
+    machine = fingerprint(Persona(exposed, from_settings(exposed)))
+    assert machine != b.broker.machine and b.ask(machine=machine).status_code == 200
+    assert "quervalis" in api.requests[-1]["body"]["messages"][0]["content"]
+
+
 def test_two_descriptions_of_the_machine_are_noticed(make):
     b = make()
     other = Persona(replace(Settings(), hostname="mail3"))

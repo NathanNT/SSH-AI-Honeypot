@@ -81,7 +81,7 @@ of their own, started with `docker compose --profile alerts up -d`.
 Online, the process that receives strangers must not know your provider keys. Run a second one, the broker, that does:
 
 1. Give it `HONEY_AI_MODELS`, the keys, the spending caps and the identity of the machine (`HONEY_HOSTNAME`,
-   `HONEY_DOMAIN`, `HONEY_SYSTEM_PROMPT`). Start it with `ssh-ai-honeypot models`.
+   `HONEY_DOMAIN`, `HONEY_SYSTEM_PROMPT`, and `HONEY_WORLD_HOST` if you changed it; never `HONEY_WORLD_SEED`). Start it with `ssh-ai-honeypot models`.
 2. Give the honeypot the same settings without the keys, plus `HONEY_MODELS_URL`. It refuses to start if it finds a key.
 3. Give both the same `HONEY_MODELS_SECRET`, long and random.
 
