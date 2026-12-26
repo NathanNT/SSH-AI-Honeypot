@@ -76,6 +76,7 @@ before making the honeypot reachable from the Internet.
 ```bash
 pip install -e ".[dev]"
 pytest                          # includes a real SSH client, on 127.0.0.1 only
+python tools/run_tests.py       # the same tests, in parallel
 ruff check . && ruff format --check .
 python -m bench.run --simulate  # exercises the benchmark without any call
 ```
