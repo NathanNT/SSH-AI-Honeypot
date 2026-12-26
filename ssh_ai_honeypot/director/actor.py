@@ -61,7 +61,7 @@ class Wings:
     def leave(vfs: Vfs) -> None:
         """Take back the accounts that the current version added to the visitor's own file."""
         mine = vfs.overlay.get("/etc/passwd")
-        if mine and vfs.stage and mine.origin != "attacker":
+        if mine and vfs.stage and mine.origin != "attacker" and not mine.sent:
             gone = tuple(f"{login}:x:10" for login in vfs.stage.scene.users)
             kept = [x for x in mine.content.splitlines() if not (gone and x.startswith(gone))]
             mine.content = "\n".join(kept) + "\n"
@@ -73,7 +73,7 @@ class Wings:
         vfs.stage, vfs.prepared = stage, stage.nodes
         # The account used to log in was added to this visitor's own copy of the file.
         mine, ours = vfs.overlay.get("/etc/passwd"), stage.nodes.get("/etc/passwd")
-        if mine and ours and mine.origin != "attacker":
+        if mine and ours and mine.origin != "attacker" and not mine.sent:
             known = {line.split(":")[0] for line in mine.content.splitlines()}
             mine.content += "".join(line + "\n" for line in ours.content.splitlines() if line.split(":")[0] not in known)  # fmt: skip
             vfs.mark("/etc/passwd")

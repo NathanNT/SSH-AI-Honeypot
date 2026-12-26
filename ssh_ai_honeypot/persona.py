@@ -225,7 +225,8 @@ class Persona:
                 vfs.mark(f"{home}/{name}")
             uid = 1001 + passwd.count("\n") - len(BASE_USERS)
             line = f"{username}:x:{uid}:{uid}:,,,:{home}:/bin/bash\n"
-            vfs.overlay["/etc/passwd"] = Node("file", passwd + line, 0o644, "root", "root", stamp)
+            origin = node.origin if node.sent else ""
+            vfs.overlay["/etc/passwd"] = Node("file", passwd + line, 0o644, "root", "root", stamp, origin=origin)  # fmt: skip
             vfs.mark("/etc/passwd")
 
     def cpuinfo(self) -> str:
@@ -295,6 +296,8 @@ class Persona:
         d("/var/spool/cron/crontabs", 0o1730, "root", "crontab")
         d("/home/deploy", 0o755, "deploy")
         d("/home/deploy/.ssh", 0o700, "deploy")
+        d("/usr/lib/openssh")
+        f("/usr/lib/openssh/sftp-server", "", 0o755, size=80176, binary=True)
         link("/bin", "usr/bin")
         link("/sbin", "usr/sbin")
         link("/lib", "usr/lib")

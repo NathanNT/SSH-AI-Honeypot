@@ -35,6 +35,12 @@ def visible(value) -> str:
     return text.encode("utf-8", "backslashreplace").decode()
 
 
+def clean_name(path: str) -> str:
+    """The last part of a path given by a visitor, harmless to show anywhere."""
+    last = visible(path[-1000:]).replace("\n", "<0A>").replace("\t", "<09>").replace("\\", "/")
+    return last.rstrip("/").rsplit("/", 1)[-1].strip()[:200] or "-"
+
+
 def replay_text(text: str) -> str:
     """Terminal output for the player: only \\n, \\r, \\b, \\t and a clear-screen mark (\\f) survive."""
     text = CLEAR.sub("\f", text.replace("\f", ""))

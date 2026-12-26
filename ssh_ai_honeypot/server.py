@@ -27,6 +27,7 @@ from .director.actor import Wings
 from .geo import GeoLookup
 from .limits import AuthGate, BanList, ConnectionSlots, CpuShare, RateLimiter, Table, ip_unit
 from .persona import Persona
+from .quarantine import Gate, Intake, Quarantine, Tally
 from .sandbox.manager import Sandbox
 from .shell import IO, ExitShell, Incomplete, Interrupted, Shell
 from .store import Store
@@ -47,6 +48,10 @@ MAX_PACKET = 256 * 1024  # as OpenSSH
 WINDOW = 256 * 1024  # data that a client may send ahead on a channel
 MAX_COMMAND = 128 * 1024  # as Linux: one argument cannot be longer
 MAX_SUBSYSTEMS = 10
+SCP = re.compile(
+    r"\s*(?:/usr/bin/)?scp\s(?:-\S{1,20}\s+){0,8}?-[a-zA-Z]{0,10}[tf][a-zA-Z]{0,10}\s", re.A
+)  # sent by a client that copies a file
+SFTP = "/usr/lib/openssh/sftp-server"  # what sshd starts for this subsystem
 MAX_HISTORY = 200_000  # characters, for one visitor
 MESSAGE_WORK = 0.05  # seconds of processor for reading messages, between two accounts
 MAX_STATES = 256 * 1024 * 1024  # bytes of files kept for the visitors who may come back
@@ -158,7 +163,8 @@ class Gatekeeper(paramiko.ServerInterface):
         self.channels = 0
         self.used: set[int] = set()
         self.tunnels = self.subsystems = 0
-        self.jobs: list[tuple[paramiko.Channel, str | None]] = []
+        self.jobs: list[tuple[paramiko.Channel, str | None, str]] = []
+        self.tally = Tally()
         self.wake = threading.Event()
         self.close: threading.Event = threading.Event()
 
@@ -213,24 +219,28 @@ class Gatekeeper(paramiko.ServerInterface):
     def check_channel_env_request(self, channel, name, value):
         return False
 
-    def _job(self, channel, command):
+    def _job(self, channel, command, mode):
         # One program per channel, as in the protocol (RFC 4254, section 6.5).
         if channel.get_id() in self.used:
             return False
         self.used.add(channel.get_id())
-        self.jobs.append((channel, command))
+        self.jobs.append((channel, command, mode))
         self.wake.set()
         return True
 
     def check_channel_shell_request(self, channel):
-        return self._job(channel, None)
+        return self._job(channel, None, "shell")
 
     def check_channel_exec_request(self, channel, command):
-        return len(command) <= MAX_COMMAND and self._job(
-            channel, command.decode("utf-8", "replace")
-        )
+        text = command[:MAX_COMMAND].decode("utf-8", "surrogateescape")
+        copying = self.server.settings.capture_files and SCP.match(text)
+        if not copying:
+            text = command[:MAX_COMMAND].decode("utf-8", "replace")
+        return len(command) <= MAX_COMMAND and self._job(channel, text, "scp" if copying else "exec")  # fmt: skip
 
     def check_channel_subsystem_request(self, channel, name):
+        if name == "sftp" and self.server.settings.capture_files:
+            return self._job(channel, SFTP, "sftp")
         self.subsystems += 1
         if self.subsystems <= MAX_SUBSYSTEMS:
             self.server.store.add_event(self.sid, "subsystem", str(name)[:100])
@@ -272,6 +282,9 @@ class HoneypotServer:
         for lure in self.world.lures.values() if self.world else ():
             if self.persona.hostname in lure.works_on:
                 self.gate.grant(lure.username, lure.password)
+        # Kept when the captures are turned off, as long as it holds something: files still expire.
+        there = settings.capture_files or Path(settings.quarantine_dir).is_dir()
+        self.quarantine = Quarantine(settings, self.store) if there else None
         self.wings = Wings(settings, self.store, self.persona) if settings.director and self.world else None  # fmt: skip
         self.rate = RateLimiter(settings.rate_max_commands, settings.rate_window)
         self.bans = BanList()
@@ -338,7 +351,12 @@ class HoneypotServer:
             for _ in range(60):
                 if self.stopping.wait(60):
                     return
-                self.store.enforce_size()
+                try:
+                    self.store.enforce_size()
+                    if self.quarantine:
+                        self.quarantine.sweep()  # what was erased here or from the dashboard
+                except Exception as exc:
+                    print(f"[purge] {type(exc).__name__}: {exc}")
 
     def _guarded(self, client: socket.socket, address, unit: str) -> None:
         try:
@@ -394,11 +412,13 @@ class HoneypotServer:
                     self.store.update_session(sid, username=keeper.username, arm=arm)
                     if self.wings:
                         self.store.update_session(sid, unit=self.wings.unit(ip))
+                    if state.vfs.private:
+                        self.store.mark_private(sid)
                     lease = self.sandbox.acquire(sid) if self.sandbox else None
                 while keeper.jobs:
-                    channel, command = keeper.jobs.pop(0)
+                    channel, command, mode = keeper.jobs.pop(0)
                     pty = channel.get_id() in keeper.ptys
-                    self.store.update_session(sid, mode="shell" if command is None else "exec")
+                    self.store.update_session(sid, mode=mode)
                     visitor = Visitor(sid, ip, sandbox=lease, arm=arm)
                     args = (
                         channel,
@@ -409,6 +429,8 @@ class HoneypotServer:
                         visitor,
                         address,
                         started,
+                        mode,
+                        keeper.tally,
                     )
                     thread = threading.Thread(target=self.run_channel, args=args, daemon=True)
                     thread.start()
@@ -449,7 +471,7 @@ class HoneypotServer:
         return state
 
     # --- one shell or command
-    def run_channel(self, channel, command, pty, state: HostState, username, visitor, address, started):  # fmt: skip
+    def run_channel(self, channel, command, pty, state: HostState, username, visitor, address, started, mode, tally):  # fmt: skip
         time.sleep(0.02)  # let the "request accepted" message leave first
         recorder = Recorder(self.store, visitor.sid, started)
         deadline = started + self.settings.session_timeout
@@ -461,12 +483,15 @@ class HoneypotServer:
         if self.settings.anonymize_ip:
             term.mask = (address[0].removeprefix("::ffff:"), self.store.ip(address[0]))
         term.on_work = lambda seconds: self.pace(visitor, term, seconds)
+        intake = Intake(self.quarantine, visitor.sid, ip_unit(address[0]), tally) if self.settings.capture_files else None  # fmt: skip
         count = [0]
 
         def emit(kind: str, data: dict) -> None:
             count[0] += 1
             if count[0] <= MAX_EVENTS:
                 self.on_event(visitor.sid, kind, data)
+                if kind == "taken":
+                    self.on_taken(visitor.sid, state.vfs, data)
 
         shell = Shell(
             self.persona,
@@ -487,18 +512,21 @@ class HoneypotServer:
             started=started,
             history=state.history,
             transcript=state.transcript,
+            raw=Gate(term, intake) if intake else None,
+            private=lambda: self.store.mark_private(visitor.sid),
         )
         status = 0
         try:
             if command is not None:
-                status = self.run_command(shell, term, visitor, command, "exec")
+                status = self.run_command(shell, term, visitor, command, mode)
             else:
                 status = self.interact(shell, term, visitor, pty)
         except ExitShell as exc:
             status = exc.status
         except IdleTimeout:
             try:
-                term.write("\x07timed out waiting for input: auto-logout\n")
+                if not term.raw:
+                    term.write("\x07timed out waiting for input: auto-logout\n")
             except Disconnected:
                 pass
         except (Disconnected, Interrupted):
@@ -507,6 +535,11 @@ class HoneypotServer:
             self.defect("channel", exc)
             status = 1
         finally:
+            if intake:
+                try:
+                    intake.close()
+                except Exception as exc:
+                    self.defect("intake", exc)
             try:
                 recorder.flush()
             except Exception as exc:
@@ -578,7 +611,8 @@ class HoneypotServer:
 
     def run_command(self, shell: Shell, term: Terminal, visitor: Visitor, text: str, mode: str) -> int:  # fmt: skip
         """Run one line, then log it whatever happened."""
-        visitor.source, start, logged = "local", time.time(), True
+        # A transfer is told by its files, not by the name of the program that sshd starts.
+        visitor.source, start, logged = "local", time.time(), mode not in ("sftp", "scp")
         term.take_captured()
         shell.current = text
         if not self.rate.allow(ip_unit(visitor.ip)):
@@ -626,6 +660,18 @@ class HoneypotServer:
                 self.store.add_command(visitor.sid, mode, text, status, visitor.source, took, output)  # fmt: skip
                 term.recorder.flush()
 
+    def on_taken(self, sid: str, vfs: Vfs, data: dict) -> None:
+        """A file that the visitor took away. What it held was shown, as with `cat`."""
+        size = data["size"]
+        self.store.add_file(sid, "out", data["via"], data["path"], int(size) if size.isascii() and size.isdigit() else None, None, "taken")  # fmt: skip
+        node = vfs.peek(data["path"])
+        if node is None or node.binary or node.sent:
+            return
+        if self.world:
+            self.world.on_text(self.store, sid, None, f"{data['via']} {data['path']}", node.content)
+        if vfs.stage:
+            vfs.stage.track(self.store, sid, f"{data['via']} {data['path']}", node.content)
+
     def on_event(self, sid: str, kind: str, data: dict) -> None:
         if kind == "url":
             self.store.add_event(sid, "url", data["url"], data["tool"])
@@ -663,6 +709,7 @@ def serve(settings: Settings) -> None:
     names = ", ".join(m.name for m in engine.models)
     print(f"  models: {names or 'none (local emulation and fallback errors only)'}")
     print(f"  shell: {settings.shell_workers} processes at most, {settings.shell_workers_per_ip} per address, {settings.shell_worker_mb} MB each")  # fmt: skip
+    print(f"  files sent by visitors: {f'kept in {settings.quarantine_dir}' if settings.capture_files else 'refused'}")  # fmt: skip
     print(f"  sandbox: {sandbox.backend.name if sandbox else 'off'}")
     print(f"  retention: {settings.retention_days} days, database {store.path}")
     for name in ("SIGINT", "SIGTERM"):

@@ -68,4 +68,5 @@ ignore = [
 "tests/*" = ["S"]
 "ssh_ai_honeypot/director/box.py" = ["S104", "S108"]
 "ssh_ai_honeypot/shell/commands.py" = ["B905", "S104", "S108"]
+"ssh_ai_honeypot/demo.py" = ["S108"]
 "ssh_ai_honeypot/persona.py" = ["S108"]

@@ -191,6 +191,10 @@ class Engine:
 
     # --- entry point used by the shell
     def answer(self, shell: Shell, request: External, visitor: Visitor) -> int:
+        if shell.vfs.private:
+            # The command, its input or the session may quote a file that the visitor sent: nothing
+            # leaves this process, neither for a model nor for the VM.
+            return self.alone(shell, request, visitor)
         eligible = None
         if self.sandbox and visitor.sandbox:
             eligible = self.sandbox.precheck(request, visitor)
@@ -228,6 +232,10 @@ class Engine:
                 if complete:
                     self.store.cache_put(key, text, status, model)
                 return self.finish(shell, request, text, status, visitor)
+        return self.alone(shell, request, visitor)
+
+    def alone(self, shell: Shell, request: External, visitor: Visitor) -> int:
+        """The last resort: a plausible error, without asking anybody."""
         text, status = fallback(request.argv, self.persona, shell.prefix)
         visitor.source = "fallback"
         request.io.err.write(text)

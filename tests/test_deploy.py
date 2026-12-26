@@ -67,7 +67,7 @@ def test_privacy_settings_reach_everything_that_stores_visitors():
     """Every service that opens a database of visitors follows the same rules."""
     found = given()
     keepers = {n for n, s in services().items() if s["environment"].get("HONEY_DB_PATH", "").endswith(("honeypot.db", "console.db"))}  # fmt: skip
-    assert keepers == {"web01-ssh", "collector", "dashboard", "director"}
+    assert keepers == {"web01-ssh", "collector", "dashboard", "director", "alerts"}
     for name in ("HONEY_STORE_PASSWORDS", "HONEY_ANONYMIZE_IP", "HONEY_RETENTION_DAYS"):
         reached = found[name] | {n for n, s in services().items() if s["environment"].get(name)}
         assert keepers <= reached, name

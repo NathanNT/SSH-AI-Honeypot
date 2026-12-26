@@ -82,7 +82,7 @@ def campaigns(store: Store, days: int = 30, minimum: int = 2) -> list[dict]:
     since = time.time() - days * 86400
     sessions = store.rows(
         "SELECT * FROM sessions s WHERE started>=? AND COALESCE(label,'')!='simulated' AND (EXISTS(SELECT 1 FROM commands c WHERE c.session_id=s.id) "
-        "OR EXISTS(SELECT 1 FROM lure_uses l WHERE l.session_id=s.id)) ORDER BY started DESC LIMIT ?",
+        "OR EXISTS(SELECT 1 FROM files f WHERE f.session_id=s.id AND f.way='in') OR EXISTS(SELECT 1 FROM lure_uses l WHERE l.session_id=s.id)) ORDER BY started DESC LIMIT ?",
         (since, MAX_SESSIONS),
     )
     by_id = {s["id"]: s for s in sessions}

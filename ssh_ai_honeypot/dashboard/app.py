@@ -50,7 +50,7 @@ HEADERS = {
 
 def part_of(path: str) -> str:
     """The entry of the main menu that a page belongs to."""
-    parts = {"visits": ("/sessions", "/journeys", "/campaigns"), "trends": ("/trends", "/credentials", "/experiment"), "decoy": ("/decoy", "/answers", "/sandbox", "/director", "/data")}  # fmt: skip
+    parts = {"visits": ("/sessions", "/journeys", "/campaigns", "/files"), "trends": ("/trends", "/credentials", "/experiment"), "decoy": ("/decoy", "/answers", "/sandbox", "/director", "/data")}  # fmt: skip
     return next((name for name, starts in parts.items() if path.startswith(starts)), "watch" if path == "/" else "")  # fmt: skip
 
 
@@ -155,6 +155,7 @@ class Dashboard:
             Route("/campaigns", self.campaigns),
             Route("/campaigns/{cid}", self.campaign),
             Route("/campaigns/{cid}/{kind}", self.campaign_export),
+            Route("/files", self.files),
             Route("/trends", self.trends),
             Route("/decoy", self.decoy),
             Route("/experiment", self.experiment),
@@ -237,6 +238,7 @@ class Dashboard:
             num=lambda v, d=0: i18n.number(v, lang, d),
             money=lambda v: i18n.money(v, lang),
             ms=lambda v: i18n.milliseconds(v, lang),
+            bytes=lambda v: i18n.size(v, lang),
             has_demo=bool(
                 login and self.store.one("SELECT 1 AS x FROM sessions WHERE demo=1 LIMIT 1")
             ),  # fmt: skip
@@ -374,7 +376,7 @@ class Dashboard:
             return self.page(request, "message.html", 404, message=t("error.404"))
         s = report["session"]
         frames = self.store.one("SELECT COUNT(*) AS n FROM frames WHERE session_id=?", (sid,))["n"]
-        entered = any(a["accepted"] for a in report["auth"]) or bool(report["commands"]) or s["protocol"] == "http"  # fmt: skip
+        entered = any(a["accepted"] for a in report["auth"]) or bool(report["commands"]) or bool(report["files"]) or s["protocol"] == "http"  # fmt: skip
         told = self.tell(sid, report)
         left = self.settings.retention_days - int((time.time() - s["started"]) // 86400)
         return self.page(request, "session.html", r=report, s=s, frames=frames, entered=entered, who=classify(self.store, sid), told=told, opening=story.opening(told), other=data.elsewhere(self.store, s), campaign=next((c for c in self.known_campaigns() if any(x["id"] == sid for x in c["sessions"])), None), left=max(0, left), decisions=data.decisions(self.store, sid), runs=data.director_runs(self.store, sid))  # fmt: skip
@@ -418,6 +420,9 @@ class Dashboard:
         except ConfigError as exc:
             return PlainTextResponse(str(exc), 501)
         return Response(body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{found["id"]}-{kind}"'})  # fmt: skip
+
+    def files(self, request: Request) -> Response:
+        return self.page(request, "files.html", files=data.files(self.store))
 
     def experiment(self, request: Request) -> Response:
         return self.page(request, "experiment.html", x=compare(self.store))
@@ -566,6 +571,8 @@ def story_note(c: dict, t) -> str:
         out.append(t("story.refused.1") if n == 1 else t("story.refused.n", n=n))
     if c["more"]:
         out.append(t("story.more.1") if c["more"] == 1 else t("story.more", n=c["more"]))
+    if c["files"]:
+        out.append(t("story.files.1") if c["files"] == 1 else t("story.files", n=c["files"]))
     if c["baits"]:
         out.append(f"{t('story.bait')} {', '.join(t('lure.' + b) for b in c['baits'])}")
     if c["prepared"]:

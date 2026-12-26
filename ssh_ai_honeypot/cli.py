@@ -91,6 +91,13 @@ def parser() -> argparse.ArgumentParser:
     logs.add_argument("folder")
     logs.add_argument("--ip", default="")
     logs.add_argument("--days", type=int, default=None, help="keep only the last DAYS days")
+    alerts = sub.add_parser("alerts", help="send alerts to Discord or Telegram, or try them once")
+    alerts.add_argument("action", choices=("run", "test"))
+    files = sub.add_parser("files", help="list the files that visitors sent, or take one out of the quarantine")  # fmt: skip
+    files.add_argument("action", choices=("list", "extract"))
+    files.add_argument("sha256", nargs="?", default="")
+    files.add_argument("--to", default="", help="extract: where to write the real content")
+    files.add_argument("--yes", action="store_true", help="extract: skip the question")
     report = sub.add_parser("report", help="print the report of a session")
     report.add_argument("session")
     report.add_argument("--format", choices=("text", "json", "md"), default="text")
@@ -164,6 +171,13 @@ def run(args) -> int:
 
         Forwarder(settings).run()
         return 0
+    if args.command == "alerts":
+        from . import alerts
+
+        if args.action == "test":
+            return alerts.test(settings)
+        alerts.run(settings)
+        return 0
     if args.command == "check-isolation":
         return check_isolation(settings)
     if args.command == "director":
@@ -182,8 +196,12 @@ def run(args) -> int:
             manage_sensor(store, args.action, args.name)
         elif args.command == "purge":
             print(f"{store.purge()} sessions deleted (older than {settings.retention_days} days)")
+            sweep(settings, store)
         elif args.command == "forget":
             print(f"{store.delete_ip(args.ip)} sessions deleted")
+            sweep(settings, store)
+        elif args.command == "files":
+            return manage_files(settings, store, args)
         elif args.command == "campaign":
             print_campaigns(store, settings, args)
         elif args.command == "report":
@@ -203,6 +221,45 @@ def run(args) -> int:
         return 0
     finally:
         store.close()
+
+
+def sweep(settings: Settings, store) -> None:
+    """The sealed files of the sessions that were just erased, when they are on this machine."""
+    if Path(settings.quarantine_dir).is_dir():
+        from .quarantine import Quarantine
+
+        gone = Quarantine(settings, store).removed
+        if gone:
+            print(f"{gone} files erased from the quarantine")
+
+
+WARNING = """This writes the real file, as an intruder sent it. It may be malware, or illegal to hold.
+Do it on an isolated machine only, never open it here, and delete it afterwards."""
+
+
+def manage_files(settings: Settings, store, args) -> int:
+    from .quarantine import Quarantine
+    from .sanitize import visible
+
+    if args.action == "list":
+        for f in store.rows("SELECT ts,size,sha256,state,path,session_id FROM files WHERE way='in' ORDER BY id DESC LIMIT 200"):  # fmt: skip
+            when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(f["ts"]))
+            size = "-" if f["size"] is None else f["size"]
+            print(f"{when}  {f['state']:<11} {size:>10}  {visible(f['sha256'] or '-'):<64}  session {f['session_id']}  {visible(f['path'])}")  # fmt: skip
+        return 0
+    if not args.sha256 or not args.to:
+        raise ConfigError("usage: ssh-ai-honeypot files extract SHA256 --to FILE")
+    if not Path(settings.quarantine_dir).is_dir():
+        raise ConfigError("no quarantine here: run this on the decoy that received the file")
+    print(WARNING, file=sys.stderr)
+    if not args.yes and input("Type yes to go on: ").strip().lower() != "yes":
+        return 1
+    try:
+        size = Quarantine(settings, store).extract(args.sha256.lower(), Path(args.to))
+    except FileExistsError as exc:
+        raise ConfigError("this file already exists: nothing was written") from exc
+    print(f"{size} bytes written")
+    return 0
 
 
 def direct(settings: Settings, action: str, version: int) -> int:

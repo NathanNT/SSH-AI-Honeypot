@@ -60,7 +60,7 @@ TECHNIQUES = {
 }  # fmt: skip
 TACTICS = ["Initial Access", "Execution", "Persistence", "Privilege Escalation", "Stealth", "Defense Impairment", "Credential Access", "Discovery", "Lateral Movement", "Command and Control", "Impact"]  # fmt: skip
 
-START = r"(?:^|[;&|(\n`] ?|\b(?:sudo|nohup|busybox|exec|then|do) )(?:/[^\s/]{1,40}){0,4}/?"
+START = r"(?:^|[;&|(\n`] ?|\b(?:sudo|nohup|busybox|exec|then|do) )(?:(?:/[^\s/]{1,40}){0,4}/)?"
 
 
 def command(names: str) -> str:
@@ -141,6 +141,21 @@ def techniques_in(lines: list[str]) -> list[frozenset[str]]:
     return out
 
 
+# A file put in one of these places does by itself what a command would have done.
+PLACES = (
+    ("T1098.004", re.compile(r"/\.ssh/authorized_keys2?$")),
+    ("T1053.003", re.compile(r"^/etc/cron|^/var/spool/cron/|^/etc/anacrontab$")),
+    ("T1543.002", re.compile(r"/systemd/(?:system|user)/[^/]+\.(?:service|timer)$|^/etc/init\.d/")),
+)
+
+
+def techniques_of_file(f: dict) -> list[str]:
+    """What a file tells of its visitor, from where it went. Its content is not read."""
+    if f["way"] != "in":
+        return []
+    return ["T1105", *(t for t, place in PLACES if place.search(f["path"][-300:]))]
+
+
 def is_public(ip: str) -> bool:
     try:
         return ipaddress.ip_address(ip).is_global
@@ -148,7 +163,7 @@ def is_public(ip: str) -> bool:
         return False
 
 
-def indicators(session: dict, commands: list[dict], events: list[dict]) -> list[dict]:
+def indicators(session: dict, commands: list[dict], events: list[dict], files: list[dict] = ()) -> list[dict]:  # fmt: skip
     found: dict[tuple[str, str], str] = {}
 
     def add(kind: str, value: str, note: str = "") -> None:
@@ -158,6 +173,9 @@ def indicators(session: dict, commands: list[dict], events: list[dict]) -> list[
     add("ip", session["ip"], "source")
     if session.get("hassh"):
         add("hassh", session["hassh"], session.get("client") or "")
+    for f in files:
+        if f["way"] == "in" and f["sha256"] and f["size"] != 0:  # an empty file identifies nobody
+            add("hash", f["sha256"], f"{f['via']}, {f['name']}")
     texts = [(c["line"], "command") for c in commands]
     for e in events:
         if e["kind"] == "url":
@@ -214,6 +232,8 @@ def intent_of(seen: set[str], commands: list[dict], events: list[dict], accepted
         return "persistence", "high"
     if "tunnel" in kinds:
         return "proxy", "medium"
+    if "sent" in kinds and "T1105" in seen:
+        return "drop", "medium"
     lines = [c["line"][:2000] for c in commands]
     if any(DATABASE.search(x) for x in lines) and any(DUMP.search(x) for x in lines):
         return "database", "medium"
@@ -230,12 +250,18 @@ def intent_of(seen: set[str], commands: list[dict], events: list[dict], accepted
     return ("access", "low") if accepted else ("bruteforce", "low")
 
 
+def sent(files: list[dict]) -> list[dict]:
+    """The files that arrived, or tried to, as events for `intent_of`."""
+    return [{"kind": "sent", "value": f["path"]} for f in files if f["way"] == "in"][:1]
+
+
 def analyse(store: Store, sid: str) -> dict | None:
     session = store.one("SELECT * FROM sessions WHERE id=?", (sid,))
     if session is None:
         return None
     commands = store.rows("SELECT * FROM commands WHERE session_id=? ORDER BY id", (sid,))
     events = store.rows("SELECT * FROM events WHERE session_id=? ORDER BY id", (sid,))
+    files = store.rows("SELECT * FROM files WHERE session_id=? ORDER BY id LIMIT 1000", (sid,))
     auth = store.rows("SELECT * FROM auth WHERE session_id=? ORDER BY id", (sid,))
     accepted = any(a["accepted"] for a in auth)
 
@@ -252,9 +278,12 @@ def analyse(store: Store, sid: str) -> dict | None:
     for e in events:
         if e["kind"] == "tunnel":
             evidence.setdefault("T1572", []).append(e["value"])
+    for f in files:
+        for tid in techniques_of_file(f):
+            evidence.setdefault(tid, []).append(f["path"])
 
     seen = set(evidence)
-    intent, severity = intent_of(seen, commands, events, accepted)
+    intent, severity = intent_of(seen, commands, [*events, *sent(files)], accepted)
     techniques = [
         {"id": t, "name": TECHNIQUES[t][0], "tactic": TECHNIQUES[t][1], "count": len(evidence[t]), "evidence": evidence[t][:3]}
         for t in sorted(seen, key=lambda t: (TACTICS.index(TECHNIQUES[t][1]), t))
@@ -264,10 +293,11 @@ def analyse(store: Store, sid: str) -> dict | None:
         "auth": auth,
         "commands": commands,
         "events": events,
+        "files": files,
         "intent": intent,
         "severity": severity,
         "techniques": techniques,
-        "indicators": indicators(session, commands, events),
+        "indicators": indicators(session, commands, events, files),
         "sources": dict(Counter(c["source"] for c in commands)),
     }
 
@@ -285,6 +315,10 @@ def as_json(report: dict) -> str:
         "techniques": report["techniques"],
         "indicators": report["indicators"],
         "authentication": [{**a, "ts": iso(a["ts"])} for a in report["auth"]],
+        "files": [
+            {k: (iso(f[k]) if k == "ts" else f[k]) for k in ("ts", "way", "via", "name", "path", "size", "sha256", "state", "reason")}
+            for f in report["files"]
+        ],
         "commands": [
             {k: (iso(c[k]) if k == "ts" else c[k]) for k in ("ts", "line", "status", "source", "techniques")}
             for c in report["commands"]
@@ -294,8 +328,8 @@ def as_json(report: dict) -> str:
 
 
 MARKDOWN = {
-    "fr": ("Rapport de session", "Source", "Client", "Début (UTC)", "Fin (UTC)", "Intention", "Gravité", "Techniques ATT&CK", "Indicateurs", "Commandes", "Tactique", "Technique", "Preuve", "Type", "Valeur", "Note"),
-    "en": ("Session report", "Source", "Client", "Start (UTC)", "End (UTC)", "Intent", "Severity", "ATT&CK techniques", "Indicators", "Commands", "Tactic", "Technique", "Evidence", "Type", "Value", "Note"),
+    "fr": ("Rapport de session", "Source", "Client", "Début (UTC)", "Fin (UTC)", "Intention", "Gravité", "Techniques ATT&CK", "Indicateurs", "Commandes", "Tactique", "Technique", "Preuve", "Type", "Valeur", "Note", "Fichiers", "Chemin", "Taille", "Issue"),
+    "en": ("Session report", "Source", "Client", "Start (UTC)", "End (UTC)", "Intent", "Severity", "ATT&CK techniques", "Indicators", "Commands", "Tactic", "Technique", "Evidence", "Type", "Value", "Note", "Files", "Path", "Size", "Outcome"),
 }  # fmt: skip
 
 
@@ -319,6 +353,11 @@ def as_markdown(report: dict, lang: str, label) -> str:
         lines.append(
             f"| {i['kind']} | {code_span(defang(i['value']))} | {code_span(i['note'] or '-')} |"
         )
+    if report["files"]:
+        lines += ["", f"## {w[16]}", "", f"| {w[17]} | {w[18]} | SHA-256 | {w[19]} |", "|---|---|---|---|"]  # fmt: skip
+        for f in report["files"]:
+            size = "-" if f["size"] is None else f["size"]
+            lines.append(f"| {code_span(f['path'])} | {size} | {code_span(f['sha256'] or '-')} | {label('file.' + f['state'])} |")  # fmt: skip
     lines += ["", f"## {w[9]}", ""]
     lines += [f"{n}. {code_span(c['line'])}" for n, c in enumerate(report["commands"], 1)]
     return "\n".join(lines) + "\n"
@@ -330,5 +369,6 @@ def as_terminal(report: dict, label) -> str:
     rows = [f"{s['id']}  {visible(s['ip'])}  {iso(s['started'])}  {label('intent.' + report['intent'])}"]  # fmt: skip
     rows += [f"  {t['id']:<10} {t['tactic']:<21} {t['name']}" for t in report["techniques"]]
     rows += [f"  {i['kind']:<10} {defang(i['value'])}" for i in report["indicators"]]
+    rows += [f"  {label('file.' + f['state'])}  {f['size'] if f['size'] is not None else '-'}  {f['sha256'] or '-'}  {visible(f['path'])}" for f in report["files"]]  # fmt: skip
     rows += [f"  $ {visible(c['line'])}" for c in report["commands"]]
     return "\n".join(rows)

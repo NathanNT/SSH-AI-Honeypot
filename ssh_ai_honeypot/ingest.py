@@ -118,6 +118,13 @@ class Ingestor:
         self.store.add_frames(sid, [(d["t"], d.get("kind", "o"), d["text"])])
 
     def _file(self, sid, ts, d, event):
+        if d.get("outcome"):
+            way = "in" if d["direction"] == "upload" else "out"
+            self.store.add_file(sid, way, d.get("tool") or event["engine"], d.get("path") or "", d.get("size"), d.get("sha256"), d["outcome"], d.get("reason"), ts)  # fmt: skip
+            return
+        if d["direction"] == "upload" and d.get("name"):  # Cowrie keeps the file in its own way
+            self.store.add_file(sid, "in", event["engine"], d["name"], d.get("size"), d.get("sha256"), "kept", None, ts)  # fmt: skip
+            return
         if d["direction"] == "download":
             self.store.add_event(sid, "url", d.get("url") or "", d.get("tool") or event["engine"], ts)  # fmt: skip
         if d["direction"] == "execute":

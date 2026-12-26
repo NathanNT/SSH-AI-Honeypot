@@ -17,10 +17,11 @@ ZEROS, ZEROS_TEXT = bytes(PIECE), "\0" * PIECE
 
 
 class Blob:
-    __slots__ = ("at", "head", "size", "zeros")
+    __slots__ = ("at", "head", "prints", "size", "zeros")
 
     def __init__(self, seed: str, size: int, zeros: bool = False):
         self.size, self.zeros, self.at, self.head = size, zeros, 0, b""
+        self.prints: dict[str, str] = {}  # real fingerprints, for a file that a visitor sent
         if not zeros:
             mark = hashlib.sha256(seed.encode("utf-8", "replace")).digest()
             self.at = int.from_bytes(mark[2:6], "big") % PIECE
@@ -44,6 +45,17 @@ class Blob:
         """In pieces, as text. Whole ones are always the same object: what is known of one is known of all."""
         return self._pieces(self.head.decode("utf-8", "surrogateescape"), ZEROS_TEXT if self.zeros else FILL_TEXT)  # fmt: skip
 
+    def slice(self, at: int, size: int) -> bytes:
+        """Bytes from any place, without going through what comes before."""
+        size = max(0, min(size, self.size - at))
+        out = self.head[at : at + size]
+        fill = ZEROS if self.zeros else FILL
+        place = (self.at + max(0, at - len(self.head))) % PIECE
+        while len(out) < size:
+            piece = fill[place : place + size - len(out)]
+            out, place = out + piece, 0
+        return out
+
     def text(self, limit: int) -> str:
         """The beginning, at once."""
         out, size = [], 0
@@ -57,6 +69,11 @@ class Blob:
 
 def blob_of(path: str, node) -> Blob:
     """The content of a file that only has a size."""
+    if node.sent:  # too large to be held: its beginning, then filler
+        made = Blob(node.origin, node.length)
+        made.head = node.content.encode("utf-8", "surrogateescape")[: made.size]
+        made.prints = dict(zip(("sha256", "md5", "sha1", "sha224", "sha512"), node.origin.split(":")[1:], strict=False))  # fmt: skip
+        return made
     if not node.origin and not node.mode & 0o111 and not node.target:
         return Blob("", node.length, zeros=True)  # wtmp, kernel images: no ELF header
     # A copy of a program, or its other name, has the same bytes.

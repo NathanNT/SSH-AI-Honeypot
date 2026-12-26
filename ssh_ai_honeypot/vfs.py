@@ -19,6 +19,9 @@ MAX_FILE_BYTES = 256 * 1024
 MAX_OVERLAY_BYTES = 4 * 1024 * 1024
 MAX_OVERLAY_NODES = 2000
 MAX_PATH = 1024
+SENT = (
+    "upload:"  # origin of a file that a visitor sent (shell/transfer.py), before its fingerprints
+)
 
 
 class VfsError(OSError):
@@ -40,13 +43,18 @@ class Node:
     size: int | None = None  # advertised size, for binaries we do not store
     target: str = ""
     binary: bool = False
-    # Where the content came from: "" (system), "attacker" (typed here), "url:<...>".
+    # Where the content came from: "" (system), "attacker" (typed here), "url:<...>", "upload:<...>".
     origin: str = ""
 
     @property
     def weight(self) -> int:
         """Memory it takes. A character costs 1, 2 or 4 bytes, by the widest one of its text."""
         return sum(map(sys.getsizeof, (self.content, self.target, self.owner, self.group, self.origin)))  # fmt: skip
+
+    @property
+    def sent(self) -> bool:
+        """Holds something that a visitor sent with scp or sftp: no model may see it."""
+        return self.origin.startswith(SENT)
 
     @property
     def print(self) -> str:
@@ -116,6 +124,9 @@ class Vfs:
     stage: object | None = None
     prepared: dict[str, Node] = field(default_factory=dict)
     seen: Seen = field(default_factory=Seen)
+    private: bool = (
+        False  # this visitor displayed a file they had sent: no model sees the session again
+    )
 
     # --- paths
     @staticmethod
@@ -281,7 +292,12 @@ class Vfs:
         if path.startswith("/dev/") and node:
             return node  # /dev/null and friends swallow everything
         if append and node:
+            if not content:  # `touch`: the same file, more recent
+                self._put(path, replace(node, mtime=time.time()))
+                return self.overlay[path]
             content = node.content + content
+            if node.sent:
+                origin = SENT  # it still holds what came from outside
         content = content[:MAX_FILE_BYTES]
         now = time.time()
         if node:
@@ -324,6 +340,34 @@ class Vfs:
             for p in [p for p in {**self.base, **self.prepared, **self.overlay} if p.startswith(prefix)]:  # fmt: skip
                 self._put(p, None)
         self._put(path, None)
+
+    def rename(self, a: str, b: str, user: str) -> None:
+        """Move a file, or a folder with what it holds. Replaces a file, or an empty folder."""
+        a, b = self.resolve(a, follow=False), self.resolve(b, follow=False)
+        node, there = self._raw(a), self._raw(b)
+        if node is None:
+            raise VfsError("No such file or directory")
+        if a == b:
+            return
+        if (b + "/").startswith(a + "/"):
+            raise VfsError("Invalid argument")
+        self._parent_writable(a, user)
+        self._parent_writable(b, user)
+        if there and (there.kind == "dir") != (node.kind == "dir"):
+            raise VfsError("Is a directory" if there.kind == "dir" else "Not a directory")
+        if there and there.kind == "dir" and self.listdir(b):
+            raise VfsError("Directory not empty")
+        inside = self.under(a) if node.kind == "dir" else {}
+        if len(self.overlay) + 2 * len(inside) + 2 > MAX_OVERLAY_NODES:
+            raise VfsError("No space left on device")
+        name = a.rsplit("/", 1)[-1]
+        if node.binary and not node.origin and not node.target and node.mode & 0o111:
+            node = replace(node, target=name)  # a program keeps its behaviour under another name
+        for path, child in inside.items():
+            self._put(b + path[len(a) :], child)
+            self._put(path, None)
+        self._put(b, node)
+        self._put(a, None)
 
     def chattr(self, path: str, user: str, **changes) -> None:
         path = self.resolve(path)

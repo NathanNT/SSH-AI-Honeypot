@@ -7,9 +7,15 @@ cannot alter the behaviour of another one.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+
+ALERTS = ("file", "person", "lure", "long")
+DISCORD = re.compile(r"https://discord\.com/api/webhooks/(\d{5,25})/([\w-]{20,200})", re.A)
+TELEGRAM = re.compile(r"\d{5,20}:[\w-]{20,100}", re.A)
+CHAT = re.compile(r"-?\d{1,20}|@\w{3,64}", re.A)
 
 
 class ConfigError(ValueError):
@@ -34,6 +40,11 @@ def read_dotenv(path: Path) -> dict[str, str]:
             value = value.split(" #", 1)[0].rstrip()
         values[key] = value
     return values
+
+
+def words(text: str) -> list[str]:
+    """A list written with commas."""
+    return [x.strip() for x in text.split(",") if x.strip()]
 
 
 def _env(name: str, default, kind=str):
@@ -81,6 +92,31 @@ class Settings:
     store_passwords: str = _env("HONEY_STORE_PASSWORDS", "clear")  # clear | hash | none
     anonymize_ip: bool = _env("HONEY_ANONYMIZE_IP", False, bool)
     geoip_db: str = _env("HONEY_GEOIP_DB", "")
+
+    # --- Files that visitors send (scp, sftp), kept in quarantine
+    capture_files: bool = _env("HONEY_CAPTURE_FILES", True, bool)
+    quarantine_dir: str = _env("HONEY_QUARANTINE_DIR", "data/quarantine")
+    capture_file_mb: int = _env("HONEY_CAPTURE_MAX_FILE_MB", 10, int)
+    capture_session_mb: int = _env("HONEY_CAPTURE_MAX_SESSION_MB", 50, int)
+    capture_session_files: int = _env("HONEY_CAPTURE_MAX_SESSION_FILES", 50, int)
+    capture_ip_mb: int = _env("HONEY_CAPTURE_MAX_IP_MB_PER_DAY", 100, int)
+    capture_ip_files: int = _env("HONEY_CAPTURE_MAX_IP_FILES_PER_DAY", 200, int)
+    capture_total_mb: int = _env("HONEY_CAPTURE_MAX_TOTAL_MB", 1024, int)
+    capture_total_files: int = _env("HONEY_CAPTURE_MAX_TOTAL_FILES", 5000, int)
+    capture_seconds: int = _env("HONEY_CAPTURE_MAX_SECONDS", 300, int)
+
+    # --- Alerts, sent by a process of their own (`alerts run`)
+    alerts_discord: str = field(
+        default="", repr=False, metadata={"env": "HONEY_ALERTS_DISCORD_WEBHOOK", "kind": str}
+    )
+    alerts_telegram: str = field(
+        default="", repr=False, metadata={"env": "HONEY_ALERTS_TELEGRAM_TOKEN", "kind": str}
+    )
+    alerts_chat: str = _env("HONEY_ALERTS_TELEGRAM_CHAT", "")
+    alerts_on: str = _env("HONEY_ALERTS_ON", "file,person,lure,long")
+    alerts_long: int = _env("HONEY_ALERTS_LONG_MINUTES", 10, int)
+    alerts_per_hour: int = _env("HONEY_ALERTS_PER_HOUR", 6, int)
+    alerts_lang: str = _env("HONEY_ALERTS_LANG", "fr")
 
     # --- AI
     ai_models: str = _env("HONEY_AI_MODELS", "")
@@ -228,6 +264,17 @@ class Settings:
         need(self.shell_workers >= 1 and self.shell_workers_per_ip >= 1, "HONEY_SHELL_WORKERS and HONEY_SHELL_WORKERS_PER_IP must be at least 1")  # fmt: skip
         need(64 <= self.shell_worker_mb <= self.shell_total_mb, "HONEY_SHELL_WORKER_MB: at least 64, and not above HONEY_SHELL_TOTAL_MB")  # fmt: skip
         need(self.dash_lang in {"fr", "en"}, "HONEY_DASH_LANG must be fr or en")
+        for f in fields(self):
+            if f.name.startswith("capture_") and f.name != "capture_files":
+                need(getattr(self, f.name) >= 1, f"{f.metadata['env']} must be at least 1")
+        need(self.capture_file_mb <= 1024, "HONEY_CAPTURE_MAX_FILE_MB must not be above 1024")
+        need(self.alerts_lang in {"fr", "en"}, "HONEY_ALERTS_LANG must be fr or en")
+        need(self.alerts_long >= 1 and self.alerts_per_hour >= 1, "HONEY_ALERTS_LONG_MINUTES and HONEY_ALERTS_PER_HOUR must be at least 1")  # fmt: skip
+        need(set(words(self.alerts_on)) <= set(ALERTS), f"HONEY_ALERTS_ON: a list of {', '.join(ALERTS)}")  # fmt: skip
+        # These two are secrets: the message never repeats what was written.
+        need(not self.alerts_discord or DISCORD.fullmatch(self.alerts_discord) is not None, "HONEY_ALERTS_DISCORD_WEBHOOK must look like https://discord.com/api/webhooks/NUMBER/TOKEN")  # fmt: skip
+        need(not self.alerts_telegram or TELEGRAM.fullmatch(self.alerts_telegram) is not None, "HONEY_ALERTS_TELEGRAM_TOKEN must look like NUMBER:TOKEN")  # fmt: skip
+        need(not self.alerts_telegram or CHAT.fullmatch(self.alerts_chat) is not None, "HONEY_ALERTS_TELEGRAM_CHAT is required with a token: a number, or @channel")  # fmt: skip
         need(
             0 < self.ai_first_token_timeout <= self.ai_total_timeout,
             "AI timeouts: first token must be positive and not above the total",

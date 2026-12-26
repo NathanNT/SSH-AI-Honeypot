@@ -6,7 +6,7 @@ import json
 import time
 
 from ..actors import classify
-from ..analysis import intent_of, techniques_in
+from ..analysis import intent_of, sent, techniques_in, techniques_of_file
 from ..journeys import AGENT, journeys
 from ..store import Store
 from . import story
@@ -38,12 +38,14 @@ def enrich(store: Store, sessions: list[dict]) -> list[dict]:
         commands = store.rows("SELECT line, ts FROM commands WHERE session_id=? ORDER BY id LIMIT 300", (s["id"],))  # fmt: skip
         events = store.rows("SELECT kind,value FROM events WHERE session_id=? LIMIT 300", (s["id"],))  # fmt: skip
         auth = store.one("SELECT COUNT(*) AS n, COALESCE(MAX(accepted),0) AS ok FROM auth WHERE session_id=?", (s["id"],))  # fmt: skip
-        seen = set().union(*techniques_in([c["line"] for c in commands]))
-        s["intent"], s["severity"] = intent_of(seen, commands, events, bool(auth["ok"]))
+        files = store.rows("SELECT way,path FROM files WHERE session_id=? ORDER BY id LIMIT 300", (s["id"],))  # fmt: skip
+        seen = set().union(*techniques_in([c["line"] for c in commands]), *map(techniques_of_file, files))  # fmt: skip
+        s["intent"], s["severity"] = intent_of(seen, commands, [*events, *sent(files)], bool(auth["ok"]))  # fmt: skip
+        s["file"] = bool(sent(files))
         s["actor"] = classify(store, s["id"])["kind"]
         s["commands"], s["tries"] = len(commands), auth["n"]
         s["last"] = commands[-1]["line"] if commands else ""
-        s["telling"] = story.telling([c["line"] for c in commands])
+        s["telling"] = story.telling([c["line"] for c in commands]) or (files[0]["path"][:300] if files else "")  # fmt: skip
         used = store.rows("SELECT DISTINCT lure, action FROM lure_uses WHERE session_id=? AND lure NOT LIKE 'scene:%'", (s["id"],))  # fmt: skip
         s["lure"] = any(u["action"] != "seen" and u["lure"] != AGENT for u in used)
         s["marker"] = any(u["action"] != "seen" and u["lure"] == AGENT for u in used)
@@ -62,6 +64,7 @@ def enrich(store: Store, sessions: list[dict]) -> list[dict]:
 
 
 # Inside: past the login, or reading the site, which has none. The others are still at the door.
+ACTED = "(EXISTS(SELECT 1 FROM commands c WHERE c.session_id=sessions.id) OR EXISTS(SELECT 1 FROM files f WHERE f.session_id=sessions.id))"  # fmt: skip
 ENTERED = "(s.protocol='http' OR EXISTS(SELECT 1 FROM auth a WHERE a.session_id=s.id AND a.accepted=1) OR EXISTS(SELECT 1 FROM commands c WHERE c.session_id=s.id))"  # fmt: skip
 
 
@@ -81,7 +84,7 @@ def watch(store: Store, group_of: dict[str, str], memory: dict[str, tuple[float,
     `memory` keeps the finished sessions that were read before: on a busy day, only the new ones cost.
     """
     since, memory = time.time() - DAY, {} if memory is None else memory
-    rows = store.rows("SELECT * FROM sessions WHERE started>? AND EXISTS(SELECT 1 FROM commands c WHERE c.session_id=sessions.id) ORDER BY started DESC LIMIT ?", (since, MAX_WATCHED))  # fmt: skip
+    rows = store.rows(f"SELECT * FROM sessions WHERE started>? AND {ACTED} ORDER BY started DESC LIMIT ?", (since, MAX_WATCHED))  # fmt: skip  # noqa: S608 - constant
     limit = time.time() - REMEMBERED
     for sid in [k for k, (made, _) in memory.items() if made < limit]:
         del memory[sid]
@@ -90,7 +93,7 @@ def watch(store: Store, group_of: dict[str, str], memory: dict[str, tuple[float,
     read = {s["id"]: s for s in fresh}
     rows = [read.get(s["id"]) or memory[s["id"]][1] for s in rows]
     total = store.one("SELECT COUNT(*) AS n FROM sessions WHERE started>?", (since,))["n"]
-    silent = store.one("SELECT COUNT(*) AS n FROM sessions WHERE started>? AND NOT EXISTS(SELECT 1 FROM commands c WHERE c.session_id=sessions.id)", (since,))["n"]  # fmt: skip
+    silent = store.one(f"SELECT COUNT(*) AS n FROM sessions WHERE started>? AND NOT {ACTED}", (since,))["n"]  # fmt: skip  # noqa: S608 - constant
     found = story.worth([s for s in rows if s["ended"]], group_of)
     chosen = sum(1 + s["alike"] for s in found)
     live = sum(1 for s in rows if not s["ended"])
@@ -277,6 +280,17 @@ def decisions(store: Store, sid: str | None = None) -> list[dict]:
     if sid:
         return store.rows("SELECT * FROM decisions WHERE session_id=? ORDER BY id", (sid,))
     return store.rows("SELECT * FROM decisions ORDER BY ts DESC, id DESC LIMIT 200")
+
+
+def files(store: Store, limit: int = 200) -> list[dict]:
+    """Files that visitors sent, newest first, with how many times each content came."""
+    rows = store.rows(
+        "SELECT f.*, s.ip, s.sensor, s.demo, CASE WHEN f.sha256 IS NULL THEN 1 ELSE "
+        "(SELECT COUNT(*) FROM files g WHERE g.sha256=f.sha256 AND g.way='in') END AS times "
+        "FROM files f JOIN sessions s ON s.id=f.session_id WHERE f.way='in' ORDER BY f.ts DESC, f.id DESC LIMIT ?",
+        (limit,),
+    )
+    return rows
 
 
 # --- the director

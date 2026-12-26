@@ -271,6 +271,7 @@ function player(root) {
 }
 
 function drawLine(x) {
+  if (x.file) return node("code", { class: "line typed" }, x.text);  // nothing to see on the screen
   return node("button", { class: "line typed", type: "button", "data-at": x.at, "data-until": x.until }, x.text);
 }
 

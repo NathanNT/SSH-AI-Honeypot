@@ -7,7 +7,7 @@
 {% for href, key in links %}<a href="{{ href }}"{% if path.startswith(href) %} aria-current="{{ 'page' if path == href else 'true' }}"{% endif %}>{{ t(key) }}</a>{% endfor %}
 </nav>
 {% endmacro %}
-{% macro visits_tabs(path, t) %}{{ tabs([('/sessions', 'nav.sessions'), ('/journeys', 'nav.journeys'), ('/campaigns', 'nav.campaigns')], path, t) }}{% endmacro %}
+{% macro visits_tabs(path, t) %}{{ tabs([('/sessions', 'nav.sessions'), ('/journeys', 'nav.journeys'), ('/campaigns', 'nav.campaigns'), ('/files', 'nav.files')], path, t) }}{% endmacro %}
 {% macro trends_tabs(path, t) %}{{ tabs([('/trends', 'nav.general'), ('/credentials', 'nav.credentials'), ('/experiment', 'nav.experiment')], path, t) }}{% endmacro %}
 {% macro decoy_tabs(path, t) %}{{ tabs([('/decoy', 'nav.state'), ('/answers', 'nav.answers'), ('/sandbox', 'nav.sandbox'), ('/director', 'nav.director'), ('/data', 'nav.data')], path, t) }}{% endmacro %}
 
@@ -83,6 +83,28 @@
   <td data-label="{{ t('col.reason') }}">{{ why(d.reason) | visible }}</td>
   <td data-label="{{ t('col.duration') }}" class="n">{{ ms(d.duration_ms) }}</td>
   {% if with_session %}<td data-label="{{ t('col.session') }}"><a href="/sessions/{{ d.session_id }}"><code>{{ d.session_id }}</code></a></td>{% endif %}
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endmacro %}
+
+{% macro file_state(f, t, why) %}{{ verdict(f.state in ('kept', 'taken'), t('file.' + f.state)) }}{% if f.reason %}<br><span class="dim">{{ why(f.reason) | visible }}</span>{% endif %}{% endmacro %}
+
+{% macro file_table(rows, t, bytes, why, with_session) %}
+<div class="scroll">
+<table class="rows stack files">
+<thead><tr><th>{{ t('col.time') }}</th><th>{{ t('col.file') }}</th><th class="n">{{ t('col.size') }}</th><th>{{ t('col.print') }}</th><th>{{ t('col.outcome') }}</th>{% if with_session %}<th>{{ t('col.visit') }}</th>{% endif %}</tr></thead>
+<tbody>
+{% for f in rows %}
+<tr>
+  <td class="main-cell"><code>{{ f.ts | when }}</code></td>
+  <td data-label="{{ t('col.file') }}"><code class="evidence">{{ f.name | visible }}</code><br><span class="dim"><code>{{ f.path | visible }}</code>, {{ f.via | visible }}</span></td>
+  <td data-label="{{ t('col.size') }}" class="n">{{ bytes(f.size) }}</td>
+  <td data-label="{{ t('col.print') }}" class="print">{% if f.sha256 %}<code>{{ f.sha256 | visible }}</code>{% if (f.times or 1) > 1 %}<br><span class="dim">{{ t('files.times', n=f.times) }}</span>{% endif %}{% else %}<span class="dim">–</span>{% endif %}</td>
+  <td data-label="{{ t('col.outcome') }}"><span>{{ file_state(f, t, why) }}</span></td>
+  {% if with_session %}<td data-label="{{ t('col.visit') }}"><span><a href="/sessions/{{ f.session_id }}"><code>{{ f.ip | visible }}</code></a>{% if f.sensor != 'local' %}<br><span class="dim">{{ sensor(f.sensor, t) }}</span>{% endif %}</span></td>{% endif %}
 </tr>
 {% endfor %}
 </tbody>

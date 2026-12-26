@@ -7,6 +7,7 @@ model. One line at a time, one thread, and nothing kept that the server does not
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import sys
@@ -17,7 +18,7 @@ from ..director.scene import Scene, Stage
 from ..meter import Metered
 from ..persona import Persona
 from ..vfs import Vfs
-from . import database  # noqa: F401 - registers its commands: nothing can be imported once confined
+from . import database, transfer  # noqa: F401 - register their commands: nothing can be imported once confined
 from .complete import complete
 from .interp import IO, ExitShell, External, Interrupted, Shell
 from .parser import Incomplete
@@ -88,6 +89,35 @@ class History:
 
     def clear(self) -> None:
         self.link.send("forget")
+
+
+class Raw:
+    """The bytes of the channel, and the sealed files: all of it happens in the server."""
+
+    def __init__(self, worker: Worker):
+        self.worker, self.link = worker, worker.link
+
+    def read(self) -> bytes:
+        self.worker.sync()  # the other sessions of this visitor see what was just sent
+        reply = self.worker.current(self.link.ask("raw"))
+        confine.allow(self.worker.cpu)
+        return base64.b64decode(reply["data"])
+
+    def write(self, data: bytes) -> None:
+        self.link.flush()
+        self.link.send("sent", data=base64.b64encode(data).decode())
+
+    def begin(self, path: str, via: str, size: int | None) -> int | None:
+        return self.link.ask("begin", path=path, via=via, size=size)["id"]
+
+    def chunk(self, number: int, at: int, data: bytes) -> bool:
+        return self.link.ask("chunk", id=number, at=at, data=base64.b64encode(data).decode())["ok"]
+
+    def finish(self, number: int) -> dict | None:
+        return self.link.ask("finish", id=number)["prints"]
+
+    def drop(self, number: int) -> None:
+        self.link.send("drop", id=number)
 
 
 def screen_of(stream) -> str:
@@ -182,6 +212,8 @@ class Worker:
             client_port=m["client_port"],
             started=m["started"],
             history=History(link),
+            raw=Raw(self) if m.get("raw") else None,
+            private=lambda: link.send("private"),
             env={"HOME": "/"},
         )  # fmt: skip
         wire.unpack_state(made, m["state"])
@@ -210,6 +242,16 @@ class Worker:
         for at in range(0, len(news), 2000):
             self.link.send("seen", news=news[at : at + 2000])
 
+    def current(self, reply: dict) -> dict:
+        """Before the answer, the files that changed elsewhere: a program got installed, another session."""
+        while reply["t"] == "files":
+            wire.accept(self.vfs, reply["files"])
+            self.sent = self.vfs.turn
+            reply = self.link.read()
+            if reply.get("stop"):
+                raise Interrupted
+        return reply
+
     def external(self, shell: Shell, request: External) -> int:
         """A command for the answer engine, which lives in the server."""
         name = request.argv[0][:200]
@@ -222,11 +264,7 @@ class Worker:
             given = given[:SHOWN_INPUT]
         self.sync()
         state = wire.pack_state(shell)
-        reply = self.link.ask("external", argv=request.argv, line=request.line, stdin=given, whole=whole, piped=request.io.piped, simple=request.simple, user=request.user, cwd=request.cwd, out=screen_of(request.io.out), err=screen_of(request.io.err), state=state, interactive=shell.interactive)  # fmt: skip
-        while reply["t"] == "files":  # a program that got installed
-            wire.accept(self.vfs, reply["files"])
-            self.sent = self.vfs.turn
-            reply = self.link.read()
+        reply = self.current(self.link.ask("external", argv=request.argv, line=request.line, stdin=given, whole=whole, piped=request.io.piped, simple=request.simple, user=request.user, cwd=request.cwd, out=screen_of(request.io.out), err=screen_of(request.io.err), state=state, interactive=shell.interactive))  # fmt: skip
         for to, text in reply["shown"]:
             (request.io.err if to == "err" else request.io.out).write(text)
         return reply["status"]

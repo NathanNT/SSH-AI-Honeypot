@@ -448,7 +448,7 @@ def test_subsystem_requests_are_capped(start):  # noqa: F811
     channel = client.get_transport().open_session()
     for _ in range(60):
         try:
-            channel.invoke_subsystem("sftp")
+            channel.invoke_subsystem("netconf")
         except (paramiko.SSHException, OSError, EOFError):
             pass
     time.sleep(0.3)

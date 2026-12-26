@@ -8,6 +8,8 @@ the visitor reads `Killed`, as on a machine short of memory, and finds the sessi
 
 from __future__ import annotations
 
+import base64
+import binascii
 import copy
 import os
 import queue
@@ -40,8 +42,9 @@ BIRTH = 20.0  # seconds for a worker to be ready, on a machine that is very slow
 LOSS = 0.3  # seconds added to the account of whoever makes us start another worker
 MAX_TRAFFIC = 64 * 1024 * 1024  # characters shown by one line
 LOOK = 0.05  # seconds between two looks of the watchdog, and at the keyboard of the visitor
-QUESTIONS = ("stdin", "ask", "readline", "sleep", "pace", "history", "external")
-NOTES = ("show", "files", "seen", "event", "forget", "defect")
+QUESTIONS = ("stdin", "ask", "readline", "sleep", "pace", "history", "external", "raw", "begin", "chunk", "finish")  # fmt: skip
+NOTES = ("show", "files", "seen", "event", "forget", "defect", "sent", "drop", "private")
+MAX_SENT = 256 * 1024 * 1024  # bytes that a visitor can download in one transfer
 START = (
     "import sys; sys.path[:0] = [sys.argv[2]]; "
     "sys.path += [p for p in sys.argv[3:] if p not in sys.path]; "
@@ -357,7 +360,7 @@ class Workers:
             io.err.write(f"{shell.prefix}: fork: retry: Resource temporarily unavailable\n")
             shell.status = 254
             return 254
-        line, own = Line(worker, shell, io), time.thread_time()
+        line = Line(worker, shell, io)
         try:
             return line.run(text)
         except Gone as exc:
@@ -368,7 +371,7 @@ class Workers:
         finally:
             lost = bool(worker.fate)
             self.release(worker)
-            used = worker.spent() - worker.line_from + time.thread_time() - own
+            used = worker.spent() - worker.line_from + time.thread_time() - line.counted
             shell.pace(used + (LOSS if lost else 0), False)
 
     def killed(self, worker: Worker, shell: Shell, text: str, io: IO) -> int:
@@ -406,6 +409,7 @@ class Line:
         self.stopped: Control | None = None  # Ctrl-C, a hang-up...: to raise at the end
         self.limit = self.polled = 0.0
         self.own, self.defects = time.thread_time(), 0
+        self.counted = self.own  # our own time up to this moment is on the account of the visitor
         self.traffic = 0
 
     # --- towards the worker
@@ -425,7 +429,7 @@ class Line:
 
     def session(self) -> dict:
         s = self.shell
-        return {"state": wire.pack_state(s), "login": s.login, "interactive": s.interactive, "client": s.client, "client_port": s.client_port, "started": s.started, "line_no": s.line_no, "seen": self.vfs.seen.on}  # fmt: skip
+        return {"state": wire.pack_state(s), "login": s.login, "interactive": s.interactive, "client": s.client, "client_port": s.client_port, "started": s.started, "line_no": s.line_no, "seen": self.vfs.seen.on, "raw": s.raw is not None}  # fmt: skip
 
     # --- one line
     def run(self, text: str) -> int:
@@ -615,11 +619,75 @@ class Line:
         if status is None:
             err.write(f"{argv[0][:200]}: invalid argument\n")
             status = 1
+        self.changed()
+        return {"status": int(status), "shown": shown}
+
+    def changed(self) -> None:
+        """Files that this worker does not know yet, in the middle of a line."""
         with self.vfs.lock:
             rows, self.worker.turn = self.vfs.since(self.worker.turn), self.vfs.turn
         for batch in wire.batches(rows):
             self.worker.send("files", files=batch)
-        return {"status": int(status), "shown": shown}
+
+    # --- file transfers: bytes go through here, nobody reads them
+    @property
+    def raw(self):
+        if self.shell.raw is None:
+            raise wire.WireError("no transfer here")
+        return self.shell.raw
+
+    @staticmethod
+    def data(m: dict) -> bytes:
+        try:
+            return base64.b64decode(wire.text(m["data"]), validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise wire.WireError("bytes expected") from exc
+
+    def on_raw(self, m: dict) -> dict:
+        """Each piece is a line of its own, and counts for the visitor, our part included."""
+        now, mine = self.worker.spent(), time.thread_time()
+        used = now - self.worker.line_from + mine - self.counted
+        self.worker.line_from, self.own, self.counted = now, mine, mine
+        self.shell.pace(used, True)
+        while (data := self.raw.read()) is None:
+            if self.worker.over.is_set():
+                raise Gone(self.worker.fate)
+        self.changed()
+        return {"data": base64.b64encode(data).decode()}
+
+    def on_sent(self, m: dict) -> None:
+        data = self.data(m)
+        self.traffic += len(data)
+        if self.traffic > MAX_SENT:
+            raise Gone("too much output")
+        if not self.stopped:
+            try:
+                self.raw.write(data)
+            except Control as exc:
+                self.stop(exc)
+
+    def on_begin(self, m: dict) -> dict:
+        size = None if m["size"] is None else wire.whole(m["size"], 0, 2**64)
+        path, via = wire.text(m["path"], 4096), wire.text(m["via"], 10)
+        if via not in ("sftp", "scp"):
+            raise wire.WireError("transfer expected")
+        return {"id": self.careful("begin", lambda: self.raw.begin(path, via, size), None)}
+
+    def on_chunk(self, m: dict) -> dict:
+        number, at, data = wire.whole(m["id"]), wire.whole(m["at"], 0, 2**64), self.data(m)
+        return {"ok": self.careful("chunk", lambda: self.raw.chunk(number, at, data), False)}
+
+    def on_finish(self, m: dict) -> dict:
+        number = wire.whole(m["id"])
+        return {"prints": self.careful("finish", lambda: self.raw.finish(number), None)}
+
+    def on_drop(self, m: dict) -> None:
+        number = wire.whole(m["id"])
+        self.careful("drop", lambda: self.raw.drop(number), None)
+
+    def on_private(self, m: dict) -> None:
+        self.vfs.private = True
+        self.careful("private", self.shell.private, None)
 
 
 class Aside:

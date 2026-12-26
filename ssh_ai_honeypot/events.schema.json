@@ -81,8 +81,10 @@
     "file": {
       "type": "object", "additionalProperties": false, "required": ["direction"],
       "properties": {
-        "direction": {"enum": ["download", "upload", "execute"]}, "url": {"$ref": "#/$defs/text"}, "name": {"$ref": "#/$defs/short"},
-        "sha256": {"$ref": "#/$defs/short"}, "size": {"type": ["integer", "null"], "minimum": 0}, "tool": {"$ref": "#/$defs/short"}
+        "direction": {"enum": ["download", "upload", "execute", "read"], "description": "download: fetched from a URL. upload: sent by the visitor. read: taken by the visitor"}, "url": {"$ref": "#/$defs/text"}, "name": {"$ref": "#/$defs/short"},
+        "sha256": {"$ref": "#/$defs/short"}, "size": {"type": ["integer", "null"], "minimum": 0, "maximum": 9223372036854775807}, "tool": {"$ref": "#/$defs/short"},
+        "path": {"type": "string", "maxLength": 1000}, "outcome": {"enum": ["kept", "refused", "interrupted", "taken"], "description": "kept: sealed on the sensor. The content itself is never sent"},
+        "reason": {"$ref": "#/$defs/short"}
       }
     },
     "tunnel": {"type": "object", "additionalProperties": false, "required": ["destination"], "properties": {"destination": {"$ref": "#/$defs/short"}}},

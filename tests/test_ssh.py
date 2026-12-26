@@ -7,6 +7,7 @@ import subprocess
 import threading
 import time
 from dataclasses import replace
+from pathlib import Path
 
 import paramiko
 import pytest
@@ -217,8 +218,8 @@ def test_commands_piped_without_a_terminal(start):
     client.close()
 
 
-def test_no_relay_no_sftp(start):
-    server = start()
+def test_no_relay_and_no_sftp_when_captures_are_off(start):
+    server = start(capture_files=False)
     client = login(server)
     transport = client.get_transport()
     with pytest.raises(paramiko.ChannelException):
@@ -227,6 +228,9 @@ def test_no_relay_no_sftp(start):
         transport.request_port_forward("", 8080)
     with pytest.raises(paramiko.SSHException):
         client.open_sftp()
+    status, _, err = run(client, "scp -t /tmp")
+    assert status == 1 and b"Permission denied" in err
+    assert not Path(server.settings.quarantine_dir).exists()
     client.close()
     kinds = {(r["kind"], r["value"]) for r in server.store.rows("SELECT kind,value FROM events")}
     assert ("tunnel", "192.0.2.1:25") in kinds and ("subsystem", "sftp") in kinds

@@ -41,10 +41,13 @@ class NativeReader:
                 (cursor.get(table, 0), cursor.get("sessions", 0), limit),
             )
             for r in rows:
-                kind, data = build(r)
+                cursor[table] = r["id"]
+                built = build(r)
+                if built is None:
+                    continue
+                kind, data = built
                 ts = r["ts"] if "ts" in r else r["started"] + r["t"]
                 events.append(self.event({**r, "id": r["session_id"]}, ts, kind, data, f"{table}{r['id']}"))  # fmt: skip
-                cursor[table] = r["id"]
         events += self.director(cursor)
         ended = self.store.rows(
             "SELECT * FROM sessions WHERE ended>? AND rowid<=? AND sensor='local' ORDER BY ended LIMIT 200",
@@ -90,7 +93,13 @@ class NativeReader:
         return "lure", {"lure": cut(r["lure"], 60), "action": r["action"], "detail": cut(r["detail"])}  # fmt: skip
 
     @staticmethod
-    def _event_row(r: dict) -> tuple[str, dict]:
+    def _file(r: dict) -> tuple[str, dict]:
+        """What is known of a file, never its content."""
+        direction = "upload" if r["way"] == "in" else "read"
+        return "file", {"direction": direction, "name": cut(r["name"]), "path": cut(r["path"], 1000), "sha256": r["sha256"], "size": r["size"], "tool": r["via"], "outcome": r["state"], "reason": cut(r["reason"])}  # fmt: skip
+
+    @staticmethod
+    def _event_row(r: dict) -> tuple[str, dict] | None:
         kind, value, detail = r["kind"], r["value"], r["detail"]
         if kind == "tunnel":
             return "tunnel", {"destination": cut(value)}
@@ -100,6 +109,8 @@ class NativeReader:
             return "file", {"direction": "download", "url": cut(value, 4000), "tool": cut(detail)}
         if kind == "upload":
             return "file", {"direction": "upload", "sha256": cut(value)}
+        if kind != "execute":
+            return None  # a subsystem that was refused: nothing for the console
         return "file", {"direction": "execute", "name": cut(value), "url": cut(detail, 4000)}
 
     TABLES = {  # noqa: RUF012 - fixed table
@@ -109,5 +120,6 @@ class NativeReader:
         "frames": lambda r: ("output", {"t": max(0, r["t"]), "text": r["data"], "kind": r["kind"]}),
         "lure_uses": lambda r: NativeReader._lure(r),
         "events": lambda r: NativeReader._event_row(r),
+        "files": lambda r: NativeReader._file(r),
         "decisions": lambda r: ("decision", {"stage": r["stage"], "command": r["command"], "allowed": bool(r["allowed"]), "rule": r["rule"], "reason": r["reason"], "exit": r["exit"], "duration_ms": r["duration_ms"], "bytes": r["bytes"]}),
     }  # fmt: skip

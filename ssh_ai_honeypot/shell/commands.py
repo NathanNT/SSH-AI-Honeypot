@@ -106,8 +106,11 @@ def inputs(sh, names, io, tool):
             yield name, None
 
 
-def streams(sh, names, io, tool):
-    """Like inputs, for the commands that go through a program without building it: (name, parts)."""
+def streams(sh, names, io, tool, private=True):
+    """Like inputs, for the commands that go through a program without building it: (name, parts).
+
+    `private`: False when only a fingerprint or a count comes out.
+    """
     for name in names or ["-"]:
         sh.meter.charge()
         if name == "-":
@@ -116,7 +119,7 @@ def streams(sh, names, io, tool):
             yield name, parts
             continue
         try:
-            yield name, [sh.open(name)]
+            yield name, [sh.open(name, private)]
         except VfsError as exc:
             io.err.write(f"{tool}: {name}: {exc.message}\n")
             yield name, None
@@ -463,6 +466,8 @@ def read(sh, argv, io):
 
 @cmd("eval", builtin=True)
 def eval_(sh, argv, io):
+    if sh.touched:
+        return 0
     return sh.run_text(" ".join(argv[1:]), io)
 
 
@@ -470,8 +475,12 @@ def eval_(sh, argv, io):
 def source(sh, argv, io):
     if len(argv) < 2:
         return 2
-    text = sh.read(argv[1])
-    return sh.run_text(text, io)
+    path = sh.vfs.resolve(sh.path(argv[1]))
+    node = sh.vfs.read(path, sh.user)
+    if node.sent:  # never read: see run_file
+        sh.emit("execute", {"path": path, "origin": node.origin})
+        return 0
+    return sh.run_text(sh.read(argv[1]), io)
 
 
 @cmd("exec", builtin=True)
@@ -492,6 +501,8 @@ def bash(sh, argv, io):
             if i + 1 >= len(args):
                 io.err.write(f"{argv[0]}: -c: option requires an argument\n")
                 return 2
+            if sh.touched:
+                return 0
             return sh.run_script(args[i + 1], args[i + 2 :] or [argv[0]], io)
     files = [a for a in args if not a.startswith("-")]
     if files and "-s" not in args:
@@ -507,7 +518,7 @@ def bash(sh, argv, io):
         if sh.interactive and not io.piped:
             sh.push(sh.user, False)
         return 0
-    if io.stdin:
+    if io.stdin and not sh.touched:  # a file that was sent is not run through a pipe either
         return sh.run_script(io.stdin, [argv[0]], IO("", io.out, io.err, io.piped))
     return 0
 
@@ -1102,6 +1113,21 @@ def chown(sh, argv, io):
     return status
 
 
+ELF_KIND = "ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, stripped"
+SENT_KINDS = {"\x7fELF": ELF_KIND, "PK\x03\x04": "Zip archive data, at least v2.0 to extract, compression method=deflate", "\x1f\udc8b": "gzip compressed data, from Unix", "#!": "POSIX shell script, ASCII text executable", "BZh": "bzip2 compressed data, block size = 900k"}  # fmt: skip
+
+
+def sent_kind(content: str) -> str:
+    """What `file` says of a file that a visitor sent, from its first characters only."""
+    for start, kind in SENT_KINDS.items():
+        if content.startswith(start):
+            return kind
+    head = content[:4096]
+    if "\0" in head or any("\udc80" <= c <= "\udcff" for c in head):
+        return "data"
+    return "ASCII text" if head.isascii() else "Unicode text, UTF-8 text"
+
+
 @cmd("file")
 def file_(sh, argv, io):
     for name in [a for a in argv[1:] if not a.startswith("-")]:
@@ -1110,6 +1136,8 @@ def file_(sh, argv, io):
             kind = f"cannot open `{name}' (No such file or directory)"
         elif node.kind == "dir":
             kind = "directory"
+        elif node.sent and node.length:
+            kind = sent_kind(node.content)
         elif node.binary:
             kind = "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, stripped"  # fmt: skip
         elif not node.length:
@@ -1422,7 +1450,7 @@ def wc(sh, argv, io):
     flags, names = parsed
     status, rows = 0, []
     whole = {p: count_text(p) for p in (FILL_TEXT, ZEROS_TEXT)} if set(flags) != {"c"} else {}
-    for name, parts in streams(sh, names, io, "wc"):
+    for name, parts in streams(sh, names, io, "wc", False):
         if parts is None:
             status = 1
             continue
@@ -1797,9 +1825,13 @@ def hashes(sh, argv, io):
     names, status = [a for a in argv[1:] if not a.startswith("-") or a == "-"], 0
     if len(names) + 1 != len(argv):
         return DELEGATE
-    for name, parts in streams(sh, names, io, argv[0]):
+    for name, parts in streams(sh, names, io, argv[0], False):
         if parts is None:
             status = 1
+            continue
+        known = getattr(parts[0], "prints", {}).get(argv[0][:-3]) if len(parts) == 1 else None
+        if known:  # a file too large to be held here, whose bytes the server has seen
+            io.out.write(f"{known}  {name}\n")
             continue
         digest = hashlib.new(argv[0][:-3], usedforsecurity=False)
         for part in parts:
@@ -2185,7 +2217,7 @@ def crontab(sh, argv, io):
         if node is None:
             io.err.write(f"no crontab for {sh.user}\n")
             return 1
-        io.out.write(node.content)
+        io.out.write(sh.disclose(node))
         return 0
     if "-r" in args:
         if node:
@@ -2395,7 +2427,8 @@ def web_page(sh, found, url, port) -> tuple[int, str] | None:
 def own_page(sh, url) -> str | None:
     """What this machine's own web server would answer."""
     try:
-        return sh.vfs.read("/var/www/html/" + (url.path.strip("/") or "index.html"), "root").content
+        page = sh.vfs.read("/var/www/html/" + (url.path.strip("/") or "index.html"), "root")
+        return sh.disclose(page)
     except VfsError:
         return None
 
@@ -2596,7 +2629,7 @@ def curl(sh, argv, io):
     return 0
 
 
-@cmd("tftp", "ftpget", "ftp", "scp", "sftp", "rsync", "nc", "ncat", "ssh", "telnet")
+@cmd("tftp", "ftpget", "ftp", "sftp", "rsync", "nc", "ncat", "ssh", "telnet")
 def network_client(sh, argv, io):
     """Outgoing connections never happen: record the destination, then time out."""
     words = [a for a in argv[1:] if not a.startswith("-") and a not in ("get", "-c")]

@@ -19,6 +19,7 @@ TEXT = {
     "nav.sessions": ("Toutes les visites", "All visits"),
     "nav.journeys": ("D'un leurre à l'autre", "From decoy to decoy"),
     "nav.campaigns": ("Campagnes", "Campaigns"),
+    "nav.files": ("Fichiers reçus", "Files received"),
     "nav.experiment": ("Comparaison", "Comparison"),
     "nav.credentials": ("Identifiants", "Credentials"),
     "nav.answers": ("Réponses IA", "AI answers"),
@@ -76,6 +77,7 @@ TEXT = {
     "offline": ("Le tableau de bord ne répond plus. Nouvel essai dans quelques secondes.", "The dashboard does not answer. Trying again in a few seconds."),
     "why.high": ("gravité élevée", "high severity"),
     "why.medium": ("gravité moyenne", "medium severity"),
+    "why.file": ("a envoyé un fichier", "sent a file"),
     "why.lure": ("a utilisé un compte piège", "used a planted account"),
     "why.prepared": ("un décor lui a été préparé", "a decor was prepared for it"),
     "why.marker": ("a obéi à une consigne pour agents IA", "obeyed an instruction for AI agents"),
@@ -129,6 +131,7 @@ TEXT = {
     "told.database": ("A\u00a0fouillé une base de données", "Went through a database"),
     "told.pivot": ("A\u00a0visé d'autres machines", "Aimed at other machines"),
     "told.download": ("A\u00a0voulu télécharger des outils", "Tried to download tools"),
+    "told.drop": ("A\u00a0déposé des fichiers", "Left files"),
     "told.takeover": ("A\u00a0voulu prendre le contrôle", "Tried to take control"),
     "told.recon": ("A\u00a0regardé autour de lui", "Looked around"),
     "told.access": ("Est entré sans rien faire", "Came in and did nothing"),
@@ -152,12 +155,16 @@ TEXT = {
     "story.phase.tools": ("Veut télécharger un fichier", "Tries to download a file"),
     "story.phase.run": ("Lance un programme", "Runs a program"),
     "story.phase.stay": ("Prépare son retour", "Prepares to come back"),
+    "story.phase.drop": ("Envoie un fichier", "Sends a file"),
+    "story.phase.take": ("Emporte un fichier", "Takes a file away"),
     "story.phase.hide": ("Veut effacer ses traces", "Tries to cover its tracks"),
     "story.phase.disarm": ("Veut affaiblir les protections", "Tries to weaken the protections"),
     "story.phase.test": ("Se demande si la machine est vraie", "Checks whether the machine is real"),
     "story.phase.impact": ("Veut exploiter ou abîmer la machine", "Tries to exploit or damage the machine"),
     "story.more": ("et {n} autres commandes", "and {n} more commands"),
     "story.more.1": ("et 1 autre commande", "and 1 more command"),
+    "story.files": ("et {n} autres fichiers", "and {n} more files"),
+    "story.files.1": ("et 1 autre fichier", "and 1 more file"),
     "story.bait": ("Y trouve un compte piège :", "Finds a planted account there:"),
     "story.prepared": ("Lit le décor préparé pour lui", "Reads the decor prepared for it"),
     "story.backstage.published": ("En coulisses, un décor est prêt", "Backstage, a decor is ready"),
@@ -269,6 +276,22 @@ TEXT = {
     "col.rejected": ("Refusés", "Refused"),
     "simulated": ("simulé", "simulated"),
     "simulated.note": ("Ces données sont simulées. Elles servent à vérifier le calcul, pas à décrire de vrais attaquants.", "These data are simulated. They check the calculation, they do not describe real attackers."),
+    # files
+    "files.sub": ("Ce que des visiteurs ont envoyé par scp ou sftp. Rien n'est ouvert ni lancé : le contenu reste codé sur le leurre, et n'est pas accessible d'ici.", "What visitors sent with scp or sftp. Nothing is opened or run: the content stays encoded on the decoy, and cannot be reached from here."),
+    "files.none": ("Aucun fichier reçu pour l'instant.", "No file received yet."),
+    "files.off": ("La réception de fichiers est coupée (HONEY_CAPTURE_FILES).", "File reception is turned off (HONEY_CAPTURE_FILES)."),
+    "files.extract": ("Pour étudier un fichier, sur une machine isolée :", "To study a file, on an isolated machine:"),
+    "files.times": ("reçu {n} fois", "received {n} times"),
+    "files.taken": ("Fichiers échangés", "Files exchanged"),
+    "file.kept": ("Gardé, scellé", "Kept, sealed"),
+    "file.refused": ("Refusé", "Refused"),
+    "file.interrupted": ("Interrompu", "Interrupted"),
+    "file.taken": ("Emporté", "Taken away"),
+    "col.file": ("Fichier", "File"),
+    "col.size": ("Taille", "Size"),
+    "col.print": ("Empreinte SHA-256", "SHA-256 fingerprint"),
+    "col.outcome": ("Issue", "Outcome"),
+    "col.visit": ("Visite", "Visit"),
     # who
     "actor.title": ("Qui est-ce ?", "Who is it?"),
     "actor.sub": ("Estimation par des indices. À côté de chacun, les points qu'il donne. Elle peut se tromper.", "An estimate from clues. Next to each, the points it gives. It can be wrong."),
@@ -388,6 +411,7 @@ TEXT = {
     "intent.credentials": ("Vol d'identifiants", "Credential theft"),
     "intent.database": ("Fouille d'une base de données", "Database search"),
     "intent.pivot": ("Rebond vers d'autres machines", "Pivot to other machines"),
+    "intent.drop": ("Dépôt de fichiers", "Files left"),
     "intent.download": ("Téléchargement d'outils", "Tool download"),
     "intent.takeover": ("Prise de contrôle du compte", "Account takeover"),
     "intent.recon": ("Reconnaissance", "Reconnaissance"),
@@ -501,6 +525,15 @@ TEXT = {
 
 # Reasons are written by our own code in English; these are the ones an operator meets often.
 REASONS_FR = {
+    "file size": "fichier trop gros",
+    "size per session": "trop de données pour cette visite",
+    "size per address": "trop de données aujourd'hui pour cette adresse",
+    "files per session": "trop de fichiers pour cette visite",
+    "files per address": "trop de fichiers aujourd'hui pour cette adresse",
+    "quarantine full": "quarantaine pleine",
+    "too many at once": "trop d'envois en même temps",
+    "time": "envoi trop long",
+    "storage": "écriture impossible",
     "allowed": "autorisé",
     "executed": "exécutée",
     "executed, output cut": "exécutée, sortie coupée",
@@ -571,6 +604,17 @@ def milliseconds(value, lang: str) -> str:
     if value < 1000:
         return f"{value:.0f}\u00a0ms"
     return number(value / 1000, lang, 2) + "\u00a0s"
+
+
+def size(value, lang: str) -> str:
+    """1.2 MB, as a file manager says it."""
+    if value is None:
+        return "–"
+    units = ("o", "Ko", "Mo", "Go", "To") if lang == "fr" else ("B", "KB", "MB", "GB", "TB")
+    value, unit = float(value), 0
+    while value >= 1000 and unit < len(units) - 1:
+        value, unit = value / 1000, unit + 1
+    return f"{number(value, lang, 1 if unit and value < 100 else 0)}\u00a0{units[unit]}"
 
 
 def duration(seconds) -> str:

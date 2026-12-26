@@ -25,7 +25,7 @@ import sys, threading
 from ssh_ai_honeypot.config import Settings
 from ssh_ai_honeypot.server import HoneypotServer
 folder = sys.argv[1]
-server = HoneypotServer(Settings(port=0, db_path=folder + "/h.db", hostkey_dir=folder + "/keys", max_sleep=float(sys.argv[2]),
+server = HoneypotServer(Settings(port=0, db_path=folder + "/h.db", hostkey_dir=folder + "/keys", quarantine_dir=folder + "/quarantine", max_sleep=float(sys.argv[2]),
     rate_max_commands=100000, max_connections_per_ip=40, access_after_attempts=1))
 server.auth_delay = 0
 import os

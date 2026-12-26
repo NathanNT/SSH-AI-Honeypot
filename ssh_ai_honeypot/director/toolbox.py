@@ -111,6 +111,8 @@ class Toolbox:
     def read_session(self) -> dict:
         """What the visitor typed and saw. The address is left out: the director has no use for it."""
         sid = self.run["session_id"]
+        if self.store.one("SELECT 1 AS x FROM sessions WHERE id=? AND private=1", (sid,)):
+            raise Refused("this session can no longer be read")  # it shows a file that was sent
         rows = self.store.rows("SELECT line,output,status FROM (SELECT * FROM commands WHERE session_id=? ORDER BY id DESC LIMIT 40) ORDER BY id", (sid,))  # fmt: skip
         session = (
             self.store.one("SELECT ip,username,started FROM sessions WHERE id=?", (sid,)) or {}

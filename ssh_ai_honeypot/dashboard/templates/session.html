@@ -25,7 +25,7 @@
   <div>
     <h3>{{ t('story.' + c.key) }}</h3>
     {% set note = story_note(c, t) %}{% if note %}<p class="dim">{% if c.link %}<a href="/director/{{ c.link }}">{{ note }}</a>{% else %}{{ note }}{% if c.user %} <code class="typed">{{ (c.user | visible)[:60] }}</code>{% endif %}{% endif %}</p>{% endif %}
-    {% for x in c.lines %}{% if frames %}<button class="line typed" type="button" data-at="{{ x.at }}" data-until="{{ x.until }}"{% if s.ended and x.at == opening %} data-open{% endif %}>{{ x.text | visible }}</button>{% else %}<code class="line typed">{{ x.text | visible }}</code>{% endif %}{% endfor %}
+    {% for x in c.lines %}{% if frames and not x.file %}<button class="line typed" type="button" data-at="{{ x.at }}" data-until="{{ x.until }}"{% if s.ended and x.at == opening %} data-open{% endif %}>{{ x.text | visible }}</button>{% else %}<code class="line typed">{{ x.text | visible }}</code>{% endif %}{% endfor %}
   </div>
 </li>
 {% endfor %}
@@ -99,6 +99,7 @@
 {% endfor %}
 </ol>
 {% else %}<p class="empty">{{ t('session.nocommands') }}</p>{% endif %}{% endset %}{{ fold(t('session.commands'), num(r.commands | length), body) }}
+{% if r.files %}{% set body %}{{ m.file_table(r.files, t, bytes, why, false) }}{% endset %}{{ fold(t('files.taken'), num(r.files | length), body) }}{% endif %}
 {% set body %}<p class="note">{{ t('session.defang') }}</p>
 <div class="scroll"><table class="rows stack">
 <thead><tr><th>{{ t('col.type') }}</th><th>{{ t('col.value') }}</th><th>{{ t('col.note') }}</th></tr></thead>

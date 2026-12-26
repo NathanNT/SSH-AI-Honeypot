@@ -19,6 +19,7 @@ def settings(tmp_path) -> Settings:
         port=0,
         db_path=str(tmp_path / "honeypot.db"),
         hostkey_dir=str(tmp_path / "keys"),
+        quarantine_dir=str(tmp_path / "quarantine"),
         max_sleep=0.2,
     )
 

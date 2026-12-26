@@ -66,7 +66,7 @@ def candidate(store: Store, settings: Settings, memo: dict[str, int] | None = No
     best, memo = None, {} if memo is None else memo
     if len(memo) > 1000:
         memo.clear()
-    for s in store.rows("SELECT id,unit FROM sessions WHERE unit IS NOT NULL AND ended IS NULL AND sensor='local' AND demo=0 ORDER BY started DESC LIMIT 50"):  # fmt: skip
+    for s in store.rows("SELECT id,unit FROM sessions WHERE unit IS NOT NULL AND ended IS NULL AND sensor='local' AND demo=0 AND private=0 ORDER BY started DESC LIMIT 50"):  # fmt: skip
         last = store.one("SELECT COALESCE(MAX(after),-1) AS n FROM director_runs WHERE session_id=?", (s["id"],))["n"]  # fmt: skip
         count = store.one("SELECT COUNT(*) AS n FROM commands WHERE session_id=?", (s["id"],))["n"]
         if count < NEW_COMMANDS or last >= 0 and count - last < NEW_COMMANDS:

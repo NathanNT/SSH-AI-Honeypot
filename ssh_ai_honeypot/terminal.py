@@ -14,6 +14,7 @@ WRITE_TIMEOUT = 10
 MAX_UPLOAD = 64 * 1024 * 1024
 MAX_PENDING = 256 * 1024
 MAX_STDIN = 256 * 1024
+TURN = 0.2  # seconds
 WORK_SHARE = 0.1  # seconds of editing between two reports
 
 
@@ -70,7 +71,8 @@ class Terminal:
         self.channel, self.recorder, self.pty = channel, recorder, pty
         self.idle, self.deadline = idle, deadline
         self.pending = bytearray()
-        self.eof = False
+        self.quiet = 0.0  # since when a transfer sends nothing
+        self.eof = self.raw = False  # raw: this channel carries a file transfer
         self.captured: list[str] = []
         self.captured_size = 0
         self.skip_lf = False
@@ -183,6 +185,37 @@ class Terminal:
         if size:
             self.on_upload(digest.hexdigest(), size)
         return data.decode("utf-8", "surrogateescape")
+
+    def take(self) -> bytes | None:
+        """The next bytes of a file transfer, as they came. b"" at the end, None when it is too early.
+
+        Waits by short turns: the caller also has to notice that the process it works for is gone.
+        """
+        now, self.raw = time.time(), True
+        if not self.pending and not self.eof:
+            self.quiet = self.quiet or now
+            if now > self.deadline or now - self.quiet > self.idle:
+                raise IdleTimeout
+            self.channel.settimeout(TURN)
+            try:
+                data = self.channel.recv(128 * 1024)
+            except TimeoutError:
+                return None
+            except (OSError, EOFError) as exc:
+                raise Disconnected from exc
+            self.eof, self.quiet = not data, 0.0
+            return data
+        data = bytes(self.pending)
+        self.pending.clear()
+        return data
+
+    def give(self, data: bytes) -> None:
+        self.raw = True
+        try:
+            self.channel.settimeout(WRITE_TIMEOUT)
+            self.channel.sendall(data)
+        except (OSError, EOFError) as exc:
+            raise Disconnected from exc
 
     def read_raw_line(self) -> str | None:
         """One line from a client without a terminal (piped commands)."""

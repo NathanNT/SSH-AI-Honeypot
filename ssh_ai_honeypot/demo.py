@@ -6,6 +6,7 @@ output is produced by the real emulator; the "model" figures are invented and ma
 
 from __future__ import annotations
 
+import hashlib
 import random
 import time
 
@@ -95,7 +96,39 @@ def seed_all(store: Store, settings: Settings, count: int = 60) -> int:
     world = World(seed_text)
     total += rehearse(store, settings, seed_text)
     total += Simulator(store, world, seed=7).population(scripts=34, humans=10, agents=9, journeys=4)
-    return total + simulate(settings, store, visitors=120)
+    return total + simulate(settings, store, visitors=120) + seed_files(store)
+
+
+SENT = [
+    # hours ago, address, account, way in, [(path, size, what became of it, why)], commands typed next
+    (2.4, "198.51.100.61", "root", "sftp", [("/tmp/.X11-unix/kworkerds", 2_487_312, "kept", None)], ["chmod +x /tmp/.X11-unix/kworkerds", "/tmp/.X11-unix/kworkerds"]),
+    (9.1, "203.0.113.45", "root", "scp", [("/root/.ssh/authorized_keys", 571, "kept", None)], []),
+    (20.6, "192.0.2.187", "deploy", "sftp", [("/tmp/up/run.sh", 1_204, "kept", None), ("/tmp/up/kworkerds", 2_487_312, "kept", None), ("/tmp/up/rootfs.tar", 48_300_000, "refused", "file size")], ["sha256sum /tmp/up/*"]),
+    (47.0, "198.51.100.14", "root", "scp", [("/usr/local/bin/update-check", 655_360, "interrupted", None)], []),
+]  # fmt: skip
+
+
+def seed_files(store: Store) -> int:
+    """Visitors who send files. Only invented descriptions: there is no content anywhere."""
+    for n, (hours, ip, user, via, files, lines) in enumerate(SENT):
+        start = time.time() - hours * 3600
+        sid = hashlib.sha256(f"files{n}{ip}".encode()).hexdigest()[:16]
+        client, hassh = CLIENTS[2 if via == "scp" else 0]
+        store.open_session(sid, ip, 40000 + n, None, started=start, demo=1)
+        store.update_session(sid, client=client, hassh=hassh, username=user, mode=via)
+        store.add_auth(sid, "password", user, PASSWORDS[n], None, True, start + 0.9)
+        clock = start + 2
+        for path, size, state, why in files:
+            print_ = hashlib.sha256(path.rsplit("/", 1)[-1].encode()).hexdigest()
+            clock += 0.8 + size / 2_000_000
+            store.add_file(sid, "in", via, path, size if state != "interrupted" else size // 3, print_ if state == "kept" else None, state, why, clock)  # fmt: skip
+        for line in lines:
+            clock += 1.7
+            store.add_command(sid, "exec", line, 0, "local", 4, "", clock)
+            if line.startswith("/tmp"):
+                store.add_event(sid, "execute", line, "upload:", clock)
+        store.update_session(sid, ended=clock + 1.1, end_reason="closed")
+    return len(SENT)
 
 
 def play(store, persona, rng, sid, user, ip, script, clock, start, live, day) -> float:

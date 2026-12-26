@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .config import Settings
 from .limits import ip_unit
+from .sanitize import clean_name
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(
@@ -52,6 +53,13 @@ CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   ts REAL NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, detail TEXT);
 CREATE INDEX IF NOT EXISTS events_session ON events(session_id);
+CREATE TABLE IF NOT EXISTS files(
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  ts REAL NOT NULL, way TEXT NOT NULL, via TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL,
+  size INTEGER, sha256 TEXT, state TEXT NOT NULL, reason TEXT);
+CREATE INDEX IF NOT EXISTS files_session ON files(session_id);
+CREATE INDEX IF NOT EXISTS files_ts ON files(ts);
+CREATE INDEX IF NOT EXISTS files_sha256 ON files(sha256);
 CREATE TABLE IF NOT EXISTS decisions(
   id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   ts REAL NOT NULL, stage TEXT NOT NULL, command TEXT NOT NULL, allowed INTEGER NOT NULL,
@@ -66,6 +74,7 @@ CREATE TABLE IF NOT EXISTS ai_cache(
 CREATE TABLE IF NOT EXISTS sensors(
   name TEXT PRIMARY KEY, secret TEXT NOT NULL, created REAL NOT NULL, last_seen REAL,
   received INTEGER NOT NULL DEFAULT 0, rejected INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS alerts_sent(key TEXT PRIMARY KEY, ts REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS seen_events(id TEXT PRIMARY KEY, ts REAL NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS lure_uses(
   id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -110,6 +119,7 @@ ADDED = {
         "host": "TEXT",
         "arm": "TEXT",
         "unit": "TEXT",  # the visitor, for the director: a key that dies with the exposed process
+        "private": "INTEGER NOT NULL DEFAULT 0",  # showed the content of a file it sent: see mark_private
         "label": "TEXT",  # true nature of a simulated session, for measuring errors
     }
 }
@@ -126,7 +136,7 @@ def clip(value, limit: int = MAX_FIELD):
 
 
 # Tables that a forwarder reads by row number (sensors/native.py).
-FOLLOWED = ("sessions", "auth", "commands", "answers", "frames", "lure_uses", "events", "decisions", "director_actions")  # fmt: skip
+FOLLOWED = ("sessions", "auth", "commands", "answers", "frames", "lure_uses", "events", "files", "decisions", "director_actions")  # fmt: skip
 
 
 class Store:
@@ -191,6 +201,16 @@ class Store:
                 self.db.commit()
             finally:
                 self.grouped -= 1
+
+    @contextmanager
+    def exclusive(self):
+        """Nobody else writes meanwhile, in any process."""
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+            finally:
+                self.db.commit()
 
     def rows(self, sql: str, args=()) -> list[dict]:
         with self.lock:
@@ -312,6 +332,17 @@ class Store:
             (sid, ts or time.time(), kind, clip(value, 1000), clip(detail)),
         )
 
+    def add_file(self, sid, way, via, path, size, sha256, state, reason=None, ts=None) -> int:
+        """A file that a visitor sent (`way` in) or took (out): what is known of it, never its content."""
+        return self.write(
+            "INSERT INTO files(session_id,ts,way,via,name,path,size,sha256,state,reason) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (sid, ts or time.time(), way, via, clean_name(path), clip(path, 1000), None if size is None else min(size, 2**63 - 1), sha256, state, clip(reason, 100)),
+        )  # fmt: skip
+
+    def mark_private(self, sid) -> None:
+        """From now on, no model, VM or agent reads this session: it may quote a file that was sent."""
+        self.write("UPDATE sessions SET private=1 WHERE id=?", (sid,))
+
     def add_decision(self, sid, stage, command, allowed, rule, reason, exit=None, duration_ms=None, bytes=None, ts=None):  # fmt: skip
         self.write(
             "INSERT INTO decisions(session_id,ts,stage,command,allowed,rule,reason,exit,duration_ms,bytes) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -423,7 +454,8 @@ class Store:
             count = self.db.execute(
                 "DELETE FROM sessions WHERE ip IN (?,?,?)", (ip, "::ffff:" + ip, self.ip(ip))
             ).rowcount
-            self.db.execute("DELETE FROM spend WHERE scope=?", (self.ip_scope(ip_unit(ip)),))
+            scope = self.ip_scope(ip_unit(ip))
+            self.db.execute("DELETE FROM spend WHERE scope IN (?,?,?)", (scope, scope + ":bytes", scope + ":files"))  # fmt: skip
             self.db.execute("DELETE FROM ai_cache")  # answers may quote what the visitor typed
             self._erased()
             self.db.commit()

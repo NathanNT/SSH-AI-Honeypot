@@ -193,6 +193,8 @@ table { border-collapse: collapse; }
 .rows td.main-cell:first-child { white-space: nowrap; }
 .rows tr > :last-child { padding-right: 0; }
 .rows .day th { padding: var(--s5) 0 var(--s2); font-size: 14px; font-weight: 500; color: var(--ink); }
+.files td { overflow-wrap: anywhere; }
+.files .print { width: 19rem; }
 .visits td { vertical-align: middle; }
 .beat-cell { width: 18%; }
 .n, .rows .n { text-align: right; white-space: nowrap; }

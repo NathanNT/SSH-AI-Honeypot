@@ -236,6 +236,10 @@ class Shell:
     line_no: int = 1
     current: str = ""  # the line being run, which `history` shows too
     meter: Meter = field(default_factory=Meter)
+    raw: object | None = None  # the bytes of the channel, for a file transfer: see transfer.py
+    touched: bool = False  # this line read a file that the visitor had sent
+    # Told when it does: from then on, nothing of the session goes to a model.
+    private: Callable[[], None] = lambda: None
     # Told the processor time of each line, and whether to wait now if it was too much.
     pace: Callable[[float, bool], None] = lambda seconds, wait: None
 
@@ -354,11 +358,16 @@ class Shell:
             return content.text(MAX_BINARY)
         return content
 
-    def open(self, name: str) -> str | Blob:
-        """The content of a file. A program is not built: the command goes through it piece by piece."""
+    def open(self, name: str, private: bool = True) -> str | Blob:
+        """The content of a file. A program is not built: the command goes through it piece by piece.
+
+        `private`: the content may be shown. False for a fingerprint or a count.
+        """
         path = self.vfs.resolve(self.path(name))
         node = self.vfs.read(path, self.user)
         self.meter.charge(0 if node.binary else len(node.content))
+        if private:
+            self.disclose(node)
         dynamic = self.persona.dynamic_file(path)
         if dynamic is not None:
             return dynamic
@@ -368,6 +377,13 @@ class Shell:
             return "\0" * 65536
         if node.binary:
             return blob_of(path, node)
+        return node.content
+
+    def disclose(self, node) -> str:
+        """The content of a file, about to be used or shown. Every command that reads one comes here."""
+        if node.sent and not self.touched:
+            self.touched = True
+            self.private()
         return node.content
 
     def which(self, name: str) -> str | None:
@@ -399,7 +415,7 @@ class Shell:
 
     def run_line(self, text: str, io: IO) -> int:
         """Run one line typed by the visitor. May raise Incomplete, ExitShell or Interrupted."""
-        self.steps = 0
+        self.steps, self.touched = 0, False
         before, active.meter = getattr(active, "meter", None), self.meter
         self.meter.renew()
         screen = io.err
@@ -524,7 +540,9 @@ class Shell:
                     self.emit("url", {"url": target.replace("/dev/", "", 1), "tool": "bash"})
                     raise VfsError("Connection refused")
                 elif r.op in ("<", "<>"):
-                    new.stdin, new.tty_in = self.read(target), False
+                    found = self.open(target)
+                    # A program is not built: whoever reads the input goes through it by pieces.
+                    new.stdin, new.tty_in = [found] if isinstance(found, Blob) else found, False
                 elif r.op in (">&", "<&") and (target.isdigit() or target == "-"):
                     sink = Buffer(0) if target == "-" else {"1": new.out, "2": new.err}.get(target)
                     if sink is None:
@@ -668,7 +686,7 @@ class Shell:
             self.nested -= 1
 
     def start(self, argv: list[str], io: IO, line: str, simple: bool) -> int:
-        from . import database  # noqa: F401 - registers its commands
+        from . import database, transfer  # noqa: F401 - register their commands
         from .commands import BUILTINS, COMMANDS
 
         self.tick()
@@ -743,8 +761,15 @@ class Shell:
         return self.run_file(node, argv, io)
 
     def run_file(self, node, argv: list[str], io: IO) -> int:
-        """Attacker files: text scripts go through this same emulator, the rest does nothing."""
-        if node.binary or node.origin.startswith("url:") or node.content.startswith("\x7fELF"):
+        """Attacker files: what they typed goes through this same emulator, the rest does nothing.
+
+        A file that was sent is never read here, whatever it holds: running it is a fiction.
+        """
+        if (
+            node.binary
+            or node.origin.startswith(("url:", "upload:"))
+            or node.content.startswith("\x7fELF")
+        ):
             self.sleep(0.4)
             return 0
         return self.run_script(node.content, argv, io)
