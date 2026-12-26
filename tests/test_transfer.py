@@ -120,6 +120,26 @@ def test_pieces_out_of_order_and_written_twice(start):
     client.close()
 
 
+def test_a_file_written_with_a_gap(start):
+    """What was never written reads as zeros, and counts as if it had been sent."""
+    server = start(capture_file_mb=1, capture_session_mb=1)
+    client = login(server)
+    sftp = client.open_sftp()
+    for size in (100, 600_000):  # shown whole, and too large for the invented disk
+        data = b"start" + bytes(size) + b"end"
+        with sftp.open("/tmp/gap", "wb") as f:
+            f.write(b"start")
+            f.seek(5 + size)
+            f.write(b"end")
+        assert run(client, "sha256sum /tmp/gap")[1].split()[0].decode() == digest(data)
+        assert content(server, digest(data)) == data
+    with pytest.raises(OSError), sftp.open("/tmp/more", "wb") as f:
+        f.seek(600_000)
+        f.write(b"x")
+    assert rows(server, "state='refused'")[0]["reason"] == "size per session"
+    client.close()
+
+
 def test_a_file_changed_and_not_replaced(start):
     server = start()
     client = login(server)

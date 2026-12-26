@@ -80,6 +80,8 @@ class Arriving:
         return not self.failed
 
     def write(self, at: int, data: bytes) -> bool:
+        if not data:  # changes nothing, even past the end
+            return not self.failed
         if self.before:
             before, self.before = self.before, b""
             if not self.write(0, before):

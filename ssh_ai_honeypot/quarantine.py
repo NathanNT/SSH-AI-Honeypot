@@ -299,12 +299,16 @@ class Intake:
     def chunk(self, number: int, at: int, data: bytes) -> None:
         """Bytes at a place of the file, which may come in any order."""
         part, q, s = self.part(number), self.quarantine, self.quarantine.settings
-        grows = max(0, at + len(data) - part.size)
+        gap = max(0, at - part.size) if data else 0  # never written: zeros, as on a real disk
+        grows = max(0, at + len(data) - part.size) if data else 0
+        cost = max(
+            len(data), grows
+        )  # what is sent counts, even twice at the same place, and so does a gap
         with q.lock:
             day = q.day(self.unit)
-            part.sent += len(data)
-            self.tally.bytes += len(data)  # what is sent counts, even twice at the same place
-            day[1] += len(data)
+            part.sent += cost
+            self.tally.bytes += cost
+            day[1] += cost
             why = (
                 "file size" if at + len(data) > s.capture_file_mb * MB
                 else "size per session" if self.tally.bytes > s.capture_session_mb * MB
@@ -317,7 +321,10 @@ class Intake:
                 part.size += grows
         if not why:
             try:
-                part.handle.seek(HEAD + at)
+                part.handle.seek(HEAD + at - gap)
+                for start in range(at - gap, at, PIECE):
+                    zeros = bytes(min(PIECE, at - start))
+                    part.handle.write(stream(part.key, part.counter, start, zeros))
                 part.handle.write(stream(part.key, part.counter, at, data))
             except OSError:
                 why = "storage"
