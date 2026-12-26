@@ -113,9 +113,13 @@ services:
       HONEY_DB_PATH: /data/honeypot.db
       HONEY_HOSTKEY_DIR: /data/hostkeys
       HONEY_WORLD_HOST: web01
+      HONEY_CAPTURE_FILES: ${HONEY_CAPTURE_FILES:-1}
+      HONEY_CAPTURE_MAX_FILE_MB: ${HONEY_CAPTURE_MAX_FILE_MB:-10}
+      HONEY_CAPTURE_MAX_TOTAL_MB: ${HONEY_CAPTURE_MAX_TOTAL_MB:-1024}
+      HONEY_QUARANTINE_DIR: /quarantine
     networks: [public]
     ports: ["${HONEY_PUBLISH:-127.0.0.1}:${HONEY_PORT:-2222}:2222"]
-    volumes: ["native:/data"]
+    volumes: ["native:/data", "quarantine:/quarantine"]
 
   collector:
     <<: *ours
@@ -145,6 +149,27 @@ services:
       HONEY_DASH_PASSWORD_HASH: ${HONEY_DASH_PASSWORD_HASH:?ssh-ai-honeypot hash-password}
       HONEY_DASH_LANG: ${HONEY_DASH_LANG:-fr}
     ports: ["127.0.0.1:${HONEY_DASH_PORT:-8787}:8787"]
+    volumes: ["console:/data"]
+
+  # Messages to Discord or Telegram, for all the decoys. It reads the console's database, has a way out,
+  # and shares no network with anything: docker compose ... --profile alerts up -d
+  alerts:
+    <<: *ours
+    profiles: [alerts]
+    command: alerts run
+    networks: [messages]
+    environment:
+      HONEY_DB_PATH: /data/console.db
+      HONEY_RETENTION_DAYS: ${HONEY_RETENTION_DAYS:-30}
+      HONEY_STORE_PASSWORDS: ${HONEY_STORE_PASSWORDS:-clear}
+      HONEY_ANONYMIZE_IP: ${HONEY_ANONYMIZE_IP:-0}
+      HONEY_ALERTS_DISCORD_WEBHOOK: ${HONEY_ALERTS_DISCORD_WEBHOOK:-}
+      HONEY_ALERTS_TELEGRAM_TOKEN: ${HONEY_ALERTS_TELEGRAM_TOKEN:-}
+      HONEY_ALERTS_TELEGRAM_CHAT: ${HONEY_ALERTS_TELEGRAM_CHAT:-}
+      HONEY_ALERTS_ON: ${HONEY_ALERTS_ON:-file,person,lure,long}
+      HONEY_ALERTS_LONG_MINUTES: ${HONEY_ALERTS_LONG_MINUTES:-10}
+      HONEY_ALERTS_PER_HOUR: ${HONEY_ALERTS_PER_HOUR:-6}
+      HONEY_ALERTS_LANG: ${HONEY_ALERTS_LANG:-fr}
     volumes: ["console:/data"]
 
   forward-files01:
@@ -198,9 +223,10 @@ services:
 networks:
   public: {}
   desk: {}
+  messages: {}
   console: {internal: true}
   decoys:
     internal: true
     ipam: {config: [{subnet: 172.31.250.0/24}]}
 
-volumes: {cowrie: {}, beelzebub: {}, native: {}, console: {}, cursors: {}}
+volumes: {cowrie: {}, beelzebub: {}, native: {}, quarantine: {}, console: {}, cursors: {}}

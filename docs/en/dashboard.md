@@ -15,7 +15,7 @@ Each one answers a question.
 | Entry | Question | Content |
 |---|---|---|
 | Watch | Is somebody here? What should I look at? | the visitors inside, with the end of their screen; the visits of the last 24 hours that stand out, and why |
-| Visits | Who was it, and what did they want? | every visit, with its rhythm; moves from decoy to decoy; campaigns |
+| Visits | Who was it, and what did they want? | every visit, with its rhythm; moves from decoy to decoy; campaigns; files received |
 | Trends | What keeps coming back? | activity, origins, commands, credentials tried, comparison of models |
 | Decoy | Is the decoy well? | things to check, spending, AI answers, VM pass-through, [backstage](director.md), data and erasure |
 
@@ -37,7 +37,7 @@ The watch page chooses by fixed rules, without a model. A visit appears there fr
 
 | Sign | Points |
 |---|---|
-| high severity, planted account used, decor prepared for it, instruction for AI agents obeyed | 3 |
+| high severity, file sent, planted account used, decor prepared for it, instruction for AI agents obeyed | 3 |
 | medium severity, probably an AI agent | 2 |
 | probably a person, longer than ten minutes | 1 |
 
@@ -48,6 +48,9 @@ Beyond 1,000 visits with commands in a day, the oldest are not examined, and the
 
 The page of a session tells the visit: the arrival, what the visitor did in order, what the director prepared for them, then
 the departure. Pick a command: the screen goes back to that moment. A session in progress grows by itself.
+
+*Files received* lists what visitors sent, with its fingerprint and what became of it, never its content: see
+[files received](captures.md).
 
 The titles of the story come from the most telling command of each step. They describe what it tries to do, not whether it
 worked. The evidence, below, gives every command with its output.
@@ -76,6 +79,7 @@ the model figures.
 | From decoy to decoy | [computer](../images/journeys-desktop.jpg) | [phone](../images/journeys-mobile.jpg) |
 | Campaigns | [computer](../images/campaigns-desktop.jpg) | [phone](../images/campaigns-mobile.jpg) |
 | A campaign | [computer](../images/campaign-desktop.jpg) | [phone](../images/campaign-mobile.jpg) |
+| Files received | [computer](../images/files-desktop.jpg) | [phone](../images/files-mobile.jpg) |
 | Trends | [computer](../images/trends-desktop.jpg) | [phone](../images/trends-mobile.jpg) |
 | Credentials | [computer](../images/credentials-desktop.jpg) | [phone](../images/credentials-mobile.jpg) |
 | Comparison | [computer](../images/comparison-desktop.jpg) | [phone](../images/comparison-mobile.jpg) |
@@ -87,7 +91,7 @@ the model figures.
 | A stopped version | [computer](../images/stopped-desktop.jpg) | [phone](../images/stopped-mobile.jpg) |
 | Data | [computer](../images/data-desktop.jpg) | [phone](../images/data-mobile.jpg) |
 
-Light theme: [watch](../images/overview-light.jpg), [a session](../images/session-light.jpg).
+In English: [files received](../images/files-english.jpg). Light theme: [watch](../images/overview-light.jpg), [a session](../images/session-light.jpg).
 
 ## Session report
 

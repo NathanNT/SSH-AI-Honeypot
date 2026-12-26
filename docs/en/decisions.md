@@ -17,6 +17,10 @@
 | Refuse to start if isolation is not proven | A warning in a log goes unread. |
 | Report by fixed rules, without a model | Repeatable, free, and out of the visitor's reach. |
 | Visitors' lines in separate processes | Limits checked inside the program were got around at each review; the system can end a process, not a thread. |
+| Files received: encoded on disk, never opened | A sample cannot be run by mistake, and an antivirus does not remove it. |
+| A full quarantine refuses new files | Dropping the oldest would let an intruder erase what others left. |
+| Alerts from a process of their own | The exposed server holds no secret of yours for them, and never waits. |
+| No link to an online antivirus in the dashboard | No page points outside. The fingerprint can be copied. |
 | SQLite, two processes | Enough for this traffic; the dashboard is not in the exposed process. |
 | No online location service | Visitors' addresses stay with you. |
 | JSON log files removed | Two copies would have made erasure unreliable. `report --format json` and the database replace them. |
@@ -45,8 +49,14 @@ accepted but empty. `vi`, `top` and other full-screen programs are not interacti
 `case`, functions or `[[ ]]`, handed to the model as a whole. Wrong arithmetic gives 0 instead of an error, `reboot` in a
 pipe lets the rest of the line run first, and a line that costs too much ends sooner than on a real machine.
 
-**What is not recorded.** Files sent with `scp` or `sftp`: both are refused, and only the attempt is noted.
-For a file piped through `cat >`, the fingerprint (SHA-256) and size are recorded, not the content.
+**What is not recorded.** The content of a file piped through `cat >`: only its fingerprint (SHA-256) and size. Files sent
+with `scp` or `sftp` are [kept in quarantine](captures.md), except past the limits, when the transfer stops halfway, or
+with `HONEY_CAPTURE_FILES=0`: only the attempt is noted then. Walking through folders with `sftp` leaves no trace,
+apart from the files taken away.
+
+**What file transfers can give away.** A file of more than 256 KB shows its real beginning, then filler, although its
+size and its fingerprint are right. A script that was sent does nothing when it is run. The invented disk of a
+visitor holds 4 MB.
 
 **What the caps do not cover.** They rely on published prices, entered by hand on 25 December 2026. Set a
 limit at the provider as well.

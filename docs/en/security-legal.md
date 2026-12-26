@@ -6,7 +6,7 @@
 
 - [ ] The machine holds nothing else: no personal file, no key, no access to another system.
 - [ ] It cannot reach your home or company network. Check it from the machine itself.
-- [ ] Outgoing traffic is limited to the model provider, DNS and updates.
+- [ ] Outgoing traffic is limited to the model provider, DNS, updates, and `discord.com` or `api.telegram.org` if you want alerts.
 - [ ] Your own SSH access uses another port, keys only, restricted to your address.
 - [ ] The honeypot runs without root rights, or in the supplied container.
 - [ ] The dashboard is reachable only through a tunnel.
@@ -27,6 +27,20 @@
   something new: expect that more remains. The last change, which runs visitors' lines in separate processes,
   has automated tests but no independent review. On Windows, a worker taken over is less confined than on Linux: see
   [what a costly line can do](architecture.md#what-a-costly-line-can-do). That is not a professional audit.
+
+## Files sent by intruders
+
+The decoy [keeps what visitors send](captures.md), encoded, in `HONEY_QUARANTINE_DIR`. Nothing opens it, but you hold it.
+
+- **It may be malware.** Extract a file only on an isolated machine, never on yours, and delete it afterwards. Holding or
+  passing on attack tools without a legitimate reason is an offence in several countries, France included
+  (article 323-3-1 of the criminal code).
+- **It may be illegal to hold**, such as images of abuse. Do not open, copy or share it. Stop, and report it: see below.
+- **It may be somebody's data**, stolen elsewhere. The retention period and `forget` apply to it as to the rest.
+- **It takes space.** The limits hold for the quarantine alone: give it its own volume.
+- Exclude `HONEY_QUARANTINE_DIR` from synchronised folders and from backups you do not control.
+
+If you do not want this, set `HONEY_CAPTURE_FILES=0`.
 
 ## Threat model of the director
 
@@ -50,7 +64,7 @@ worked around by a determined writer. The session sent to the provider may hold 
 
 ## What the program guarantees by construction
 
-Commands act on memory only. No download, no relay, no interpreter. These properties have automated tests,
+Commands act on memory only. No download, no relay, no interpreter. A file that was sent is sealed and never read. These properties have automated tests,
 including one that forbids any network access during `wget`, `curl` and the like.
 
 ## Personal data (GDPR)
@@ -67,6 +81,7 @@ personal or household activity, but a server open to the whole Internet hardly f
 | Rights | `ssh-ai-honeypot forget <ip>` erases an address, in the file as well (overwritten data). With truncated addresses, it erases the whole network. With several decoys, [each one keeps its own data](platform.md#personal-data-on-each-decoy): erase there too. Your backups remain your responsibility. |
 | Record | Add the honeypot to your record of processing activities (article 30). |
 | Processor | A model provider receives the commands typed, files present and recent output. The visitor's address is replaced before sending, but a command may itself contain personal data. Check the contract, retention and transfers outside the EU. A local model avoids the question. |
+| Alerts | Discord or Telegram receive the address of the visitor and the names of the files sent. `HONEY_ANONYMIZE_IP=1` truncates the address. |
 | Security | Database readable by its owner only, private dashboard. Encrypt the disk. |
 
 The program asks OpenAI and Google not to keep requests (`store: false`). Each provider may still keep them

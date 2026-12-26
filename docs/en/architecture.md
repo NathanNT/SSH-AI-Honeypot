@@ -26,6 +26,8 @@ flowchart LR
 | `persona.py`, `vfs.py` | the invented machine: facts and files |
 | `shell/` | grammar, interpreter, local commands |
 | `workers.py`, `shell/worker.py` | the processes where visitors' lines run: places, watchdog, exchange |
+| `shell/transfer.py`, `quarantine.py` | `scp` and `sftp`, read in the confined process; the sealed files, written by the server |
+| `alerts.py` | messages to Discord and Telegram, from a process of their own |
 | `wire.py`, `confine.py` | the format of that exchange, and the limits set by the system |
 | `ai/providers.py` | four streaming protocols: OpenAI Responses, Anthropic Messages, Google Interactions, OpenAI-compatible chat |
 | `ai/prompt.py`, `ai/guard.py` | what the model receives, and the filter on what it returns |
@@ -112,6 +114,10 @@ A worker costs about 10 MB and 40 ms on Linux, 20 MB and 0.3 s on Windows, measu
 ready. Copies of a warm process (`fork`) cost less, 3 MB and 4 ms, but exist only on Linux and need one more process to
 make them safely.
 
+A file transfer is a long line made of small ones: each piece has its own budget and counts for the visitor. The worker
+reads the protocol and tells the server which bytes belong to which file; the server checks the limits and writes them
+[sealed](captures.md). When the worker or the visitor goes away, the server drops what was unfinished.
+
 What this does not cover: the SSH protocol, line editing and the calls to the models stay in the server, bounded by
 the program alone. The commands that [the director](director.md) tries on a copy of the decor run in its own process,
 without a worker.
@@ -120,5 +126,5 @@ without a worker.
 
 One SQLite file in WAL mode, written by the honeypot and read by the dashboard. Tables: `sessions`,
 `auth`, `commands`, `answers`, `frames` (replay), `events` (addresses, tunnels, persistence),
-`decisions` (VM), `spend`, `ai_cache`, `meta`, and `director_*` (runs, actions, versions, what was seen, requests for
+`files` (what was sent or taken, without the content), `decisions` (VM), `spend`, `ai_cache`, `alerts_sent`, `meta`, and `director_*` (runs, actions, versions, what was seen, requests for
 the VM). Deleting a session deletes everything attached to it.

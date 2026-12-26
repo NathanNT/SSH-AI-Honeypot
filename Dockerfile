@@ -9,10 +9,10 @@ COPY pyproject.toml README.md ./
 COPY ssh_ai_honeypot ./ssh_ai_honeypot
 RUN pip install --no-cache-dir ".[geoip,intel,director]" \
     && useradd --system --uid 10001 --no-create-home honeypot \
-    && install -d -o honeypot -g honeypot -m 0700 /data
+    && install -d -o honeypot -g honeypot -m 0700 /data /quarantine
 
 USER honeypot
-ENV HONEY_DB_PATH=/data/honeypot.db HONEY_HOSTKEY_DIR=/data/hostkeys
+ENV HONEY_DB_PATH=/data/honeypot.db HONEY_HOSTKEY_DIR=/data/hostkeys HONEY_QUARANTINE_DIR=/quarantine
 VOLUME /data
 EXPOSE 2222
 ENTRYPOINT ["ssh-ai-honeypot"]

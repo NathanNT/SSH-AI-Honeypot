@@ -48,6 +48,9 @@ Les conteneurs tournent avec un utilisateur sans privilège, un système en lect
 capacité. L'image ne contient ni fichier `.env` ni clé. Le conteneur du tableau de bord ne reçoit pas
 les clés des fournisseurs.
 
+Les fichiers envoyés par les visiteurs vont dans un volume à part, `quarantine`, que le tableau de bord ne voit pas. Les
+alertes tournent dans leur propre conteneur, lancé avec `docker compose --profile alerts up -d`.
+
 ## Commandes
 
 | Commande | Usage |
@@ -63,6 +66,8 @@ les clés des fournisseurs.
 | `forget <ip>` | effacer toutes les sessions d'une adresse, dans cette base seulement |
 | `clean-logs <dossier>` | effacer une adresse (`--ip`) ou les vieilles lignes (`--days`) des journaux de Cowrie et Beelzebub |
 | `purge` | appliquer la durée de conservation maintenant |
+| `files list` | lister les fichiers envoyés par les visiteurs (`extract <SHA-256> --to <fichier>` : voir [fichiers reçus](captures.md)) |
+| `alerts run` | envoyer des alertes sur Discord ou Telegram (`test` : un message d'essai) |
 | `collect` | recevoir les événements des capteurs distants |
 | `forward` | envoyer les événements de ce capteur |
 | `sensor add <nom>` | déclarer un capteur (`list`, `disable`) |
@@ -77,7 +82,8 @@ Tout écoute sur localhost par défaut. Avant de changer cela, lisez les
 
 1. Utilisez une machine qui ne contient rien d'autre, sur un réseau qui ne peut pas joindre le vôtre.
 2. Déplacez votre propre serveur SSH sur un autre port, réservé à votre adresse.
-3. N'autorisez le trafic sortant que vers votre fournisseur de modèle.
+3. N'autorisez le trafic sortant que vers votre fournisseur de modèle, et vers Discord ou Telegram si vous utilisez les
+   [alertes](captures.md#alertes).
 4. Renvoyez le port 22 vers le port 2222 du leurre par une règle de pare-feu, pour qu'il ne tourne jamais
    en root. Par exemple, avec nftables :
    `nft add rule ip nat prerouting tcp dport 22 redirect to :2222`

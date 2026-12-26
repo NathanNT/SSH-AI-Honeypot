@@ -56,6 +56,33 @@ le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérif
 | `HONEY_ANONYMIZE_IP` | `0` | 1 ne garde que le réseau de l'adresse (/24, ou /48 en IPv6) |
 | `HONEY_GEOIP_DB` | – | Base de localisation (`.mmdb`), lue sur place |
 
+## Fichiers envoyés par les visiteurs
+
+| Variable | Défaut | Effet |
+|---|---|---|
+| `HONEY_CAPTURE_FILES` | `1` | 1 accepte les fichiers envoyés par `scp` et `sftp`, voir [fichiers reçus](captures.md). 0 les refuse tous |
+| `HONEY_QUARANTINE_DIR` | `data/quarantine` | Dossier des fichiers scellés, hors des dossiers synchronisés |
+| `HONEY_CAPTURE_MAX_FILE_MB` | `10` | Plus gros fichier, en Mo |
+| `HONEY_CAPTURE_MAX_SESSION_MB` | `50` | Données acceptées pour une session, en Mo |
+| `HONEY_CAPTURE_MAX_SESSION_FILES` | `50` | Fichiers acceptés pour une session |
+| `HONEY_CAPTURE_MAX_IP_MB_PER_DAY` | `100` | Données acceptées pour une adresse sur un jour, en Mo |
+| `HONEY_CAPTURE_MAX_IP_FILES_PER_DAY` | `200` | Fichiers acceptés pour une adresse sur un jour |
+| `HONEY_CAPTURE_MAX_TOTAL_MB` | `1024` | Taille de toute la quarantaine, en Mo. Au-delà, les nouveaux fichiers sont refusés |
+| `HONEY_CAPTURE_MAX_TOTAL_FILES` | `5000` | Nombre de fichiers dans la quarantaine |
+| `HONEY_CAPTURE_MAX_SECONDS` | `300` | Durée maximale de l'envoi d'un fichier, en secondes |
+
+## Alertes
+
+| Variable | Défaut | Effet |
+|---|---|---|
+| `HONEY_ALERTS_DISCORD_WEBHOOK` | – | Adresse d'un webhook Discord. Un secret. Lue par `alerts run` seulement, voir [alertes](captures.md#alertes) |
+| `HONEY_ALERTS_TELEGRAM_TOKEN` | – | Jeton d'un bot Telegram. Un secret |
+| `HONEY_ALERTS_TELEGRAM_CHAT` | – | Conversation où écrit le bot : un numéro, ou `@canal` |
+| `HONEY_ALERTS_ON` | `file,person,lure,long` | Ce qui mérite un message : `file` (fichier), `person` (vraie personne), `lure` (compte piège), `long` (visite longue) |
+| `HONEY_ALERTS_LONG_MINUTES` | `10` | Minutes au bout desquelles une visite est longue |
+| `HONEY_ALERTS_PER_HOUR` | `6` | Messages par heure au plus ; le reste est regroupé |
+| `HONEY_ALERTS_LANG` | `fr` | `fr` ou `en` |
+
 ## Réponses de l'IA
 
 | Variable | Défaut | Effet |

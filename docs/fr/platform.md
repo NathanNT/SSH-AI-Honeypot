@@ -65,10 +65,13 @@ ajoutez-le au service dans `deploy/docker-compose.yml`.
 
 | Réglage | Services | Pour |
 |---|---|---|
-| `HONEY_WORLD_SEED`, `HONEY_RETENTION_DAYS`, `HONEY_STORE_PASSWORDS`, `HONEY_ANONYMIZE_IP` | `web01-ssh`, `director`, `collector`, `dashboard` | même entreprise, mêmes règles pour les données personnelles |
+| `HONEY_WORLD_SEED` | `web01-ssh`, `director`, `collector`, `dashboard` | même entreprise partout |
+| `HONEY_RETENTION_DAYS`, `HONEY_STORE_PASSWORDS`, `HONEY_ANONYMIZE_IP` | `web01-ssh`, `director`, `collector`, `dashboard`, `alerts` | mêmes règles pour les données personnelles |
 | `HONEY_WORLD_AGENT_MARKER` | `web01-ssh`, `director` | `files01` le reçoit par `world render` |
 | `HONEY_AI_MODELS`, `HONEY_EXPERIMENT`, `HONEY_BUDGET_GLOBAL_USD_PER_DAY`, `HONEY_BUDGET_GLOBAL_USD_PER_MONTH`, `HONEY_BUDGET_IP_USD_PER_DAY` | `web01-ssh` | les modèles qui répondent, et leurs plafonds |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY` | `web01-ssh` | clés de ces modèles |
+| `HONEY_CAPTURE_FILES`, `HONEY_CAPTURE_MAX_FILE_MB`, `HONEY_CAPTURE_MAX_TOTAL_MB` | `web01-ssh` | [fichiers envoyés par les visiteurs](captures.md) ; les autres limites gardent leur valeur par défaut |
+| `HONEY_ALERTS_DISCORD_WEBHOOK`, `HONEY_ALERTS_TELEGRAM_TOKEN`, `HONEY_ALERTS_TELEGRAM_CHAT`, `HONEY_ALERTS_ON`, `HONEY_ALERTS_LONG_MINUTES`, `HONEY_ALERTS_PER_HOUR`, `HONEY_ALERTS_LANG` | `alerts` | [messages](captures.md#alertes) sur tous les leurres, lancés avec `--profile alerts` |
 | `HONEY_AI_PRICES` | `web01-ssh`, `director`, `director-relay` | prix absents du catalogue |
 | `HONEY_DASH_USER`, `HONEY_DASH_PASSWORD_HASH`, `HONEY_DASH_LANG` | `dashboard` | accès au tableau de bord |
 | `HONEY_DIRECTOR` | `web01-ssh`, `director`, `director-relay` | [le directeur](director.md) |
@@ -87,7 +90,7 @@ La console reçoit une copie. Chaque leurre garde la sienne, et **effacer sur la
 | Où | Ce qui est gardé | Réglages des mots de passe et adresses | Conservation |
 |---|---|---|---|
 | console (`collector`, `dashboard`) | tout ce qui est reçu | suivis | automatique |
-| `web01-ssh` | sessions, mots de passe, relecture, préparations du directeur | suivis | automatique |
+| `web01-ssh` | sessions, mots de passe, relecture, préparations du directeur, fichiers reçus, scellés dans le volume `quarantine` | suivis | automatique |
 | `files01` (Cowrie) | journaux, enregistrements de terminal, fichiers envoyés par les visiteurs | **non suivis** : mots de passe en clair, adresses entières | **aucune** : voir plus bas |
 | `web01-http` (Beelzebub) | journal des requêtes | **non suivis** | **aucune** : voir plus bas |
 | sortie des conteneurs (`docker compose logs`) | adresses, et mots de passe pour Cowrie | **non suivis** | 30 Mo par service, disparaît avec le conteneur |
@@ -111,7 +114,8 @@ dc exec collector ssh-ai-honeypot forget 203.0.113.9
 
 La ligne `clean` retire des journaux des deux moteurs les lignes de cette adresse et de ses sessions, ainsi que les
 enregistrements de terminal. Un enregistrement partagé avec un autre visiteur reste : Cowrie les nomme d'après leur contenu. `--force-recreate` supprime la sortie des conteneurs. Les fichiers que le visiteur a envoyés à Cowrie
-sont gardés sous le nom de leur empreinte, sans adresse : supprimez-les du volume `cowrie` s'il le faut.
+sont gardés sous le nom de leur empreinte, sans adresse : supprimez-les du volume `cowrie` s'il le faut. Ceux envoyés à
+`web01-ssh` partent avec `forget`.
 
 Sur une autre machine, faites de même là-bas : `ssh-ai-honeypot forget` à côté de notre moteur, et
 `ssh-ai-honeypot clean-logs <dossier> --ip <adresse>` à côté de Cowrie ou Beelzebub, arrêté.
@@ -150,6 +154,7 @@ flowchart LR
   end
   K --> D[(Base)]
   D --> W[Tableau de bord, localhost]
+  D --> A[Alertes, en option] -.-> T[Discord, Telegram]
 ```
 
 Cowrie télécharge les fichiers que demandent les attaquants quand il le peut. Ici, il ne le peut pas : son

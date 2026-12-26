@@ -47,6 +47,9 @@ docker compose up -d
 The containers run as an unprivileged user, with a read-only system and no capability. The image holds
 no `.env` file and no key. The dashboard container does not receive the provider keys.
 
+Files sent by visitors go to a volume of their own, `quarantine`, that the dashboard does not see. Alerts run in a container
+of their own, started with `docker compose --profile alerts up -d`.
+
 ## Commands
 
 | Command | Use |
@@ -62,6 +65,8 @@ no `.env` file and no key. The dashboard container does not receive the provider
 | `forget <ip>` | erase every session of an address, in this database only |
 | `clean-logs <folder>` | erase an address (`--ip`) or old lines (`--days`) from Cowrie's and Beelzebub's logs |
 | `purge` | apply the retention period now |
+| `files list` | list the files that visitors sent (`extract <SHA-256> --to <file>`: see [files received](captures.md)) |
+| `alerts run` | send alerts to Discord or Telegram (`test`: one test message) |
 | `collect` | receive the events of remote sensors |
 | `forward` | send this sensor's events |
 | `sensor add <name>` | declare a sensor (`list`, `disable`) |
@@ -76,7 +81,7 @@ Everything listens on localhost by default. Before changing that, read
 
 1. Use a machine that holds nothing else, on a network that cannot reach yours.
 2. Move your own SSH server to another port and restrict it to your address.
-3. Allow outgoing traffic only to your model provider.
+3. Allow outgoing traffic only to your model provider, and to Discord or Telegram if you use [alerts](captures.md#alerts).
 4. Send port 22 to the honeypot's port 2222 with a firewall rule, so that it never runs as root. For
    example, with nftables:
    `nft add rule ip nat prerouting tcp dport 22 redirect to :2222`

@@ -16,10 +16,12 @@ quelques mots de passe, répond à leurs commandes et enregistre tout pour que v
 - **Le modèle de votre choix.** OpenAI, Anthropic, Google, hébergeurs rapides (Groq, Cerebras...) ou
   serveur local. Plafonds de dépense fermes par adresse, par jour et par mois.
 - **Rien ne s'exécute vraiment.** Les commandes agissent sur une machine en mémoire. Les téléchargements
-  sont notés, jamais effectués. Un passage vers une VM jetable existe en option, désactivé par défaut,
+  sont notés, jamais effectués. Les fichiers envoyés par `scp` ou `sftp` sont gardés scellés, pour que vous puissiez
+  les étudier : rien ne les ouvre ni ne les lance. Un passage vers une VM jetable existe en option, désactivé par défaut,
   derrière une politique fixe.
 - **Tableau de bord privé.** Sessions en direct, relecture du terminal, identifiants, carte, coûts, et un
   rapport par session : intention, techniques MITRE ATT&CK, indicateurs de compromission.
+- **Alertes.** En option : quelques messages sur Discord ou Telegram, quand un fichier arrive ou qu'une visite mérite un regard.
 - **Plusieurs leurres, une seule histoire.** Des leurres SSH, Telnet et web partagent une entreprise fictive. Les
   comptes pièges trouvés sur l'un fonctionnent sur un autre : on peut suivre le parcours d'un visiteur. Telnet et
   web s'appuient sur [Cowrie](https://github.com/cowrie/cowrie) et
@@ -67,6 +69,7 @@ avant de rendre le leurre accessible depuis Internet.
 | [Plusieurs leurres, une console](docs/fr/platform.md) | [Several decoys, one console](docs/en/platform.md) |
 | [Le directeur](docs/fr/director.md) | [The director](docs/en/director.md) |
 | [Attaquants et comparaisons](docs/fr/attackers.md) | [Attackers and experiments](docs/en/attackers.md) |
+| [Fichiers reçus et alertes](docs/fr/captures.md) | [Files received and alerts](docs/en/captures.md) |
 | [Tableau de bord](docs/fr/dashboard.md) | [Dashboard](docs/en/dashboard.md) |
 | [Sécurité et droit](docs/fr/security-legal.md) | [Security and legal notes](docs/en/security-legal.md) |
 | [Réutilisation et crédits](docs/fr/reuse.md) | [Reuse and credits](docs/en/reuse.md) |

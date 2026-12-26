@@ -26,6 +26,8 @@ flowchart LR
 | `persona.py`, `vfs.py` | la machine inventée : ses caractéristiques et ses fichiers |
 | `shell/` | grammaire, interpréteur, commandes locales |
 | `workers.py`, `shell/worker.py` | les processus où s'exécutent les lignes des visiteurs : places, surveillance, échange |
+| `shell/transfer.py`, `quarantine.py` | `scp` et `sftp`, lus dans le processus enfermé ; les fichiers scellés, écrits par le serveur |
+| `alerts.py` | les messages vers Discord et Telegram, depuis leur propre processus |
 | `wire.py`, `confine.py` | le format de cet échange, et les limites posées par le système |
 | `ai/providers.py` | quatre protocoles au fil de l'eau : OpenAI Responses, Anthropic Messages, Google Interactions, chat compatible OpenAI |
 | `ai/prompt.py`, `ai/guard.py` | ce que reçoit le modèle, et le filtre sur ce qu'il renvoie |
@@ -115,6 +117,10 @@ Un exécutant coûte environ 10 Mo et 40 ms sous Linux, 20 Mo et 0,3 s sous Wind
 sont toujours prêts. Des copies d'un processus déjà lancé (`fork`) coûtent moins, 3 Mo et 4 ms, mais n'existent que sous
 Linux et demandent un processus de plus pour être faites sans danger.
 
+Un transfert de fichier est une longue ligne faite de petites : chaque morceau a son budget et compte pour le visiteur.
+L'exécutant lit le protocole et dit au serveur quels octets vont dans quel fichier ; le serveur vérifie les limites et les
+écrit [scellés](captures.md). Quand l'exécutant ou le visiteur disparaît, le serveur jette ce qui n'était pas fini.
+
 Ce que cela ne couvre pas : le protocole SSH, l'édition de ligne et les appels aux modèles restent dans le serveur,
 bornés par le programme seul. Les commandes que [le directeur](director.md) essaie sur une copie du décor s'exécutent
 dans son propre processus, sans exécutant.
@@ -123,5 +129,5 @@ dans son propre processus, sans exécutant.
 
 Un fichier SQLite en mode WAL, écrit par le leurre et lu par le tableau de bord. Tables : `sessions`,
 `auth`, `commands`, `answers`, `frames` (relecture), `events` (adresses, tunnels, persistance),
-`decisions` (VM), `spend`, `ai_cache`, `meta`, et `director_*` (préparations, actions, versions, ce qui a été vu,
+`files` (ce qui a été envoyé ou emporté, sans le contenu), `decisions` (VM), `spend`, `ai_cache`, `alerts_sent`, `meta`, et `director_*` (préparations, actions, versions, ce qui a été vu,
 demandes pour la VM). Supprimer une session supprime tout ce qui s'y rattache.

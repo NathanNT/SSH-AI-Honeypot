@@ -56,6 +56,33 @@ message; run `ssh-ai-honeypot check-config` to check.
 | `HONEY_ANONYMIZE_IP` | `0` | 1 stores only the network of the address (/24, or /48 in IPv6) |
 | `HONEY_GEOIP_DB` | – | Location database (`.mmdb`), read locally |
 
+## Files sent by visitors
+
+| Variable | Default | Effect |
+|---|---|---|
+| `HONEY_CAPTURE_FILES` | `1` | 1 accepts files sent with `scp` and `sftp`, see [files received](captures.md). 0 refuses them all |
+| `HONEY_QUARANTINE_DIR` | `data/quarantine` | Folder of the sealed files, away from synchronised folders |
+| `HONEY_CAPTURE_MAX_FILE_MB` | `10` | Largest file, in MB |
+| `HONEY_CAPTURE_MAX_SESSION_MB` | `50` | Most data for one session, in MB |
+| `HONEY_CAPTURE_MAX_SESSION_FILES` | `50` | Most files for one session |
+| `HONEY_CAPTURE_MAX_IP_MB_PER_DAY` | `100` | Most data for one address in a day, in MB |
+| `HONEY_CAPTURE_MAX_IP_FILES_PER_DAY` | `200` | Most files for one address in a day |
+| `HONEY_CAPTURE_MAX_TOTAL_MB` | `1024` | Size of the whole quarantine, in MB. Beyond it, new files are refused |
+| `HONEY_CAPTURE_MAX_TOTAL_FILES` | `5000` | Number of files in the quarantine |
+| `HONEY_CAPTURE_MAX_SECONDS` | `300` | Longest transfer of one file, in seconds |
+
+## Alerts
+
+| Variable | Default | Effect |
+|---|---|---|
+| `HONEY_ALERTS_DISCORD_WEBHOOK` | – | Address of a Discord webhook. A secret. Read by `alerts run` only, see [alerts](captures.md#alerts) |
+| `HONEY_ALERTS_TELEGRAM_TOKEN` | – | Token of a Telegram bot. A secret |
+| `HONEY_ALERTS_TELEGRAM_CHAT` | – | Conversation where the bot writes: a number, or `@channel` |
+| `HONEY_ALERTS_ON` | `file,person,lure,long` | What deserves a message: `file`, `person`, `lure`, `long` |
+| `HONEY_ALERTS_LONG_MINUTES` | `10` | Minutes after which a visit is long |
+| `HONEY_ALERTS_PER_HOUR` | `6` | Most messages in an hour; the rest is grouped |
+| `HONEY_ALERTS_LANG` | `fr` | `fr` or `en` |
+
 ## AI answers
 
 | Variable | Default | Effect |

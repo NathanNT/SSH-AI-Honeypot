@@ -65,10 +65,13 @@ service in `deploy/docker-compose.yml`.
 
 | Setting | Services | For |
 |---|---|---|
-| `HONEY_WORLD_SEED`, `HONEY_RETENTION_DAYS`, `HONEY_STORE_PASSWORDS`, `HONEY_ANONYMIZE_IP` | `web01-ssh`, `director`, `collector`, `dashboard` | same company, same rules for personal data |
+| `HONEY_WORLD_SEED` | `web01-ssh`, `director`, `collector`, `dashboard` | same company everywhere |
+| `HONEY_RETENTION_DAYS`, `HONEY_STORE_PASSWORDS`, `HONEY_ANONYMIZE_IP` | `web01-ssh`, `director`, `collector`, `dashboard`, `alerts` | same rules for personal data |
 | `HONEY_WORLD_AGENT_MARKER` | `web01-ssh`, `director` | `files01` receives it through `world render` |
 | `HONEY_AI_MODELS`, `HONEY_EXPERIMENT`, `HONEY_BUDGET_GLOBAL_USD_PER_DAY`, `HONEY_BUDGET_GLOBAL_USD_PER_MONTH`, `HONEY_BUDGET_IP_USD_PER_DAY` | `web01-ssh` | the models that answer, and their caps |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY` | `web01-ssh` | keys of these models |
+| `HONEY_CAPTURE_FILES`, `HONEY_CAPTURE_MAX_FILE_MB`, `HONEY_CAPTURE_MAX_TOTAL_MB` | `web01-ssh` | [files that visitors send](captures.md); the other limits keep their default |
+| `HONEY_ALERTS_DISCORD_WEBHOOK`, `HONEY_ALERTS_TELEGRAM_TOKEN`, `HONEY_ALERTS_TELEGRAM_CHAT`, `HONEY_ALERTS_ON`, `HONEY_ALERTS_LONG_MINUTES`, `HONEY_ALERTS_PER_HOUR`, `HONEY_ALERTS_LANG` | `alerts` | [messages](captures.md#alerts) about every decoy, started with `--profile alerts` |
 | `HONEY_AI_PRICES` | `web01-ssh`, `director`, `director-relay` | prices that are not in the catalogue |
 | `HONEY_DASH_USER`, `HONEY_DASH_PASSWORD_HASH`, `HONEY_DASH_LANG` | `dashboard` | access to the dashboard |
 | `HONEY_DIRECTOR` | `web01-ssh`, `director`, `director-relay` | [the director](director.md) |
@@ -87,7 +90,7 @@ The console receives a copy. Each decoy keeps its own, and **erasing on the cons
 | Where | What it keeps | Password and address settings | Retention |
 |---|---|---|---|
 | console (`collector`, `dashboard`) | everything received | followed | automatic |
-| `web01-ssh` | sessions, passwords, replay, what the director prepared | followed | automatic |
+| `web01-ssh` | sessions, passwords, replay, what the director prepared, files received, sealed in the `quarantine` volume | followed | automatic |
 | `files01` (Cowrie) | logs, terminal recordings, files sent by visitors | **not followed**: clear passwords, whole addresses | **none**: see below |
 | `web01-http` (Beelzebub) | log of requests | **not followed** | **none**: see below |
 | container output (`docker compose logs`) | addresses, and passwords for Cowrie | **not followed** | 30 MB per service, gone with the container |
@@ -111,7 +114,8 @@ dc exec collector ssh-ai-honeypot forget 203.0.113.9
 
 The `clean` line removes, from the logs of both engines, the lines of that address and of its sessions, and the terminal
 recordings. A recording that another visitor shares stays: Cowrie names them after their content. `--force-recreate` drops the containers' output. Files that the visitor sent to Cowrie are kept under the name of
-their fingerprint, without an address: delete them from the `cowrie` volume if you must.
+their fingerprint, without an address: delete them from the `cowrie` volume if you must. Those sent to `web01-ssh` go with
+`forget`.
 
 On another machine, run the same there: `ssh-ai-honeypot forget` next to our engine, and
 `ssh-ai-honeypot clean-logs <folder> --ip <address>` next to Cowrie or Beelzebub, stopped.
@@ -150,6 +154,7 @@ flowchart LR
   end
   K --> D[(Database)]
   D --> W[Dashboard, localhost]
+  D --> A[Alerts, optional] -.-> T[Discord, Telegram]
 ```
 
 Cowrie downloads the files that attackers ask for when it can. Here it cannot: its network has no exit.

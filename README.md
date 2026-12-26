@@ -14,9 +14,11 @@ passwords, answers their commands, and records everything for you to study.
 - **Any model.** OpenAI, Anthropic, Google, fast hosts (Groq, Cerebras...) or a local server.
   Hard spending caps per address, per day and per month.
 - **Nothing runs for real.** Commands act on an in-memory machine. Downloads are recorded, never made.
+  Files sent with `scp` or `sftp` are kept sealed, for you to study: nothing opens or runs them.
   An optional pass-through to a disposable VM exists, off by default, behind a fixed policy.
 - **Private dashboard.** Live sessions, terminal replay, credentials, map, costs, and a report per
   session: intent, MITRE ATT&CK techniques, indicators of compromise.
+- **Alerts.** Optional: a few messages to Discord or Telegram, when a file arrives or a visit deserves a look.
 - **Several decoys, one story.** SSH, Telnet and web decoys share a fictional company. Decoy accounts found on
   one work on another, so a visitor's path can be followed. Telnet and web rely on
   [Cowrie](https://github.com/cowrie/cowrie) and [Beelzebub](https://github.com/beelzebub-labs/beelzebub).
@@ -63,6 +65,7 @@ before making the honeypot reachable from the Internet.
 | [Several decoys, one console](docs/en/platform.md) | [Plusieurs leurres, une console](docs/fr/platform.md) |
 | [The director](docs/en/director.md) | [Le directeur](docs/fr/director.md) |
 | [Attackers and experiments](docs/en/attackers.md) | [Attaquants et comparaisons](docs/fr/attackers.md) |
+| [Files received and alerts](docs/en/captures.md) | [Fichiers reçus et alertes](docs/fr/captures.md) |
 | [Dashboard](docs/en/dashboard.md) | [Tableau de bord](docs/fr/dashboard.md) |
 | [Security and legal notes](docs/en/security-legal.md) | [Sécurité et droit](docs/fr/security-legal.md) |
 | [Reuse and credits](docs/en/reuse.md) | [Réutilisation et crédits](docs/fr/reuse.md) |

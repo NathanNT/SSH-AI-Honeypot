@@ -15,7 +15,7 @@ Chacune répond à une question.
 | Entrée | Question | Contenu |
 |---|---|---|
 | Veille | Quelqu'un est-il là ? Que faut-il regarder ? | les visiteurs présents, avec la fin de leur écran ; les visites des dernières 24 heures qui sortent de l'ordinaire, et pourquoi |
-| Visites | Qui était-ce, et que voulait-il ? | toutes les visites, avec leur rythme ; les passages d'un leurre à l'autre ; les campagnes |
+| Visites | Qui était-ce, et que voulait-il ? | toutes les visites, avec leur rythme ; les passages d'un leurre à l'autre ; les campagnes ; les fichiers reçus |
 | Tendances | Que voit-on revenir ? | activité, provenance, commandes, identifiants essayés, comparaison de modèles |
 | Leurre | Le leurre va-t-il bien ? | points à voir, dépense, réponses IA, passages en VM, [coulisses](director.md), données et effacement |
 
@@ -38,7 +38,7 @@ La veille choisit par des règles fixes, sans modèle. Une visite y apparaît d�
 
 | Signe | Points |
 |---|---|
-| gravité élevée, compte piège utilisé, décor préparé pour elle, consigne pour agents IA suivie | 3 |
+| gravité élevée, fichier envoyé, compte piège utilisé, décor préparé pour elle, consigne pour agents IA suivie | 3 |
 | gravité moyenne, probablement un agent IA | 2 |
 | probablement un humain, plus de dix minutes | 1 |
 
@@ -50,6 +50,9 @@ la page le dit.
 
 La page d'une session raconte la visite : l'arrivée, ce que le visiteur a fait dans l'ordre, ce que le directeur a préparé
 pour lui, puis son départ. Choisissez une commande : l'écran revient à ce moment. Une session en cours s'allonge toute seule.
+
+*Fichiers reçus* liste ce que les visiteurs ont envoyé, avec son empreinte et ce qu'il en est advenu, jamais son contenu :
+voir [fichiers reçus](captures.md).
 
 Les titres du récit viennent de la commande la plus parlante de chaque étape. Ils décrivent ce qu'elle cherche à faire, pas
 si elle a réussi. Les pièces, dessous, donnent chaque commande avec sa sortie.
@@ -79,6 +82,7 @@ les chiffres des modèles aussi.
 | D'un leurre à l'autre | [ordinateur](../images/journeys-desktop.jpg) | [téléphone](../images/journeys-mobile.jpg) |
 | Campagnes | [ordinateur](../images/campaigns-desktop.jpg) | [téléphone](../images/campaigns-mobile.jpg) |
 | Une campagne | [ordinateur](../images/campaign-desktop.jpg) | [téléphone](../images/campaign-mobile.jpg) |
+| Fichiers reçus | [ordinateur](../images/files-desktop.jpg) | [téléphone](../images/files-mobile.jpg) |
 | Tendances | [ordinateur](../images/trends-desktop.jpg) | [téléphone](../images/trends-mobile.jpg) |
 | Identifiants | [ordinateur](../images/credentials-desktop.jpg) | [téléphone](../images/credentials-mobile.jpg) |
 | Comparaison | [ordinateur](../images/comparison-desktop.jpg) | [téléphone](../images/comparison-mobile.jpg) |
@@ -90,7 +94,7 @@ les chiffres des modèles aussi.
 | Une version arrêtée | [ordinateur](../images/stopped-desktop.jpg) | [téléphone](../images/stopped-mobile.jpg) |
 | Données | [ordinateur](../images/data-desktop.jpg) | [téléphone](../images/data-mobile.jpg) |
 
-Thème clair : [veille](../images/overview-light.jpg), [une session](../images/session-light.jpg).
+En anglais : [fichiers reçus](../images/files-english.jpg). Thème clair : [veille](../images/overview-light.jpg), [une session](../images/session-light.jpg).
 
 ## Rapport de session
 

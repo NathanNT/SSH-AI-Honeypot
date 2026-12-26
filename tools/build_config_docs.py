@@ -164,6 +164,95 @@ G = [
         ],
     ),
     (
+        "Files sent by visitors",
+        "Fichiers envoyés par les visiteurs",
+        [
+            (
+                "HONEY_CAPTURE_FILES",
+                "1 accepts files sent with `scp` and `sftp`, see [files received](captures.md). 0 refuses them all",
+                "1 accepte les fichiers envoyés par `scp` et `sftp`, voir [fichiers reçus](captures.md). 0 les refuse tous",
+            ),
+            (
+                "HONEY_QUARANTINE_DIR",
+                "Folder of the sealed files, away from synchronised folders",
+                "Dossier des fichiers scellés, hors des dossiers synchronisés",
+            ),
+            ("HONEY_CAPTURE_MAX_FILE_MB", "Largest file, in MB", "Plus gros fichier, en Mo"),
+            (
+                "HONEY_CAPTURE_MAX_SESSION_MB",
+                "Most data for one session, in MB",
+                "Données acceptées pour une session, en Mo",
+            ),
+            (
+                "HONEY_CAPTURE_MAX_SESSION_FILES",
+                "Most files for one session",
+                "Fichiers acceptés pour une session",
+            ),
+            (
+                "HONEY_CAPTURE_MAX_IP_MB_PER_DAY",
+                "Most data for one address in a day, in MB",
+                "Données acceptées pour une adresse sur un jour, en Mo",
+            ),
+            (
+                "HONEY_CAPTURE_MAX_IP_FILES_PER_DAY",
+                "Most files for one address in a day",
+                "Fichiers acceptés pour une adresse sur un jour",
+            ),
+            (
+                "HONEY_CAPTURE_MAX_TOTAL_MB",
+                "Size of the whole quarantine, in MB. Beyond it, new files are refused",
+                "Taille de toute la quarantaine, en Mo. Au-delà, les nouveaux fichiers sont refusés",
+            ),
+            (
+                "HONEY_CAPTURE_MAX_TOTAL_FILES",
+                "Number of files in the quarantine",
+                "Nombre de fichiers dans la quarantaine",
+            ),
+            (
+                "HONEY_CAPTURE_MAX_SECONDS",
+                "Longest transfer of one file, in seconds",
+                "Durée maximale de l'envoi d'un fichier, en secondes",
+            ),
+        ],
+    ),
+    (
+        "Alerts",
+        "Alertes",
+        [
+            (
+                "HONEY_ALERTS_DISCORD_WEBHOOK",
+                "Address of a Discord webhook. A secret. Read by `alerts run` only, see [alerts](captures.md#alerts)",
+                "Adresse d'un webhook Discord. Un secret. Lue par `alerts run` seulement, voir [alertes](captures.md#alertes)",
+            ),
+            (
+                "HONEY_ALERTS_TELEGRAM_TOKEN",
+                "Token of a Telegram bot. A secret",
+                "Jeton d'un bot Telegram. Un secret",
+            ),
+            (
+                "HONEY_ALERTS_TELEGRAM_CHAT",
+                "Conversation where the bot writes: a number, or `@channel`",
+                "Conversation où écrit le bot : un numéro, ou `@canal`",
+            ),
+            (
+                "HONEY_ALERTS_ON",
+                "What deserves a message: `file`, `person`, `lure`, `long`",
+                "Ce qui mérite un message : `file` (fichier), `person` (vraie personne), `lure` (compte piège), `long` (visite longue)",
+            ),
+            (
+                "HONEY_ALERTS_LONG_MINUTES",
+                "Minutes after which a visit is long",
+                "Minutes au bout desquelles une visite est longue",
+            ),
+            (
+                "HONEY_ALERTS_PER_HOUR",
+                "Most messages in an hour; the rest is grouped",
+                "Messages par heure au plus ; le reste est regroupé",
+            ),
+            ("HONEY_ALERTS_LANG", "`fr` or `en`", "`fr` ou `en`"),
+        ],
+    ),
+    (
         "AI answers",
         "Réponses de l'IA",
         [

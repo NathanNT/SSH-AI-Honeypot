@@ -17,6 +17,10 @@
 | Refuser de démarrer si l'isolation n'est pas prouvée | Personne ne lit un avertissement dans un journal. |
 | Rapport par règles fixes, sans modèle | Reproductible, gratuit, et hors de portée du visiteur. |
 | Les lignes des visiteurs dans des processus séparés | Les limites vérifiées dans le programme ont été contournées à chaque relecture ; le système peut arrêter un processus, pas un fil. |
+| Fichiers reçus : codés sur le disque, jamais ouverts | Un échantillon ne peut pas être lancé par erreur, et un antivirus ne le retire pas. |
+| Une quarantaine pleine refuse les nouveaux fichiers | Supprimer les plus anciens laisserait un intrus effacer ce que d'autres ont laissé. |
+| Des alertes envoyées par un processus à part | Le serveur exposé ne détient aucun de vos secrets pour elles, et n'attend jamais. |
+| Aucun lien vers un antivirus en ligne dans le tableau de bord | Aucune page ne mène dehors. L'empreinte se copie. |
 | SQLite, deux processus | Suffisant pour ce trafic ; le tableau de bord n'est pas dans le processus exposé. |
 | Aucun service de localisation en ligne | Les adresses des visiteurs restent chez vous. |
 | Fichiers de journal JSON supprimés | Deux copies auraient rendu l'effacement peu fiable. `report --format json` et la base les remplacent. |
@@ -46,9 +50,14 @@ pas interactifs. Le shell ne connaît ni `case`, ni les fonctions, ni `[[ ]]`, c
 Un calcul mal écrit donne 0 au lieu d'une erreur, `reboot` dans un tube laisse d'abord finir la ligne, et une ligne trop
 coûteuse s'arrête plus tôt que sur une vraie machine.
 
-**Ce qui n'est pas enregistré.** Les fichiers envoyés par `scp` ou `sftp` : les deux sont refusés, et seule
-la tentative est notée. Pour un fichier transmis par `cat >`, l'empreinte (SHA-256) et la taille sont
-enregistrées, pas le contenu.
+**Ce qui n'est pas enregistré.** Le contenu d'un fichier transmis par `cat >` : seulement son empreinte (SHA-256) et sa
+taille. Les fichiers envoyés par `scp` ou `sftp` sont [gardés en quarantaine](captures.md), sauf au-delà des limites, quand
+l'envoi s'arrête en route, ou avec `HONEY_CAPTURE_FILES=0` : seule la tentative est alors notée. Parcourir les dossiers par
+`sftp` ne laisse aucune trace, à part les fichiers emportés.
+
+**Ce que les transferts peuvent trahir.** Un fichier de plus de 256 Ko montre son vrai début, puis du remplissage, même si
+sa taille et son empreinte sont justes. Un script envoyé ne fait rien quand on le lance. Le disque inventé d'un visiteur
+contient 4 Mo.
 
 **Ce que les plafonds ne couvrent pas.** Ils reposent sur des prix publiés, saisis à la main le
 25 décembre 2026. Fixez aussi une limite chez le fournisseur.
