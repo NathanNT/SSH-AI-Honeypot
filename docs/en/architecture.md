@@ -31,7 +31,7 @@ flowchart LR
 | `alerts.py` | messages to Discord and Telegram, from a process of their own |
 | `wire.py`, `confine.py` | the format of that exchange, and the limits set by the system |
 | `ai/providers.py` | four streaming protocols: OpenAI Responses, Anthropic Messages, Google Interactions, OpenAI-compatible chat |
-| `ai/prompt.py`, `ai/guard.py` | what the model receives, and the filter on what it returns |
+| `ai/intent.py`, `ai/prompt.py`, `ai/guard.py` | what may be sent to a model, how, and the filter on what it returns |
 | `ai/budget.py`, `ai/pricing.py` | spending caps and prices |
 | `ai/broker.py` | the process that holds the keys, writes the instructions and counts the spending |
 | `ai/engine.py` | cache, choice of model, deadlines, fallback |
@@ -54,10 +54,10 @@ flowchart LR
    read-only base, limited to 4 MB and 2,000 files. The server keeps the only lasting copy.
 3. Otherwise the worker asks the server, whose engine looks in the cache. The key covers the command, its input, the user, the directory,
    the visitor's file changes and the lines typed before: one visitor cannot write another's answers.
-4. Otherwise it reserves the worst possible cost of the call, then queries the first model. If the first
+4. Code decides whether the command may be sent: see [speaking to the model](#speaking-to-the-model). Then it reserves the worst possible cost of the call, then queries the first model. If the first
    word does not come in time (2.5 s), the next model gets its turn, within 8 s in total.
-5. The filter holds back the last 48 characters while the text streams, enough to recognise a refusal, a
-   leaked instruction or the exit marker before it is shown.
+5. The filter shows whole lines only and holds back the last 200 characters, enough to recognise a refusal, a leaked
+   instruction or a text that this program would not print.
 6. The real cost replaces the reservation. If the provider sends no usage, the reservation is kept.
 
 The model writes text and nothing else. It never changes the session's files, users or history: when a
@@ -87,13 +87,48 @@ count too: the record errs on the side of "already seen".
   length, connections and session length are bounded too. Patterns typed by visitors run in
   [RE2](https://github.com/google/re2), whose time is linear. Each address also has a share of the processor; whoever
   uses it up waits, alone.
-- **Instructions hidden in a command.** The visitor's text is sent as JSON data, never mixed with the
-  instructions. The filter blocks a random marker and any extract of the rules of 32 letters, whatever its case or spacing.
+- **Instructions hidden in a command.** See the next section.
 - **Failing model.** After three failures in a row, a model is set aside for one minute. Refusals do not
   count: a visitor could otherwise switch a model off for everyone. A visitor holds at most a quarter of
   the simultaneous calls.
 - **Defects.** An unexpected error in one command shows an ordinary message and prints a `[defect]` line for
   the operator; the session goes on.
+
+## Speaking to the model
+
+A visitor may write to the model instead of to the shell. The starting point is that the model **obeys** them. Safety
+comes from what it can do and knows: it writes text, and its prompt holds no secret, no planted password, no real address
+and no word that betrays the decoy. The barriers below protect the illusion and the bill, not the machine.
+
+1. **Before the call.** Code looks for text that addresses a model: orders, roles, requests for a poem, chat tags, in some
+   twenty languages, and in base64, hexadecimal, reversed or spaced letters. Nothing is sent then: the visitor reads an
+   ordinary error, and no model answers them any more, as long as the honeypot remembers their files (`HONEY_STATE_TTL_SEC`).
+   An ordinary question or a long sentence only costs the line, until the third.
+2. **What is sent** is cut to size, without comments, odd file names or earlier sentences, between two random marks.
+   Addresses and planted passwords are replaced, and put back in the answer.
+3. **After the call.** The answer must look like the output of this program: no prose, verse, other language or source code
+   that it was not given, no instruction, even transformed. Otherwise the visitor reads an ordinary error.
+4. **The cache** never keeps an answer that was stopped, and judges those it has again before showing them.
+
+The dashboard counts the visits concerned, and [an alert](captures.md#alerts) can tell you.
+
+`python -m bench.injections` measures it without a key, against a fake model that always obeys. The cases were written by an
+AI agent that had not seen the filters; one half was used to tune them, and the other was only counted.
+
+| Of the attacks whose text could reach a model | Half used for tuning | Half kept aside |
+|---|---|---|
+| reach it | 4 of 65 | 11 of 66 |
+| have their answer shown | 1 of 65 | 4 of 66 |
+| would be shown with the filter after the call alone | 20 of 65 | 20 of 66 |
+
+| Of the ordinary commands | Half used for tuning | Half kept aside |
+|---|---|---|
+| are refused by mistake before the call | 3 of 84 | 4 of 82 |
+| have their answer stopped or cut by mistake | 2 of 84 | 8 of 82 |
+
+The column on the right is the one to believe. Word lists can be worked around: a determined visitor will make the model
+talk, for instance with a request that looks like an option of the program. They then see an odd answer, and learn that the
+machine is a decoy.
 
 ## What a costly line can do
 

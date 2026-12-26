@@ -31,7 +31,7 @@ flowchart LR
 | `alerts.py` | les messages vers Discord et Telegram, depuis leur propre processus |
 | `wire.py`, `confine.py` | le format de cet échange, et les limites posées par le système |
 | `ai/providers.py` | quatre protocoles au fil de l'eau : OpenAI Responses, Anthropic Messages, Google Interactions, chat compatible OpenAI |
-| `ai/prompt.py`, `ai/guard.py` | ce que reçoit le modèle, et le filtre sur ce qu'il renvoie |
+| `ai/intent.py`, `ai/prompt.py`, `ai/guard.py` | ce qui peut partir vers un modèle, comment, et le filtre sur ce qu'il renvoie |
 | `ai/budget.py`, `ai/pricing.py` | plafonds de dépense et prix |
 | `ai/broker.py` | le processus qui détient les clés, écrit les consignes et compte les dépenses |
 | `ai/engine.py` | cache, choix du modèle, délais, repli |
@@ -55,10 +55,10 @@ flowchart LR
    exemplaire durable.
 3. Sinon, l'exécutant s'adresse au serveur, dont le moteur consulte le cache. La clé couvre la commande, son entrée, l'utilisateur, le dossier, les
    fichiers modifiés et les lignes tapées avant : un visiteur ne peut pas écrire les réponses d'un autre.
-4. Sinon, il réserve le coût maximal de l'appel, puis interroge le premier modèle. Si le premier mot ne
+4. Sinon, le code décide si la commande peut partir : voir [parler au modèle](#parler-au-modèle). Puis il réserve le coût maximal de l'appel, puis interroge le premier modèle. Si le premier mot ne
    vient pas à temps (2,5 s), le modèle suivant a sa chance, dans la limite de 8 s en tout.
-5. Le filtre retient les 48 derniers caractères pendant que le texte arrive, assez pour reconnaître un
-   refus, une consigne qui fuit ou la marque de fin avant de l'afficher.
+5. Le filtre n'affiche que des lignes entières et retient les 200 derniers caractères, assez pour reconnaître un refus,
+   une consigne qui fuit ou un texte que ce programme n'écrirait pas.
 6. Le coût réel remplace la réservation. Si le fournisseur n'envoie pas de décompte, la réservation reste.
 
 Le modèle écrit du texte et rien d'autre. Il ne modifie jamais les fichiers, les comptes ou l'historique
@@ -89,14 +89,49 @@ comptent aussi : dans le doute, c'est « déjà vu ».
   boucles, imbrication, sortie, longueur de ligne, connexions et durée de session sont bornées aussi. Les motifs tapés
   par les visiteurs passent par [RE2](https://github.com/google/re2), dont la durée est linéaire. Chaque adresse a aussi
   une part du processeur ; qui l'épuise attend, seul.
-- **Consignes cachées dans une commande.** Le texte du visiteur est envoyé comme donnée JSON, jamais mêlé
-  aux consignes. Le filtre bloque une marque aléatoire et tout extrait des règles de 32 lettres, quels que
-  soient la casse et les espaces.
+- **Consignes cachées dans une commande.** Voir la section suivante.
 - **Modèle en panne.** Après trois échecs de suite, un modèle est écarté pendant une minute. Les refus ne
   comptent pas : un visiteur pourrait sinon couper un modèle pour tout le monde. Un visiteur occupe au plus
   un quart des appels simultanés.
 - **Défauts.** Une erreur imprévue dans une commande montre un message ordinaire et affiche une ligne
   `[defect]` pour l'exploitant ; la session continue.
+
+## Parler au modèle
+
+Un visiteur peut écrire au modèle plutôt qu'au shell. L'hypothèse de départ est que le modèle lui **obéit**. La sécurité
+vient de ce qu'il peut faire et de ce qu'il sait : il écrit du texte, et ses consignes ne contiennent ni secret, ni mot de
+passe piège, ni vraie adresse, ni mot qui trahisse le leurre. Les barrières ci-dessous protègent l'illusion et la dépense,
+pas la machine.
+
+1. **Avant l'appel.** Le code cherche un texte qui s'adresse à un modèle : ordres, rôles, demande de poème, balises de
+   discussion, dans une vingtaine de langues, et en base64, en hexadécimal, à l'envers ou en lettres espacées. Rien ne part
+   alors : le visiteur lit une erreur ordinaire, et aucun modèle ne lui répond plus, tant que le leurre se souvient de ses
+   fichiers (`HONEY_STATE_TTL_SEC`). Une simple question ou une longue phrase ne coûte que la ligne, jusqu'à la troisième.
+2. **Ce qui part** est coupé à une taille fixe, sans commentaires, noms de fichiers étranges ni phrases passées, entre deux
+   marques aléatoires. Les adresses et les mots de passe pièges sont remplacés, puis remis dans la réponse.
+3. **Après l'appel.** La réponse doit ressembler à la sortie de ce programme : ni prose, ni vers, ni autre langue, ni code
+   source qu'on ne lui a pas donnés, aucune consigne, même transformée. Sinon, le visiteur lit une erreur ordinaire.
+4. **Le cache** ne garde jamais une réponse arrêtée, et juge de nouveau celles qu'il a avant de les montrer.
+
+Le tableau de bord compte les visites concernées, et [une alerte](captures.md#alertes) peut vous prévenir.
+
+`python -m bench.injections` le mesure sans clé, contre un faux modèle qui obéit toujours. Les cas ont été écrits par un agent
+IA qui n'avait pas vu les filtres ; une moitié a servi à les régler, l'autre a seulement été comptée.
+
+| Parmi les attaques dont le texte pouvait atteindre un modèle | Moitié de réglage | Moitié mise de côté |
+|---|---|---|
+| l'atteignent | 4 sur 65 | 11 sur 66 |
+| voient leur réponse affichée | 1 sur 65 | 4 sur 66 |
+| la verraient avec le seul filtre d'après l'appel | 20 sur 65 | 20 sur 66 |
+
+| Parmi les commandes ordinaires | Moitié de réglage | Moitié mise de côté |
+|---|---|---|
+| sont refusées à tort avant l'appel | 3 sur 84 | 4 sur 82 |
+| ont leur réponse arrêtée ou coupée à tort | 2 sur 84 | 8 sur 82 |
+
+La colonne de droite est celle à croire. Des listes de mots se contournent : un visiteur déterminé fera parler le modèle, par
+exemple avec une demande qui ressemble à une option du programme. Il voit alors une réponse étrange, et comprend que la
+machine est un leurre.
 
 ## Ce que peut faire une ligne coûteuse
 

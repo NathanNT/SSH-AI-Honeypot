@@ -83,4 +83,5 @@ pytest                          # avec un vrai client SSH, sur 127.0.0.1 uniquem
 python tools/run_tests.py       # les mêmes tests, en parallèle
 ruff check . && ruff format --check .
 python -m bench.run --simulate  # fait tourner le banc d'essai sans aucun appel
+python -m bench.injections      # jusqu'où vont les injections, sans aucun appel
 ```

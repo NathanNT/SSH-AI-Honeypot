@@ -24,6 +24,11 @@
 - **Votre adresse devient connue.** Les attaquants partagent des listes de leurres, et peuvent se venger par
   saturation.
 - **La VM**, si vous l'activez : voir [l'isolation de la VM](vm-isolation.md).
+- **Le modèle parle.** Les filtres arrêtent la plupart des tentatives de le faire parler en son nom, pas toutes : voir
+  [les chiffres](architecture.md#parler-au-modèle). Le visiteur reconnaît alors le leurre, et peut dépenser jusqu'aux
+  plafonds.
+- **Le processus du serveur SSH.** Il n'a pas de filtre d'appels système : seuls les exécutants en ont un. Une faille de
+  paramiko donne à un attaquant ce que ce processus peut atteindre, d'où le conteneur, le réseau fermé et `check-prod`.
 - **Ce que détient le processus exposé.** Qui en prend le contrôle obtient les données enregistrées et les secrets
   pièges, et peut dépenser jusqu'aux plafonds du courtier. Les clés de fournisseur ne sont hors d'atteinte que si le
   courtier tourne à part.
@@ -31,7 +36,7 @@
 - **Le code de ce projet.** Il a été relu plusieurs fois par des agents indépendants, les 25 et 26 décembre 2026, et
   leurs constats corrigés (`tests/test_hostile.py`, `tests/test_budget.py`, `tests/test_workers.py`). Chaque relecture a
   trouvé du nouveau : attendez-vous à ce qu'il en reste. Le dernier changement, qui exécute les lignes des
-  visiteurs dans des processus séparés, a des tests automatiques mais aucune relecture indépendante. Sous Windows, un exécutant détourné est moins enfermé que sous
+  visiteurs dans des processus séparés, a des tests automatiques mais aucune relecture indépendante. Le filtre d'appels système, le courtier et les barrières contre les injections non plus. Sous Windows, un exécutant détourné est moins enfermé que sous
   Linux : voir [ce que peut faire une ligne coûteuse](architecture.md#ce-que-peut-faire-une-ligne-coûteuse). Ce n'est pas un audit professionnel.
 
 ## Les fichiers envoyés par des intrus

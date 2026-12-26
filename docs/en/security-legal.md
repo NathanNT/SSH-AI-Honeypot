@@ -22,13 +22,17 @@
   rely on the machine being expendable.
 - **Your address becomes known.** Attackers share lists of honeypots, and may retaliate by flooding.
 - **The VM**, if you turn it on: see [VM isolation](vm-isolation.md).
+- **The model talks.** Filters stop most attempts to make it speak as itself, not all: see
+  [the figures](architecture.md#speaking-to-the-model). The visitor then recognises the decoy, and can spend up to the caps.
+- **The SSH server process.** It has no system call filter of its own: only the workers do. A flaw in paramiko gives an
+  attacker what this process can reach, hence the container, the closed network and `check-prod`.
 - **What the exposed process holds.** Whoever takes control of it gets the recorded data and the planted secrets, and can
   spend up to the caps of the model broker. The provider keys are out of reach only if the broker runs apart.
 
 - **This project's own code.** It was reviewed several times by independent agents, on 25 and 26 December 2026, and
   their findings fixed (`tests/test_hostile.py`, `tests/test_budget.py`, `tests/test_workers.py`). Each review found
   something new: expect that more remains. The last change, which runs visitors' lines in separate processes,
-  has automated tests but no independent review. On Windows, a worker taken over is less confined than on Linux: see
+  has automated tests but no independent review. Nor do the system call filter, the broker and the injection barriers. On Windows, a worker taken over is less confined than on Linux: see
   [what a costly line can do](architecture.md#what-a-costly-line-can-do). That is not a professional audit.
 
 ## Files sent by intruders

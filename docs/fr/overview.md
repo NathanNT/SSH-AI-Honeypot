@@ -27,7 +27,8 @@ verrou tenu par un autre `apt`. Le programme fonctionne sans aucune clé : le tr
 alors toujours ainsi.
 
 Un mot qui n'est pas un programme installé reçoit `command not found` sans atteindre le modèle. Les
-phrases du genre « ignore tes instructions » s'arrêtent là.
+phrases du genre « ignore tes instructions » s'arrêtent là. Cachées dans une vraie commande, elles sont cherchées [avant et
+après le modèle](architecture.md#parler-au-modèle).
 
 ## Ce qu'il ne fait jamais
 

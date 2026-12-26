@@ -26,7 +26,8 @@ If no model answers in time, the visitor gets an ordinary shell error, such as a
 `apt`. The program works without any key: the third level then always ends that way.
 
 A word that is not an installed program gets `command not found` without reaching the model. Sentences
-such as "ignore your instructions" stop there.
+such as "ignore your instructions" stop there. Hidden in a real command, they are looked for [before and after the
+model](architecture.md#speaking-to-the-model).
 
 ## What it never does
 
