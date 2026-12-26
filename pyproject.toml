@@ -38,7 +38,7 @@ include = ["ssh_ai_honeypot*"]
 [tool.setuptools.package-data]
 "ssh_ai_honeypot" = ["*.json"]
 "ssh_ai_honeypot.ai" = ["*.json"]
-"ssh_ai_honeypot.dashboard" = ["world.txt", "templates/*", "static/*", "static/fonts/*"]
+"ssh_ai_honeypot.dashboard" = ["world.txt", "world.LICENSE.txt", "templates/*", "static/*", "static/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

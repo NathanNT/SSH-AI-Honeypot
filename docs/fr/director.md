@@ -24,6 +24,7 @@ commande, l'acteur cherche une version nouvellement publiée ; après, il note c
 ## Essayer sans clé
 
 ```bash
+pip install ".[director]"        # la bibliothèque qui sert ses outils
 ssh-ai-honeypot world seed      # copiez la ligne dans .env, et ajoutez HONEY_DIRECTOR=fake
 ssh-ai-honeypot serve           # premier terminal
 ssh-ai-honeypot director run    # second terminal
@@ -103,7 +104,7 @@ récent, et mieux encore une machine virtuelle autour. Les contrôles ne reconna
 
 ```bash
 docker compose -f deploy/docker-compose.yml -f deploy/director.yml --env-file .env up -d --build
-docker compose -f deploy/docker-compose.yml -f deploy/director.yml logs director-box
+docker compose -f deploy/docker-compose.yml -f deploy/director.yml --env-file .env logs director-box
 ```
 
 Le journal doit montrer huit lignes qui commencent par `ok`. Sinon la boîte refuse de travailler, et dit pourquoi.

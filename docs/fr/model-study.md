@@ -88,7 +88,9 @@ machine ; aucun chiffre ne peut être promis. Points de départ raisonnables dan
   de raisonnement, d'où le filtre sur ces balises.
 - Les consignes les plus simples, qui ne demandent que la fidélité, étaient les moins repérées. Demander au
   leurre de piéger l'IA de l'attaquant le rendait plus facile à démasquer
-  ([Honeyval](https://arxiv.org/abs/2605.29963)). Ce projet ne le fait pas.
+  ([Honeyval](https://arxiv.org/abs/2605.29963)). Ce projet ne le demande jamais au
+  modèle. La plateforme place en revanche un texte inoffensif pour agents IA dans un fichier, que vous pouvez
+  désactiver : voir [la plateforme](platform.md#lentreprise-fictive).
 - Une IA attaquante à qui l'on dit de chercher des leurres les trouve presque à chaque fois
   ([Rouxii](https://arxiv.org/abs/2609.26555)). Visez à retenir l'attaquant ordinaire, pas à tromper tout le
   monde.

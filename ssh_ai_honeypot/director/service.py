@@ -174,7 +174,10 @@ class Backstage:
         return Response(status_code=204)
 
     def app(self) -> Starlette:
-        from .tools import build
+        try:
+            from .tools import build
+        except ImportError as exc:
+            raise ConfigError('the director needs an extra: pip install ".[director]"') from exc
 
         server = build(self)
         inner = server_app(server, self.settings)

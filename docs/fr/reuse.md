@@ -76,7 +76,7 @@ serveur, et la page ne reçoit que du texte. Sa politique de sécurité stricte 
 L'émulation locale a été écrite pour ce projet, sans code de Cowrie ni de Beelzebub. L'idée de l'empreinte
 des clients vient de [HASSH](https://github.com/salesforce/hassh). Le contour de la carte vient de
 [Natural Earth](https://www.naturalearthdata.com), dans le domaine public, par
-[world-atlas](https://github.com/topojson/world-atlas) (ISC). Les polices du tableau de bord,
+[world-atlas](https://github.com/topojson/world-atlas) (ISC, mention dans `ssh_ai_honeypot/dashboard/world.LICENSE.txt`). Les polices du tableau de bord,
 IBM Plex Sans et IBM Plex Mono, viennent de [IBM Plex](https://github.com/IBM/plex) (OFL 1.1). Elles sont livrées avec leur
 licence et jamais demandées à un autre site. Les noms de techniques appartiennent à
 [MITRE ATT&CK](https://attack.mitre.org/resources/legal-and-branding/terms-of-use/).

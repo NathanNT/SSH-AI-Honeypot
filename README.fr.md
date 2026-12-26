@@ -39,8 +39,8 @@ Python 3.11 ou plus récent.
 ```bash
 python -m venv .venv
 . .venv/bin/activate            # Windows : .venv\Scripts\Activate.ps1
-pip install .
-cp .env.example .env
+pip install ".[intel]"           # intel : export STIX des campagnes
+cp .env.example .env             # HONEY_DASH_LANG=en pour un tableau de bord en anglais
 ssh-ai-honeypot dashboard --demo   # visiteurs inventés, http://127.0.0.1:8787, mot de passe affiché au démarrage
 ```
 

@@ -10,10 +10,18 @@
 ```bash
 python -m venv .venv
 . .venv/bin/activate            # Windows : .venv\Scripts\Activate.ps1
-pip install .                   # ajoutez ".[geoip]" pour une base de localisation
+pip install .                   # avec options : pip install ".[intel,geoip]", voir plus bas
 cp .env.example .env
 ssh-ai-honeypot check-config    # vérifie .env et liste les modèles utilisables
 ```
+
+| Option | Ajoute |
+|---|---|
+| `intel` | l'export STIX 2.1 des campagnes |
+| `geoip` | les lieux, à partir d'une base que vous fournissez |
+| `director` | [le directeur](director.md) |
+
+L'image Docker contient les trois. Le tableau de bord s'ouvre en français ; `HONEY_DASH_LANG=en` dans `.env` le passe en anglais.
 
 Le leurre et le tableau de bord sont deux processus séparés qui partagent une base :
 
@@ -29,7 +37,7 @@ Pour choisir le vôtre, lancez `ssh-ai-honeypot hash-password` et copiez la lign
 
 ```bash
 cp .env.example .env
-docker compose build
+docker build -t ssh-ai-honeypot:3 .
 docker run --rm -it ssh-ai-honeypot:3 hash-password   # copiez la ligne affichée dans .env
 docker compose up -d
 ```

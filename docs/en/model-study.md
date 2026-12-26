@@ -82,7 +82,8 @@ figure can be promised. Reasonable starting points in the [Ollama library](https
   reasoning block, hence the filter on such tags.
 - The simplest instructions, asking only for fidelity, were detected least. Asking the honeypot to trick
   the attacker's own AI made it easier to spot
-  ([Honeyval](https://arxiv.org/abs/2605.29963)). This project does not do it.
+  ([Honeyval](https://arxiv.org/abs/2605.29963)). This project never asks the model to do it. The platform
+  does plant one harmless text for AI agents in a file, which you can turn off: see [the platform](platform.md#the-fictional-company).
 - An attacking AI told to look for decoys finds them almost every time
   ([Rouxii](https://arxiv.org/abs/2609.26555)). Aim to hold the ordinary attacker, not to fool everyone.
 

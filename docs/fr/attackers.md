@@ -57,7 +57,7 @@ La page d'une campagne donne sa chronologie, ses marqueurs, ses techniques et tr
 | STIX 2.1 | plateformes de renseignement (MISP, OpenCTI...) | [stix2-validator](https://github.com/oasis-open/cti-stix-validator), mode strict, sauf son conseil sur l'empreinte des liens |
 | Sigma | recherche dans vos propres journaux | [pySigma](https://github.com/SigmaHQ/pySigma), tous ses contrôles |
 
-Les fichiers STIX laissent de côté les adresses sources, qui sont des données personnelles ;
+L'export STIX demande `pip install ".[intel]"`. Les fichiers STIX laissent de côté les adresses sources, qui sont des données personnelles ;
 `ssh-ai-honeypot campaign <id> --format stix --with-sources` les ajoute. Une règle Sigma n'est écrite que si la
 campagne a un marqueur précis : une règle sur `uname -a` vous noierait sous les alertes.
 

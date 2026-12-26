@@ -24,6 +24,7 @@ looks for a newly published version; after it, it writes down what the visitor h
 ## Try it without a key
 
 ```bash
+pip install ".[director]"        # the library that serves its tools
 ssh-ai-honeypot world seed      # copy the line into .env, and add HONEY_DIRECTOR=fake
 ssh-ai-honeypot serve           # first terminal
 ssh-ai-honeypot director run    # second terminal
@@ -103,7 +104,7 @@ and better still a virtual machine around it. The checks do not recognise gVisor
 
 ```bash
 docker compose -f deploy/docker-compose.yml -f deploy/director.yml --env-file .env up -d --build
-docker compose -f deploy/docker-compose.yml -f deploy/director.yml logs director-box
+docker compose -f deploy/docker-compose.yml -f deploy/director.yml --env-file .env logs director-box
 ```
 
 The log must show eight lines beginning with `ok`. Otherwise the box refuses to work, and says why.

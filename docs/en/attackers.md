@@ -55,7 +55,7 @@ The page of a campaign gives its timeline, its markers, its techniques and three
 | STIX 2.1 | threat intelligence platforms (MISP, OpenCTI...) | [stix2-validator](https://github.com/oasis-open/cti-stix-validator), strict mode, except its advice on hashing links |
 | Sigma | searching your own logs | [pySigma](https://github.com/SigmaHQ/pySigma), all its validators |
 
-STIX files leave out the source addresses, which are personal data; `ssh-ai-honeypot campaign <id> --format stix
+The STIX export needs `pip install ".[intel]"`. STIX files leave out the source addresses, which are personal data; `ssh-ai-honeypot campaign <id> --format stix
 --with-sources` adds them. A Sigma rule is only written if the campaign has a specific marker: a rule on
 `uname -a` would drown you in alerts.
 

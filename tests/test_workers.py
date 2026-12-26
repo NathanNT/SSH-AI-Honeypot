@@ -266,8 +266,8 @@ def test_what_a_worker_may_still_do(holed, tmp_path):
     left = set(shown[0][0].split())
     if os.name == "nt":
         assert "process" not in left
-    else:
-        assert not left
+    else:  # the system sets no such limit on root: see docs/en/architecture.md
+        assert left <= ({"thread"} if os.geteuid() == 0 else set())
 
 
 def test_no_place_is_held_for_ever(monkeypatch):

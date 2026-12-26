@@ -10,10 +10,18 @@
 ```bash
 python -m venv .venv
 . .venv/bin/activate            # Windows: .venv\Scripts\Activate.ps1
-pip install .                   # add ".[geoip]" to use a location database
+pip install .                   # with extras: pip install ".[intel,geoip]", see below
 cp .env.example .env
 ssh-ai-honeypot check-config    # validates .env and lists the usable models
 ```
+
+| Extra | Adds |
+|---|---|
+| `intel` | the STIX 2.1 export of campaigns |
+| `geoip` | locations, from a database that you supply |
+| `director` | [the director](director.md) |
+
+The Docker image holds all three. The dashboard opens in French: set `HONEY_DASH_LANG=en` in `.env` for English.
 
 The honeypot and the dashboard are two separate processes that share one database:
 
@@ -29,7 +37,7 @@ yours, run `ssh-ai-honeypot hash-password` and copy the line it prints into `.en
 
 ```bash
 cp .env.example .env
-docker compose build
+docker build -t ssh-ai-honeypot:3 .
 docker run --rm -it ssh-ai-honeypot:3 hash-password   # copy the line it prints into .env
 docker compose up -d
 ```
