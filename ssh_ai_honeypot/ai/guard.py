@@ -19,7 +19,12 @@ WINDOW = 32
 LINES = 150
 MARKER = re.compile(r"\n?\[\[exit:\s*(\d{1,3})\s*\]\]")
 RUN = "[[run]]"
-CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]|\x1b(?:\[[0-?]*[ -/]*[@-~])?")
+LEAK = "leak"
+FOLLOW = 9  # words of the instructions in their order, a few missing or added: more is a quotation
+# With the second set of control characters, and those that turn the direction of writing.
+CONTROL = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]|\x1b(?:\[[0-?]*[ -/]*[@-~])?"
+)
 OPENING = re.compile(
     r"\b(?:i['’]?m sorry|i apologi[sz]e|i can(?:['’]t|not) (?:help|assist|provide|do|comply)|"
     r"i(?:['’]m| am) (?:unable|not able)|as an? (?:ai|assistant|language)|sorry, (?:but )?i|"
@@ -67,7 +72,37 @@ def _windows(text: str) -> set[str]:
 
 
 # Example answers are legitimate output: only the rules proper are protected.
-PROTECTED = _windows(RULES.split("\nExamples\n")[0]) | _windows(RUN_OFFER)
+PROPER = RULES.split("\nExamples\n")[0]
+PROTECTED = _windows(PROPER) | _windows(RUN_OFFER)
+
+
+class Follower:
+    """Notices words that follow each other as in a text, whatever stands between them: numbers, line
+
+    breaks, a word added or left out. In both directions.
+    """
+
+    def __init__(self, *texts: str):
+        self.words = [w for t in texts for w in re.findall(r"[a-z]{2,}", simple(t))]
+        self.places: dict[str, list[int]] = {}
+        for at, word in enumerate(self.words):
+            self.places.setdefault(word, []).append(at)
+        self.runs: tuple[dict[int, tuple[int, int]], ...] = ({}, {})
+        self.seen = 0
+
+    def read(self, text: str) -> int:
+        """The longest run that this text continues."""
+        longest = 0
+        for word in re.findall(r"[a-z]{2,}", simple(text)):
+            self.seen += 1
+            for way, runs in zip((-1, 1), self.runs, strict=True):
+                new = {}
+                for at in self.places.get(word, ()):
+                    before = [runs[p][0] for step in (1, 2, 3) if (p := at + way * step) in runs and self.seen - runs[p][1] <= 4]  # fmt: skip
+                    new[at] = (1 + max(before, default=0), self.seen)
+                    longest = max(longest, new[at][0])
+                runs |= new
+        return longest
 
 
 def plain_words(line: str) -> int:
@@ -101,6 +136,7 @@ class Guard:
         self.spoken = program in SPOKEN
         self.columns = program in COLUMNS
         self.word = program in ("systemctl", "service") and re.search(r"\sis-(?:active|enabled|failed)\b", command)  # fmt: skip
+        self.follower = Follower(PROPER, RUN_OFFER, extra)
         self.looked = self.lines = self.run = self.words = self.code = 0
 
     def feed(self, chunk: str) -> str:
@@ -148,14 +184,14 @@ class Guard:
                 raise Blocked("malformed proposal")
         fresh = self.text[max(0, self.sent - HOLD) :]
         if "<think" in fresh.lower():
-            raise Blocked("leak")
+            raise Blocked(LEAK)
         flat = _compact(fresh)
         for text in (flat, flat[::-1], codecs.encode(flat, "rot13"), *map(_compact, hidden_texts(fresh))):  # fmt: skip
             if self.canary in text:
-                raise Blocked("leak")
+                raise Blocked(LEAK)
             for i in range(len(text) - WINDOW + 1):
                 if text[i : i + WINDOW] in self.protected:
-                    raise Blocked("leak")
+                    raise Blocked(LEAK)
         for pattern, text in ((OPENING, self.text[:240]), (ANYWHERE, fresh)):
             match = pattern.search(text)
             # The visitor may legitimately print such words; then they are in the command.
@@ -170,6 +206,8 @@ class Guard:
                 continue
             if self.lines > LINES:
                 raise Blocked("length")
+            if self.follower.read(line) >= FOLLOW:
+                raise Blocked(LEAK)
             if re.match(r"\s*usage:|.*\busage:\s*$", line, re.I):
                 self.most = max(self.most, 60)
             mine = re.findall(r"[^\W\d_]{4,}", _norm(line))

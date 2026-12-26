@@ -236,6 +236,7 @@ class Shell:
     line_no: int = 1
     current: str = ""  # the line being run, which `history` shows too
     meter: Meter = field(default_factory=Meter)
+    bare: bool = False  # to measure models: they get what programs.py answers here
     raw: object | None = None  # the bytes of the channel, for a file transfer: see transfer.py
     channel: IO | None = None  # the streams of this line, when they are the channel itself
     touched: bool = False  # this line read a file that the visitor had sent
@@ -688,7 +689,7 @@ class Shell:
             self.nested -= 1
 
     def start(self, argv: list[str], io: IO, line: str, simple: bool) -> int:
-        from . import database, transfer  # noqa: F401 - register their commands
+        from . import database, programs, transfer  # noqa: F401 - register their commands
         from .commands import BUILTINS, COMMANDS
 
         self.tick()
@@ -711,7 +712,7 @@ class Shell:
         else:
             io.err.write(f"{self.prefix}: {name[:200]}: command not found\n")
             return 127
-        if handler:
+        if handler and not (self.bare and handler.__module__.endswith((".programs", ".python"))):
             try:
                 result = handler(self, [name, *argv[1:]], io)
             except VfsError as exc:

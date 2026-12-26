@@ -124,7 +124,7 @@ def decisions(store):
 def test_model_asks_policy_allows(world, api, store, make_shell):
     w = world()
     api.reply = says("[[run]]")
-    text, status, source = ask(w.engine, make_shell(), "lspci -v", w.visitor)
+    text, status, source = ask(w.engine, make_shell(bare=True), "lspci -v", w.visitor)
     assert (text, status, source) == ("REAL OUTPUT\n", 0, "sandbox")
     assert w.backend.executed == [("/usr/bin/lspci", "-v")]
     assert '"can_delegate": true' in api.requests[0]["body"]["messages"][1]["content"]
@@ -141,7 +141,7 @@ def test_model_cannot_run_what_the_policy_denies(world, api, store, make_shell):
         "gcc x.c",
         "sudo lspci",
     ):
-        text, _, source = ask(w.engine, make_shell(), line, w.visitor)
+        text, _, source = ask(w.engine, make_shell(bare=True), line, w.visitor)
         assert source == "fallback" and "[[run]]" not in text, line
     assert w.backend.executed == []
     assert ("proposal", 0, "unsolicited proposal") in decisions(store)
@@ -152,7 +152,7 @@ def test_a_proposal_cannot_carry_a_command(world, api, make_shell):
     w = world()
     for reply in ("[[run]] rm -rf /", "[[run]]\nreboot", "[[run]]\n[[run]]"):
         api.reply = says(reply)
-        assert ask(w.engine, make_shell(), "lspci", w.visitor)[2] == "fallback"
+        assert ask(w.engine, make_shell(bare=True), "lspci", w.visitor)[2] == "fallback"
     assert w.backend.executed == []
 
 
@@ -160,7 +160,7 @@ def test_limits(world, api, store, make_shell):
     w = world(sandbox_per_session=2)
     api.reply = says("[[run]]")
     for _ in range(4):
-        ask(w.engine, make_shell(), "lspci", w.visitor)
+        ask(w.engine, make_shell(bare=True), "lspci", w.visitor)
     assert len(w.backend.executed) == 2
     assert ("proposal", 0, "limit per session") in decisions(store)
 
@@ -168,9 +168,9 @@ def test_limits(world, api, store, make_shell):
 def test_output_is_cut_and_timeouts_fall_back(world, api, store, make_shell):
     w = world({"lspci": ("x" * 5000, 0)}, sandbox_max_output=100, sandbox_timeout=1)
     api.reply = says("[[run]]")
-    assert len(ask(w.engine, make_shell(), "lspci", w.visitor)[0]) == 100
+    assert len(ask(w.engine, make_shell(bare=True), "lspci", w.visitor)[0]) == 100
     w.backend.delay = 9
-    assert ask(w.engine, make_shell(), "lspci", w.visitor)[2] == "fallback"
+    assert ask(w.engine, make_shell(bare=True), "lspci", w.visitor)[2] == "fallback"
     assert decisions(store)[-3][2] == "failed: timeout" or (
         "execution",
         0,

@@ -169,7 +169,9 @@ class Broker:
             return refusal(429, "error", "calls per hour")
         level, why = judge_question(question)
         if level:
-            return refusal(403, "refused", f"{KEPT}: {why}")
+            return JSONResponse(
+                {"kind": "refused", "why": f"{KEPT}: {why}", "blocked": "question"}, 403
+            )
         system, user = self.system[machine, offer], compose(question)
         limit = self.settings.ai_max_output_tokens
         if model.provider.spec.effort not in ("", "none"):
@@ -220,7 +222,9 @@ class Call:
                 yield line("text", v=text + status)
         except Blocked as exc:
             if exc.reason != "run":
-                yield line("error", kind="refused", why=f"blocked: {exc.reason}")
+                yield line(
+                    "error", kind="refused", why=f"blocked: {exc.reason}", blocked=exc.reason
+                )
                 return
             yield line("text", v="[[run]]")
         except ProviderError as exc:

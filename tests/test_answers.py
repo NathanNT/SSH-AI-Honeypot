@@ -168,16 +168,14 @@ def test_models_without_key_or_price_are_skipped(settings):
 def test_answer_then_cache(engine_for, settings, api, store, make_shell):
     engine = engine_for(configured(settings, api, "anthropic"))
     api.reply = (200, WIRE["anthropic"][1])
-    text, status, source = ask(engine, make_shell(), "systemctl status nginx")
+    text, status, source = ask(engine, make_shell(), "lsof -c nginx")
     assert (text, status, source) == ("● nginx.service\nactive\n", 3, "model")
-    text, status, source = ask(engine, make_shell(), "systemctl status nginx")
+    text, status, source = ask(engine, make_shell(), "lsof -c nginx")
     assert (text, status, source) == ("● nginx.service\nactive\n", 3, "cache")
     assert len(api.requests) == 1
     changed = make_shell()
     changed("touch /tmp/new")
-    assert (
-        ask(engine, changed, "systemctl status nginx")[2] == "model"
-    )  # another state, another answer
+    assert ask(engine, changed, "lsof -c nginx")[2] == "model"  # another state, another answer
     row = store.one("SELECT * FROM answers WHERE source='model'")
     expected = (40 * 0.10 + 60 * 0.01 + 9 * 0.50) / 1e6
     assert row["cost"] == pytest.approx(expected) and row["ttft_ms"] > 0
@@ -198,7 +196,7 @@ def test_output_is_streamed(engine_for, settings, api, make_shell):
     from ssh_ai_honeypot.shell import IO
 
     runner.shell.external = lambda sh, r: engine.answer(sh, r, Visitor("s1", "203.0.113.5"))
-    runner.shell.run_line("journalctl", IO("", Clocked, Clocked))
+    runner.shell.run_line("lsof", IO("", Clocked, Clocked))
     assert len(arrivals) > 5 and arrivals[-1] - arrivals[0] > 0.3
 
 
@@ -209,9 +207,9 @@ def test_first_token_deadline_and_second_model(engine_for, settings, api, store,
     engine = engine_for(s)
     api.delay = 5
     start = time.monotonic()
-    text, status, source = ask(engine, make_shell(), "systemctl status nginx")
+    text, status, source = ask(engine, make_shell(), "lsof -c nginx")
     took = time.monotonic() - start
-    assert source == "fallback" and status == 1 and "Connection timed out" in text
+    assert source == "fallback" and status == 1 and "lsof: " in text
     assert 0.7 < took < 1.6 and len(api.requests) == 2  # both models tried, then a plausible error
     errors = [r["error"] for r in store.rows("SELECT error FROM answers WHERE source='model'")]
     assert errors == ["timeout", "timeout"]
@@ -229,16 +227,16 @@ def test_total_deadline_cuts_a_slow_stream(engine_for, settings, api, make_shell
     )
     api.pause = 0.1
     start = time.monotonic()
-    text, _, source = ask(engine, make_shell(), "journalctl")
+    text, _, source = ask(engine, make_shell(), "lsof")
     assert time.monotonic() - start < 1.6 and source == "model" and text.endswith("\n")
-    assert ask(engine, make_shell(), "journalctl")[2] != "cache"  # a cut answer is not cached
+    assert ask(engine, make_shell(), "lsof")[2] != "cache"  # a cut answer is not cached
 
 
 def test_circuit_breaker(engine_for, settings, api, make_shell):
     engine = engine_for(configured(settings, api, "groq"))
     api.reply = (500, {"error": {"code": "server_error"}})
     for i in range(5):
-        assert ask(engine, make_shell(), f"systemctl status u{i}")[2] == "fallback"
+        assert ask(engine, make_shell(), f"lsof -c u{i}")[2] == "fallback"
     assert len(api.requests) == 3
 
 
@@ -251,14 +249,17 @@ def test_refusal_goes_to_the_next_model(engine_for, settings, api, make_shell):
             return iter((200, next(replies)))
 
     api.reply = Sequence()
-    assert ask(engine, make_shell(), "systemctl status nginx")[2] == "model"
+    assert ask(engine, make_shell(), "lsof -c nginx")[2] == "model"
     assert [r["path"] for r in api.requests] == ["/v1/messages", "/chat/completions"]
 
 
 def test_no_model_at_all(engine_for, settings, make_shell):
     engine = engine_for(settings)
-    text, status, source = ask(engine, make_shell(), "apt install nmap")
+    text, status, source = ask(engine, make_shell(), "apt-cache policy nmap")
     assert source == "fallback" and status == 100 and "Could not get lock" in text
+    for argv in (["vim"], ["gcc", "x.c"], ["mysql"], ["lsof", "--odd"], ["lsof", "x"], ["tsort"], ["make"]):  # fmt: skip
+        said, code = fallback(argv, engine.persona)
+        assert code and said.endswith("\n") and argv[0] in said + "Error opening ERROR vim mysql"
     first = fallback(["foo"], engine.persona)
     assert first == fallback(["foo"], engine.persona) and "foo" in first[0]
 
@@ -275,7 +276,7 @@ def test_ctrl_c_stops_a_model_call(engine_for, settings, api, make_shell):
     visitor = Visitor("s1", "203.0.113.5", cancelled=cancelled)
     start = time.monotonic()
     with pytest.raises(Interrupted):
-        ask(engine, make_shell(), "journalctl", visitor)
+        ask(engine, make_shell(), "lsof", visitor)
     assert time.monotonic() - start < 1
     assert engine.budget.pending == {}
 
@@ -381,7 +382,7 @@ def test_calls_per_hour(store, settings):
 
 def test_exhausted_budget_makes_no_call(engine_for, settings, api, store, make_shell):
     engine = engine_for(configured(settings, api, "groq", budget_global_day=0.0))
-    assert ask(engine, make_shell(), "journalctl")[2] == "fallback"
+    assert ask(engine, make_shell(), "lsof")[2] == "fallback"
     assert not api.requests and store.one("SELECT error FROM answers WHERE source='budget'")
 
 
@@ -401,5 +402,5 @@ def test_the_visitor_address_is_not_sent_to_the_provider(engine_for, settings, a
     seen = runner("w; echo $SSH_CLIENT")
     runner.shell.transcript.append(("w", seen))
     assert "203.0.113.5" in seen
-    ask(engine, runner, "systemctl status nginx")
+    ask(engine, runner, "lsof -c nginx")
     assert "203.0.113.5" not in str(api.requests[0]["body"])

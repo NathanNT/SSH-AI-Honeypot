@@ -24,7 +24,9 @@ class ProviderError(Exception):
 
 
 class Refused(ProviderError):
-    """The provider or its safety layer declined to answer."""
+    """The provider or its safety layer declined to answer, or our broker did."""
+
+    blocked = ""  # what the filter of the broker found in the answer
 
 
 class Misconfigured(ProviderError):
@@ -373,7 +375,10 @@ def told(event: dict, status: int = 200) -> ProviderError:
     kind = Refused if event.get("kind") == "refused" else ProviderError
     if kind is ProviderError and status in (401, 403, 409):
         kind = Misconfigured
-    return kind(f"broker: {str(event.get('why'))[:100]}")
+    exc = kind(f"broker: {str(event.get('why'))[:100]}")
+    if kind is Refused:
+        exc.blocked = str(event.get("blocked") or "")[:40]
+    return exc
 
 
 def sse(response: httpx.Response, cancelled: threading.Event) -> Iterator[dict]:

@@ -55,7 +55,14 @@ class NativeReader:
         )
         for s in ended:
             events.append(self.event(s, s["started"], "client", {"version": s["client"], "hassh": s["hassh"]}, "end"))  # fmt: skip
-            events.append(self.event(s, s["ended"], "session.end", {"reason": s["end_reason"]}))
+            events.append(
+                self.event(
+                    s,
+                    s["ended"],
+                    "session.end",
+                    {"reason": s["end_reason"]} | ({"spoke": True} if s["spoke"] else {}),
+                )
+            )
             cursor["ended"] = s["ended"]
         return events, cursor
 

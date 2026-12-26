@@ -196,9 +196,7 @@ def figures(store: Store) -> dict:
         "sessions": row["n"],
         "sources": row["ips"],
         "logins": store.one("SELECT COUNT(*) AS n FROM auth WHERE ts>?", (since,))["n"],
-        "spoke": store.one(
-            "SELECT COUNT(DISTINCT session_id) AS n FROM answers WHERE error LIKE ?", (KEPT + "%",)
-        )["n"],
+        "spoke": store.one("SELECT COUNT(*) AS n FROM sessions WHERE spoke=1")["n"],
         "cost": store.spent("global", day),
         "cost_month": store.spent("global", day[:7]),
     }

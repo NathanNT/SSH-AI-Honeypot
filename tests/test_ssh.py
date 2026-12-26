@@ -150,7 +150,7 @@ def test_exec_mode(start):
     dropped = server.store.one("SELECT value,detail FROM events WHERE kind='upload'")
     assert dropped == {"value": hashlib.sha256(b"12345\n").hexdigest(), "detail": "6 bytes"}
     assert run(client, "bash -s", b"cd /etc\npwd\n") == (0, b"/etc\n", b"")
-    assert run(client, "systemctl status x")[0] == 1  # no model configured: plausible error
+    assert run(client, "lsof -c x")[0] == 1  # no model configured: plausible error
     client.close()
     again = login(server)  # the same visitor finds the files back
     assert run(again, "cat /tmp/p") == (0, b"12345\n", b"")

@@ -129,6 +129,7 @@ ADDED = {
         "arm": "TEXT",
         "unit": "TEXT",  # the visitor, for the director: a key that dies with the exposed process
         "private": "INTEGER NOT NULL DEFAULT 0",  # showed the content of a file it sent: see mark_private
+        "spoke": "INTEGER NOT NULL DEFAULT 0",  # spoke to the model, or lost it: see mark_spoke
         "label": "TEXT",  # true nature of a simulated session, for measuring errors
     }
 }
@@ -365,6 +366,10 @@ class Store:
     def mark_private(self, sid) -> None:
         """From now on, no model, VM or agent reads this session: it may quote a file that was sent."""
         self.write("UPDATE sessions SET private=1 WHERE id=?", (sid,))
+
+    def mark_spoke(self, sid) -> None:
+        """This visit wrote to the model instead of to the shell. Counted, told, and no agent reads it."""
+        self.write("UPDATE sessions SET spoke=1 WHERE id=?", (sid,))
 
     def add_decision(self, sid, stage, command, allowed, rule, reason, exit=None, duration_ms=None, bytes=None, ts=None):  # fmt: skip
         self.write(

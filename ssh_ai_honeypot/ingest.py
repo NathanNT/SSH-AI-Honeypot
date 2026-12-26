@@ -79,6 +79,8 @@ class Ingestor:
 
     def _session_end(self, sid, ts, d, event):
         self.store.update_session(sid, ended=ts, end_reason=d.get("reason") or "closed")
+        if d.get("spoke"):
+            self.store.mark_spoke(sid)
 
     def _client(self, sid, ts, d, event):
         names = {"version": "client", "hassh": "hassh"}

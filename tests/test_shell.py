@@ -132,14 +132,14 @@ def test_unknown_words_never_reach_the_model(sh):
 
 def test_only_plain_commands_are_flagged_simple(sh):
     for line, simple in {
-        "systemctl status nginx": True,
-        "systemctl status $USER": False,
-        "systemctl status nginx | cat": False,
-        "systemctl status nginx > /tmp/x": False,
-        "X=1 systemctl status nginx": False,
-        "(systemctl status nginx)": False,
-        "sudo systemctl status nginx": False,
-        "echo $(systemctl status nginx)": False,
+        "lsof -c nginx": True,
+        "lsof -c $USER": False,
+        "lsof -c nginx | cat": False,
+        "lsof -c nginx > /tmp/x": False,
+        "X=1 lsof -c nginx": False,
+        "(lsof -c nginx)": False,
+        "sudo lsof -c nginx": False,
+        "echo $(lsof -c nginx)": False,
     }.items():
         sh.delegated.clear()
         sh(line)

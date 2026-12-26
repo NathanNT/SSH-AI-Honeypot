@@ -25,7 +25,7 @@ SECRET = "a-secret-of-the-tests-only"
 MODEL = "groq:openai/gpt-oss-120b"
 QUESTION = {
     "user": "root", "cwd": "/root", "date": "2026-01-01 00:00 UTC", "users": ["root"], "files_in_cwd": [], "files_changed_in_session": [], "env": {}, "session": [],
-    "stdin": "", "stdout_is_pipe": False, "command": "systemctl is-active nginx", "reachable_on_network": [], "can_delegate": False,
+    "network": "ens18 10.1.1.2/24", "stdin": "", "stdout_is_pipe": False, "command": "lsof -u nginx", "reachable_on_network": [], "can_delegate": False,
 }  # fmt: skip
 ROOT = Path(__file__).parent.parent
 
@@ -223,14 +223,20 @@ def test_the_server_answers_through_the_broker(make, api, settings, store, make_
     runner.shell.client = "203.0.113.5"
     runner.shell.external = lambda sh, request: engine.answer(sh, request, visitor)
     try:
-        assert engine.notes == [] and runner("systemctl is-active 203.0.113.5") == "active\n"
+        assert engine.notes == [] and runner("lsof -u 203.0.113.5") == "active\n"
         assert (visitor.source, runner.shell.status) == ("model", 0)
         assert "203.0.113.5" not in json.dumps(api.requests)
         row = store.one("SELECT * FROM answers ORDER BY id DESC LIMIT 1")
         assert row["cost"] > 0 and b.store.spent("global", "") == pytest.approx(row["cost"])
+        # What the filter of the broker finds is told in a field of its own: the visitor loses the models.
+        api.reply = reply(RULES[:600])
+        assert runner("lsof -c mysqld") and visitor.source == "fallback"
+        assert runner.shell.vfs.muted and store.one("SELECT spoke FROM sessions")["spoke"] == 1
+        runner.shell.vfs.muted, runner.shell.vfs.doubts = False, 0
+        api.reply = reply("active\n", "[[exit:0]]")
         # A refusal of the broker is an ordinary failure for the visitor.
         b.broker.rate.most = 0
-        assert "nginx" not in runner("systemctl is-enabled nginx") and visitor.source == "fallback"
+        assert "nginx" not in runner("lsof -u nginx") and visitor.source == "fallback"
         assert "calls per hour" in store.one("SELECT error FROM answers WHERE source='model' ORDER BY id DESC LIMIT 1")["error"]  # fmt: skip
         server.should_exit = True
     finally:
@@ -338,7 +344,7 @@ def test_the_server_says_once_why_no_model_answers(split, store, make_shell, cap
         for n in range(3):
             runner, visitor = make_shell(), Visitor("s1", "203.0.113.5")
             runner.shell.external = lambda sh, request, v=visitor: engine.answer(sh, request, v)
-            shown = runner(f"systemctl is-active nginx{n}")
+            shown = runner(f"lsof -u nginx{n}")
             assert visitor.source == "fallback" and "defect" not in shown and said not in shown
     finally:
         engine.close()
@@ -354,9 +360,9 @@ def test_an_ordinary_failure_is_no_defect(split, api, store, make_shell, capsys)
     runner.shell.external = lambda sh, request: engine.answer(sh, request, visitor)
     try:
         api.reply = (500, {})
-        runner("systemctl is-active nginx")
+        runner("lsof -u nginx")
         b.broker.rate.most = 0
-        runner("systemctl is-active ssh")
+        runner("lsof -u ssh")
     finally:
         engine.close()
     assert "[defect]" not in capsys.readouterr().out

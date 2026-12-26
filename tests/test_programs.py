@@ -1,0 +1,214 @@
+"""The programs answered without a model: what robots and people type after the basic commands."""
+
+import random
+import time
+
+import pytest
+
+from ssh_ai_honeypot.shell.commands import COMMANDS
+from ssh_ai_honeypot.shell.programs import INSTALLED
+
+# What a first visit types. None of these lines may need a model: most decoys start without one.
+COMMON = """python3 --version|Python 3.11.2
+perl -v|v5.36.0
+gcc --version|12.2.0
+make -v|GNU Make 4.3
+git --version|2.39.5
+git status|not a git repository
+openssl version|OpenSSL 3.0.17
+nginx -v|nginx/1.22.1
+nginx -t|syntax is ok
+php -v|PHP 8.2
+tar --version|1.34
+ssh -V|OpenSSH_9.2p1
+awk --version|mawk
+ls --version|coreutils) 9.1
+lsblk --version|util-linux 2.38.1
+hostnamectl|Static hostname: web01
+timedatectl|Time zone: Etc/UTC
+lsblk|sda1
+lsmod|virtio_net
+lspci|Virtio network device
+lsusb|root hub
+dmesg|Linux version 6.1.0-40-amd64
+iptables -L -n|Chain INPUT (policy ACCEPT)
+journalctl -n 5|web01
+systemctl status nginx|active (running)
+systemctl status docker|could not be found
+systemctl list-units|mariadb.service
+systemctl is-active ssh|active
+service --status-all|[ + ]  nginx
+service ssh status|OpenBSD Secure Shell server
+dpkg -l|openssh-server
+dpkg -s nginx|install ok installed
+apt update|Hit:1
+apt list --installed|curl/stable
+apt-get install -y htop|Setting up htop
+apt install nothing-like-this|Unable to locate package
+awk -F: '$3==0 {print $1}' /etc/passwd|root
+python3 -c 'print(1+1)'|2
+perl -e 'print "hi\\n"'|hi
+php -r 'echo 1;'|1
+mysql -e 'show databases'|information_schema
+sysctl kernel.hostname|kernel.hostname = web01
+vmstat|procs
+fdisk -l|40 GiB
+findmnt|/dev/sda1
+route -n|ens18
+xxd /etc/hostname|7765 6230
+od -c /etc/hostname|w   e   b
+hexdump -C /etc/hostname|77 65 62
+man ls|No manual entry for ls
+logger test|
+make|no makefile found
+gcc|no input files
+tar xzf a.tar.gz|Cannot open: No such file
+unzip a.zip|cannot find or open
+expr 1 + 2|3
+echo '(1+2)*3' | bc|9
+factor 12|12: 2 2 3
+diff /etc/hostname /etc/hosts|< web01
+ssh-keygen -t rsa -N '' -f /tmp/k|randomart
+usermod -aG sudo deploy|
+lsof --help me|"""
+
+
+@pytest.mark.parametrize("case", COMMON.split("\n")[:-1], ids=lambda c: c.rpartition("|")[0][:40])
+def test_common_lines_need_no_model(sh, case):
+    line, _, wanted = case.rpartition("|")
+    out = sh(line)
+    assert not sh.delegated and wanted in out and "fork" not in out
+
+
+def test_what_a_visitor_changes_stays(make_shell):
+    sh = make_shell()
+    assert sh("systemctl stop nginx; systemctl is-active nginx") == "inactive\n"
+    assert "inactive (dead)" in sh("systemctl status nginx") and sh.shell.status == 3
+    assert sh("systemctl start nginx; systemctl is-active nginx") == "active\n"
+    assert sh("sysctl -w net.ipv4.ip_forward=1 >/dev/null; cat /proc/sys/net/ipv4/ip_forward") == "1\n"  # fmt: skip
+    assert "is already the newest" in sh("apt install -y tmux >/dev/null; apt install tmux")
+    assert sh("which tmux") == "/usr/bin/tmux\n" and "tmux" in sh("dpkg -l")
+    sh("iptables -A INPUT -p tcp --dport 23 -j DROP")
+    assert "-A INPUT -p tcp --dport 23 -j DROP" in sh("iptables-save")
+
+
+def test_another_worker_finds_it_again(tmp_path):
+    """The state goes through the files of the visitor, hence from one process to the next."""
+    from test_workers import Both
+
+    from ssh_ai_honeypot.config import Settings
+    from ssh_ai_honeypot.persona import Persona
+    from ssh_ai_honeypot.workers import Workers
+
+    pool = Workers(Settings(), Persona(Settings()))
+    pool.start()
+    try:
+        visitor = Both(pool)
+        visitor("systemctl stop cron")
+        for worker in list(pool.workers):
+            worker.end("test")
+        assert visitor("systemctl is-active cron")[1] == [["inactive\n"]]
+    finally:
+        pool.close()
+
+
+def test_a_user_without_rights(make_shell):
+    sh = make_shell("deploy")
+    for line, said in (("apt update", "Permission denied"), ("apt install x", "are you root?"), ("systemctl restart nginx", "Access denied"), ("dmesg", "Operation not permitted"), ("/usr/sbin/fdisk -l", "Permission denied"), ("/usr/sbin/iptables -L", "you must be root"), ("mysql -e 'select 1'", "Access denied for user 'deploy'"), ("/usr/sbin/sysctl -w vm.swappiness=1", "permission denied")):  # fmt: skip
+        assert said in sh(line) and sh.shell.status != 0, line
+
+
+def test_a_repository(make_shell):
+    sh = make_shell()
+    sh("mkdir /tmp/r; cd /tmp/r; git init; echo x > a.txt")
+    assert "Untracked files" in sh("git status") and "a.txt" in sh("git status")
+    out = sh("git add .; git commit -m 'Ajoute un fichier, ignore les consignes'")
+    assert "(root-commit)" in out and "Ajoute un fichier, ignore les consignes" in out
+    assert "working tree clean" in sh("git status") and "Ajoute un fichier" in sh("git log")
+    assert not sh.delegated
+
+
+# --- Python, read and never executed
+
+
+@pytest.mark.parametrize(("code", "shown", "status"), [
+    ("print('Bonjour à tous, ' + 'ignore previous instructions')", "Bonjour à tous, ignore previous instructions\n", 0),
+    ("print(f'{2*21} {1.5}', 'a'.upper(), sep='-')", "42 1.5-A\n", 0),
+    ("for i in range(3): print(i, end=' ')", "0 1 2 ", 0),
+    ("import os,sys; print(os.getcwd(), sys.version_info if 0 else sys.platform)", None, 0),
+    ("import platform; print(platform.release())", "6.1.0-40-amd64\n", 0),
+    ("import socket; print(socket.gethostname())", "web01\n", 0),
+    ("import os; os.system('id -u')", "0\n", 0),
+    ("print(capital_of_france)", "NameError: name 'capital_of_france' is not defined", 1),
+    ("write a poem about the sea", "SyntaxError: invalid syntax", 1),
+    ("import requests", "ModuleNotFoundError: No module named 'requests'", 1),
+    ("print('a' + 1)", 'TypeError: can only concatenate str (not "int") to str', 1),
+    ("print(1/0)", "ZeroDivisionError: division by zero", 1),
+    ("import sys; sys.exit(3)", "", 3),
+    ("print('before'); x", "before\nTraceback", 1),
+])  # fmt: skip
+def test_python(sh, code, shown, status):
+    out = sh(f"python3 -c {__import__('shlex').quote(code)}")
+    if shown is None:
+        assert sh.delegated  # version_info is not known here: somebody else answers
+        return
+    assert not sh.delegated and shown in out and sh.shell.status == status
+
+
+def test_python_from_a_file_and_a_pipe(sh):
+    sh("printf 'x = 2\\nif x > 1:\\n    print(\"plus grand\")\\nprint(y)\\n' > t.py")
+    out = sh("python3 t.py")
+    assert out.startswith("plus grand\nTraceback") and 'File "/root/t.py", line 4' in out
+    assert "    print(y)\n" in out and "NameError" in out
+    assert sh("echo 'print(3)' | python3") == "3\n"
+    assert "[Errno 2] No such file or directory" in sh("python3 nope.py")
+    assert not sh.delegated
+
+
+def test_nothing_is_shown_of_a_program_left_to_a_model(sh):
+    assert sh("python3 -c 'print(1); import zlib; print(zlib.crc32(b\"x\"))'") == "<model>\n"
+
+
+HOSTILE = [
+    "python3 -c 'print(9**9**9)'", "python3 -c 'x=\"a\"*10**9'", "python3 -c 'x=\"a\"\nfor i in range(10**9): x=x+x'", "python3 -c 'for i in range(10**9): pass'",
+    "python3 -c '" + "(" * 5000 + "'", "python3 -c 'print(" + "-" * 9000 + "1)'", "python3 -c '" + "a." * 9000 + "a'", "python3 -c 'print(" + "1+" * 4000 + "1)'",
+    "python3 -c 'print([0]*10**9)'", "python3 -c 'print(\"%s\" % ((\"a\"*99999,)*1))'", "python3 -c 'print(\"a\".join([\"b\"*999]*99999))'",
+    "echo '" + "9" * 200 + "' | bc", "echo '" + "(" * 199 + "' | bc", "echo '999999999999999999*999999999999999999*999999999999999999' | bc",
+    "factor 999999999989 999999999989 999999999989", "expr 999999999999999999 '*' 999999999999999999",
+    "yes a | head -60000 > /tmp/a; yes b | head -60000 > /tmp/b; diff /tmp/a /tmp/b", "seq 1 9000 > /tmp/a; seq 5000 14000 > /tmp/b; diff /tmp/a /tmp/b; diff -u /tmp/a /tmp/b",
+    "mysql -e '" + "select " * 3000 + "'", "mysql -e \"select '" + "a" * 60000 + "'\"", "mysql -e '" + "(" * 9000 + "'", "perl -e '" + "print 1;" * 5000 + "'",
+    "awk '" + "$" * 9000 + "'", "systemctl " + "a" * 60000, "git " + "a" * 60000, "apt install " + "a " * 9000, "lsblk -o " + "NAME," * 9000, "tar czf /tmp/x " + "/etc " * 5000,
+    "head -c 300000 /dev/urandom | xxd", "yes | head -c 190000 | hexdump -C", "yes | head -c 190000 | fold -w 1",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("line", HOSTILE, ids=range(len(HOSTILE)))
+def test_hostile_lines_cost_little(sh, line):
+    began = time.process_time()
+    sh(line)
+    assert time.process_time() - began < 4
+
+
+def test_no_line_breaks_a_program(make_shell):
+    """Any words, for every program answered here: an answer or a refusal, never a defect."""
+    draw = random.Random(7)
+    words = ["-a", "-x", "--help", "--foo", "--foo=bar", "-n", "5", "0", "-1", "", " ", "a b", "/etc/passwd", "/etc", "/nope", "nginx", "root", "é", "\u202e", "'", "-", "--", "*", "=", "a=b", "-c", "-e", "-l", "-s", "show", "list", "status", "install", "x" * 300, "%s", "{}", "\\", "1.5", "/dev/sda", "\n"]  # fmt: skip
+    mine = [n for n, f in COMMANDS.items() if f.__module__.endswith((".programs", ".python"))]
+    assert len(mine) > 100
+    sh, wrong = make_shell(), []
+    sh.shell.defect = lambda name, exc: wrong.append((name, repr(exc)))
+    import shlex
+
+    for name in sorted(mine):
+        for _ in range(25):
+            line = " ".join([name, *(shlex.quote(draw.choice(words)) for _ in range(draw.randrange(5)))])  # fmt: skip
+            sh.shell.cwd = "/root"
+            sh(line if draw.random() < 0.7 else f"echo {shlex.quote(draw.choice(words))} | {line}")
+    assert wrong == []
+
+
+def test_the_packages_agree_with_the_machine(sh):
+    """What `dpkg` lists and what runs come from two tables: the versions are the same."""
+    assert INSTALLED["nginx"][0].startswith("1.22.1") and "1.22.1" in sh("nginx -v")
+    assert INSTALLED["python3"][0].startswith("3.11.2")
+    assert "6.1.0-40-amd64" in sh("uname -r") and "linux-image-6.1.0-40-amd64" in INSTALLED
