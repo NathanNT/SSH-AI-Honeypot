@@ -311,3 +311,201 @@ def test_tab_on_a_hostile_line_is_cheap(shell):
     assert time.process_time() - began < 0.5
     assert complete(shell, "true; unam") == "e " and complete(shell, "cat /etc/hostn") == "ame "
     assert complete(shell, "ls unam") == ""
+
+
+# --- findings of the hostile review of 26 December 2026
+
+
+def out(shell, line):
+    parts = []
+    sink = type("S", (), {"write": lambda self, t: parts.append(t)})()
+    status = shell.run_line(line, IO("", sink, sink, tty_in=False))
+    return status, "".join(parts)
+
+
+@pytest.mark.parametrize("tool", ["grep -E '{0}' /tmp/f", "sed -E 's/{0}/x/' /tmp/f", "awk '/{0}/ {{print $1}}' /tmp/f", "awk -F '{0}' '{{print $1}}' /tmp/f", "sed -E 's/" + "(x)" * 12 + "/{0}/' /tmp/f"])  # fmt: skip
+def test_huge_expressions_are_refused(shell, tool):
+    began = time.process_time()
+    run(shell, "a=$(printf '%0900d' 0); for i in 1 2 3 4; do echo $a >> /tmp/f; done")
+    run(shell, tool.format("(0?){200}" * 40))
+    assert time.process_time() - began < 1
+
+
+def test_unread_data_is_bounded(start):  # noqa: F811
+    """A client that ignores the window fills the memory of a server that does not check it."""
+    server = start()
+    client = login(server)
+    channel = client.get_transport().open_session()
+    channel.out_window_size = 1 << 30
+    sent = 0
+    try:
+        for _ in range(160):  # 5 MB
+            sent += channel.send(b"x" * 32000)
+            time.sleep(0.002)
+    except (OSError, EOFError):
+        pass
+    limit = time.time() + 5
+    while client.get_transport().is_active() and time.time() < limit:
+        time.sleep(0.05)
+    assert not client.get_transport().is_active()
+
+
+def test_oversized_packets_are_refused_before_login(start):  # noqa: F811
+    import socket
+
+    server = start()
+    with socket.create_connection(("127.0.0.1", server.port), 5) as raw:
+        raw.recv(200)
+        raw.sendall(b"SSH-2.0-x\r\n" + (40_000_000).to_bytes(4, "big") + b"\x00" * 60000)
+        raw.settimeout(5)
+        data = b"x"
+        try:
+            while data:
+                data = raw.recv(4096)
+        except (ConnectionError, TimeoutError) as exc:
+            assert not isinstance(exc, TimeoutError), "still waiting for 40 MB"
+
+
+def test_reconnecting_does_not_escape_the_share(start):  # noqa: F811
+    server = start()
+    server.share.spend("127.0.0.1", server.share.burst + 0.3)  # in debt: 2 seconds at this rate
+    client = login(server)
+    began = time.time()
+    _in, shown, _err = client.exec_command("echo ok", timeout=20)
+    assert shown.read() == b"ok\n" and time.time() - began > 1.2
+    client.close()
+
+
+def test_large_commands_are_not_kept(start):  # noqa: F811
+    server = start()
+    client = login(server)
+    with pytest.raises(Exception, match=r".*"):
+        client.exec_command("x" * 200_000, timeout=5)
+    client.close()
+    client = login(server)
+    client.exec_command("x" + "y" * 100_000, timeout=10)[1].read()
+    state = next(iter(server.states.values()))
+    assert sum(len(a) + len(b) for a, b in state.transcript) < 5000
+    client.close()
+
+
+def test_enter_during_cat_is_linear_and_counted(start):  # noqa: F811
+    server = start()
+    spent = []
+    real = server.share.spend
+    server.share.spend = lambda unit, seconds: spent.append(seconds) or real(unit, 0)
+    t = Terminal(login(server))
+    t.channel.settimeout(60)
+    t.channel.sendall("cat > /dev/null\r" + "\r" * 20000 + "\x04")
+    t.channel.sendall("\r" * 5000 + "echo done\r")
+    text = ""
+    while "\r\ndone\r\n" not in text:
+        text = (text + t.channel.recv(65536).decode())[-200:]
+    assert 0.2 < sum(spent) < 6
+    t.channel.close()
+
+
+def test_tab_in_a_deep_folder_is_cheap(shell):
+    from ssh_ai_honeypot.server import complete
+
+    run(shell, "mkdir -p /tmp" + "/d" * 400 + "; cd /tmp" + "/d" * 400 + "; for i in {1..400}; do echo > f$i; done")  # fmt: skip
+    began = time.process_time()
+    for _ in range(5):
+        complete(shell, "ls /tmp" + "/d" * 400 + "/f")
+    assert time.process_time() - began < 1.5
+
+
+def test_owners_and_links_count_in_the_file_system(shell):
+    from ssh_ai_honeypot.vfs import MAX_OVERLAY_BYTES
+
+    assert out(shell, "touch /tmp/f; chown " + "x" * 5000 + " /tmp/f")[1].count("invalid user") == 1
+    assert out(shell, "chown nobody:nogroup /tmp/f && chown 1000:1000 /tmp/f && chgrp mail /tmp/f")[0] == 0  # fmt: skip
+    for n in range(12):
+        run(shell, A + f"for i in {{1..200}}; do ln -s ${{a:0:1000}} /tmp/l{n}.$i; done")
+    kept = sum(len(p) + len(n.target) + len(n.owner) for p, n in shell.vfs.overlay.items() if n)
+    assert kept < MAX_OVERLAY_BYTES * 1.2 and shell.vfs.used >= kept
+    assert "File name too long" in out(shell, "ln -s " + "x" * 3000 + " /tmp/long")[1]
+
+
+def test_a_bad_path_does_not_close_the_session(shell):
+    assert out(shell, "echo /" + "a" * 1100 + "/*")[0] == 0
+    assert out(shell, "ln -s loop /tmp/loop; echo /tmp/loop/*") == (0, "/tmp/loop/*\n")
+    assert out(shell, "ls < /tmp/" + "a" * 2000)[0] != 0
+
+
+def test_a_quote_left_open_inside_runs_once(shell):
+    for line in ("echo RUN; eval 'echo \"'", "echo RUN; echo ${zz:-$(}", "echo RUN; bash -c 'echo \"'"):  # fmt: skip
+        status, text = out(shell, line)
+        assert status and text.startswith("RUN\n") and "unexpected" in text, line
+
+
+def test_subsystem_requests_are_capped(start):  # noqa: F811
+    import paramiko
+
+    server = start()
+    client = login(server)
+    channel = client.get_transport().open_session()
+    for _ in range(60):
+        try:
+            channel.invoke_subsystem("sftp")
+        except (paramiko.SSHException, OSError, EOFError):
+            pass
+    time.sleep(0.3)
+    assert len(server.store.rows("SELECT 1 FROM events WHERE kind='subsystem'")) <= 10
+    client.close()
+
+
+def test_exit_in_a_pipe_or_in_the_background_stays(shell):
+    assert out(shell, "exit 3 | cat; echo here") == (0, "here\n")
+    assert out(shell, "echo a | exit 3; echo $?") == (0, "3\n")
+    assert "here" in out(shell, "exit & echo here")[1]
+
+
+def test_installing_on_a_full_disk(start, monkeypatch):  # noqa: F811
+    from ssh_ai_honeypot.ai.engine import Engine
+
+    server = start()
+    vfs = server.persona.new_vfs("root")
+    shell = Shell(server.persona, vfs, "root")
+    monkeypatch.setattr("ssh_ai_honeypot.vfs.MAX_OVERLAY_NODES", 0)
+    Engine.apply_install(shell, ["apt", "install", "nmap"])  # no exception
+    assert not shell.which("nmap")
+
+
+def test_what_was_seen_is_bounded_in_size(shell):
+    for i in range(3000):
+        shell.vfs.seen.add("missing", f"/tmp/{i}" + "x" * 900)
+    assert sum(map(len, shell.vfs.seen.missing)) < MB and shell.vfs.seen.full
+
+
+def test_techniques_are_cached_by_their_short_form():
+    from ssh_ai_honeypot import analysis
+
+    analysis.techniques_of("id " + "y" * 3990)
+    before = analysis.techniques_of_text.cache_info()
+    analysis.techniques_of("id " + "y" * 3500)  # the same once shortened
+    after = analysis.techniques_of_text.cache_info()
+    assert after.hits == before.hits + 1 and after.maxsize <= 20_000
+
+
+def test_interrupted_su_gives_the_prompt_back(shell):
+    from ssh_ai_honeypot.shell import Interrupted
+
+    def ask(prompt):
+        raise Interrupted
+
+    shell.ask = ask
+    sink = Sink()
+    with pytest.raises(Interrupted):
+        shell.run_line("sudo -u deploy su", IO("", sink, sink, tty_in=True))
+    assert shell.user == "root"
+
+
+def test_closer_to_bash(shell):
+    for line, wanted in {
+        "x=$(false); echo $?": "1\n", "set -- a b; echo $1 $2 $#": "a b 2\n", "echo {a..c} {1..7..3} {08..10} {3..1}": "a b c 1 4 7 08 09 10 3 2 1\n",
+        "echo a b | xargs -I{} echo x{}y": "xa by\n", "printf 'a\\nb\\n' | xargs -I % echo %%": "aa\nbb\n", "echo a b c | xargs -n2 echo +": "+ a b\n+ c\n",
+        "v=1; echo 2 | read v; echo $v": "1\n", "x=abcde; echo ${x:1:-1} ${x: -2}": "bcd de\n", "echo $((1?2:3)) $((0?2:3)) $((!0)) $((!5)) $((3,4)) $((1!=2))": "2 3 1 0 4 1\n",
+        "x=; echo [${x-d}] [${x:-d}] [${y-d}]": "[] [d] [d]\n", "cat <<E\n`echo in`\nE": "in\n",
+    }.items():  # fmt: skip
+        assert out(shell, line)[1] == wanted, line

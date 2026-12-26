@@ -256,7 +256,7 @@ def printf(sh, argv, io):
 @cmd("exit", "logout", builtin=True)
 def exit_(sh, argv, io):
     status = int(argv[1]) % 256 if len(argv) > 1 and is_number(argv[1]) else sh.status
-    if sh.depth or not sh.interactive:
+    if sh.depth or sh.forks or not sh.interactive:
         raise ExitShell(status)
     io.err.write("exit\n" if sh.stack else "logout\n")
     sh.pop(status)
@@ -319,6 +319,8 @@ def quiet_builtin(sh, argv, io):
             io.out.write("unlimited\n")
     if argv[0] == "alias" and len(argv) == 1:
         io.out.write("alias ls='ls --color=auto'\n")
+    if argv[0] == "set" and "--" in argv:
+        sh.args = [sh.args[0], *argv[argv.index("--") + 1 :]]
     if argv[0] == "set" and len(argv) == 1:
         io.out.write(joined(f"{k}={v}" for k, v in sorted(sh.env.items())))
 
@@ -565,7 +567,11 @@ def su(sh, argv, io, restore=None):
         io.err.write(f"su: user {target} does not exist or the user entry does not contain all the required fields\n")  # fmt: skip
         return 1
     if sh.user != "root":
-        password = sh.ask("Password: ") if io.tty_in else None
+        try:
+            password = sh.ask("Password: ") if io.tty_in else None
+        except BaseException:  # Ctrl-C at the prompt
+            sh.user = actual
+            raise
         if password is None:
             sh.user = actual
             io.err.write("su: Authentication failure\n")
@@ -621,17 +627,40 @@ def env(sh, argv, io):
     io.out.write(joined(f"{k}={v}" for k, v in {**sh.env, **extra, "_": "/usr/bin/env"}.items()))
 
 
+def xargs(sh, args, io):
+    each, mark = 0, ""
+    while args and args[0].startswith("-"):
+        flag = args.pop(0)
+        letter, value = flag[1:2], flag[2:]
+        if letter in ("n", "I", "L", "P", "s", "d", "E") and not value and args:
+            value = args.pop(0)
+        if letter in ("n", "L") and is_number(value):
+            each = max(1, int(value))
+        elif letter == "I":
+            mark = value or "{}"
+    args, text, status = args or ["echo"], io.stdin or "", 0
+    if mark:
+        rounds = [[a.replace(mark, line.strip()) for a in args] for line in lines_of(text)[:500]]
+    else:
+        words = text.split()[:2000]
+        rounds = [args + words[i : i + each] for i in range(0, len(words), each)][:500] if each else [args + words]  # fmt: skip
+    for made in rounds:
+        sh.meter.charge(sum(map(len, made)))
+        status = sh.execute(made, IO("", io.out, io.err, io.piped)) or status
+    return status
+
+
 @cmd("nohup", "setsid", "nice", "ionice", "stdbuf", "time", "timeout", "xargs")
 def wrapper(sh, argv, io):
     args = argv[1:]
+    if argv[0] == "xargs":
+        return xargs(sh, args, io)
     while args and args[0].startswith("-"):
         flag = args.pop(0)
         if flag in ("-n", "-c", "-s", "-k", "-I", "-P", "-L") and args:
             args.pop(0)
     if argv[0] == "timeout" and args:
         args.pop(0)
-    if argv[0] == "xargs":
-        args = (args or ["echo"]) + (io.stdin or "").split()[:2000]
     if not args:
         return 0
     if argv[0] == "nohup" and not io.piped:
@@ -988,6 +1017,15 @@ def chmod(sh, argv, io):
     return status
 
 
+def known_account(sh, kind: str, name: str) -> bool:
+    if len(name) > 32:
+        return False
+    node = sh.vfs.peek("/etc/passwd" if kind == "user" else "/etc/group")
+    lines = node.content.splitlines() if node else []
+    own = kind == "group" and sh.ids(name) is not None  # each account has a group of its name
+    return is_number(name) or own or any(x.startswith(name + ":") for x in lines)
+
+
 @cmd("chown", "chgrp", "chattr", "lsattr")
 def chown(sh, argv, io):
     args = [a for a in argv[1:] if not re.match(r"[-+][a-zA-Z]", a)]
@@ -1004,6 +1042,10 @@ def chown(sh, argv, io):
         io.err.write(f"{argv[0]}: missing operand\n")
         return 1
     status, (owner, _, group) = 0, args[0].partition(":")
+    for kind, name in (("group" if argv[0] == "chgrp" else "user", owner), ("group", group)):
+        if name and not known_account(sh, kind, name):
+            io.err.write(f"{argv[0]}: invalid {kind}: ‘{args[0][:200]}’\n")
+            return 1
     for name in args[1:]:
         try:
             if sh.user != "root":
@@ -1345,16 +1387,20 @@ def wc(sh, argv, io):
 
 
 MAX_PROGRAM = 2000  # characters of a sed or awk program
+MAX_REGEX = 3000  # size of a compiled expression: the time per character grows with it
 
 
 class Pattern:
     """A pattern typed by a visitor, run by RE2: its time is linear, `re` can take hours."""
 
-    def __init__(self, pattern: str, ignore: bool):
+    def __init__(self, pattern: str, ignore: bool, groups: bool = False):
         options = re2.Options()
-        options.case_sensitive, options.log_errors, options.max_mem = not ignore, False, 1 << 20
+        options.case_sensitive, options.log_errors, options.max_mem = not ignore, False, 1 << 18
+        options.never_capture = not groups  # each group multiplies the work
         self.source, self.ignore = pattern, ignore
         self.compiled = re2.compile(encodable(pattern), options)
+        if self.compiled.programsize > MAX_REGEX or self.compiled.groups > 9:
+            raise re2.error("Regular expression too big")
 
     def search(self, line: str):
         return self.compiled.search(encodable(line[:4000]))
@@ -1387,7 +1433,7 @@ def encodable(text: str) -> str:
     return text.encode("utf-8", "replace").decode("utf-8")
 
 
-def safe_regex(pattern, extended, ignore, fixed=False) -> Pattern | None:
+def safe_regex(pattern, extended, ignore, fixed=False, groups=False) -> Pattern | None:
     """Translate a grep pattern; None if it is not supported (back-references, huge repeats)."""
     if len(pattern) > 1000:
         return None
@@ -1398,7 +1444,7 @@ def safe_regex(pattern, extended, ignore, fixed=False) -> Pattern | None:
             pattern = re.sub(r"\\([|(){}+?])|([|(){}+?])", lambda m: m[1] or "\\" + m[2], pattern)
         pattern = pattern.replace(r"\<", r"\b").replace(r"\>", r"\b")
     try:
-        return Pattern(pattern, ignore)
+        return Pattern(pattern, ignore, groups)
     except re2.error:
         return None
 
@@ -1418,7 +1464,7 @@ def grep(sh, argv, io):
         return 2
     regex = safe_regex(pattern, "E" in flags or argv[0] == "egrep", "i" in flags, "F" in flags or argv[0] == "fgrep")  # fmt: skip
     if regex is None:
-        return DELEGATE
+        return too_big(argv, pattern, io)
     if "w" in flags:
         try:
             regex = Pattern(rf"\b(?:{regex.source})\b", regex.ignore)
@@ -1458,6 +1504,14 @@ def grep(sh, argv, io):
     return 0 if hit else 1
 
 
+def too_big(argv, pattern: str, io):
+    """An expression that RE2 refuses: a long one gets the message of the tool, a short one a model."""
+    if len(pattern) < 200:
+        return DELEGATE
+    io.err.write(f"{argv[0]}: regular expression too big\n")
+    return 2
+
+
 def substitution(program: str) -> tuple[str, str, str] | None:
     """s/old/new/flags, read once from left to right."""
     if program[:1] != "s" or program[1:2] not in tuple("/|#,:@"):
@@ -1489,9 +1543,9 @@ def sed(sh, argv, io):
     m = substitution(program)
     line_range = re.fullmatch(r"(\d+)(?:,(\d+|\$))?p", program) if "n" in flags else None
     if m and "n" not in flags:
-        regex = safe_regex(m[0], "r" in flags or "E" in flags, "I" in m[2])
+        regex = safe_regex(m[0], "r" in flags or "E" in flags, "I" in m[2], groups=True)
         if regex is None:
-            return DELEGATE
+            return too_big(argv, m[0], io)
         # The replacement in pieces: text, or the number of a group.
         pieces = [int(x[1]) if x[1] else 0 if x[0] == "&" else x[2] or x[0] for x in re.finditer(r"\\(\d)|&|\\(.)|[^\\&]+", m[1], re.S)]  # fmt: skip
 
@@ -1541,11 +1595,11 @@ def awk(sh, argv, io):
         pos = t.end()
     regex = safe_regex(m[1], True, False) if m[1] else None
     if m[1] and regex is None:
-        return DELEGATE
+        return too_big(argv, m[1], io)
     fs = flags.get("F")
     splitter = safe_regex(fs, True, False) if fs and len(fs) > 1 else None
     if fs == "" or fs and len(fs) > 1 and splitter is None:
-        return DELEGATE
+        return too_big(argv, fs, io)
     for _name, text in inputs(sh, names, io, argv[0]):
         for n, line in enumerate(sh.meter.each(lines_of(text or "")), 1):
             if regex and not regex.search(line) or m[2] and int(m[2]) != n:

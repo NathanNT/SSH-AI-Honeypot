@@ -32,8 +32,8 @@ def watch() -> None:
 
 
 class Meter:
-    def __init__(self) -> None:
-        self.calls = 0
+    def __init__(self, cpu: float = MAX_CPU) -> None:
+        self.calls, self.cpu = 0, cpu
         self.renew()
 
     def renew(self) -> float:
@@ -50,7 +50,7 @@ class Meter:
             self.over = True
             raise LimitReached
         self.calls += 1
-        if (size > 4096 or not self.calls & 31) and time.thread_time() - self.began > MAX_CPU:
+        if (size > 4096 or not self.calls & 31) and time.thread_time() - self.began > self.cpu:
             self.over = True
             raise LimitReached
 

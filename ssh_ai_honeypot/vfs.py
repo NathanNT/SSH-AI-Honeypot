@@ -42,6 +42,12 @@ class Node:
     origin: str = ""
 
     @property
+    def weight(self) -> int:
+        """Memory it takes, roughly: a character outside ASCII may cost four bytes."""
+        names = len(self.owner) + len(self.group) + len(self.target) + len(self.origin)
+        return names + len(self.content) * (1 if self.content.isascii() else 4)
+
+    @property
     def print(self) -> str:
         """Fingerprint of everything `ls -l` and `cat` show."""
         text = f"{self.mode} {self.owner} {self.group} {int(self.mtime)} {self.size} {self.content}"
@@ -68,15 +74,18 @@ class Seen:
     facts: set[str] = field(default_factory=set)  # "db:db01/portail", "host:intra01", ...
     news: list[tuple[str, str, str]] = field(default_factory=list)  # not yet sent to the director
     full: bool = False
+    on: bool = True  # False when no director is there to read it
+    weight: int = 0
 
-    LIMIT = 6000
+    LIMIT, WEIGHT = 6000, 500_000
 
     def add(self, kind: str, name: str, value: str = "") -> None:
         table = {"file": self.files, "folder": self.folders, "missing": self.missing, "own": self.own}.get(kind, self.facts)  # fmt: skip
         key = f"{kind}:{name}" if table is self.facts else name
-        if key in table or self.full:
+        if not self.on or self.full or key in table:
             return
-        if sum(map(len, (self.files, self.folders, self.missing, self.own, self.facts))) >= self.LIMIT:  # fmt: skip
+        self.weight += len(name)
+        if sum(map(len, (self.files, self.folders, self.missing, self.own, self.facts))) >= self.LIMIT or self.weight > self.WEIGHT:  # fmt: skip
             self.full = True
             self.news.append(("full", "", ""))
             return
@@ -188,7 +197,8 @@ class Vfs:
     # --- changes
     def _put(self, path: str, node: Node | None) -> None:
         old = self.overlay.get(path)
-        delta = (len(node.content) if node else 0) - (len(old.content) if old else 0)
+        delta = (node.weight if node else 0) - (old.weight if old else 0)
+        delta += 0 if path in self.overlay else len(path)
         if self.used + delta > MAX_OVERLAY_BYTES or (
             path not in self.overlay and len(self.overlay) >= MAX_OVERLAY_NODES
         ):
@@ -263,6 +273,8 @@ class Vfs:
 
     def symlink(self, path: str, target: str, user: str) -> None:
         path = self.resolve(path, follow=False)
+        if len(target) > MAX_PATH:
+            raise VfsError("File name too long")
         if self._raw(path):
             raise VfsError("File exists")
         self._parent_writable(path, user)

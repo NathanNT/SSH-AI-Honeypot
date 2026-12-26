@@ -118,14 +118,15 @@ WALLETS = (
 DOWNLOAD_RUN = {"T1105", "T1059.004"}
 
 
-@lru_cache(maxsize=50_000)
 def techniques_of(line: str) -> frozenset[str]:
-    """Cached: the dashboard asks again for the same lines every few seconds.
-
-    Runs of blanks are collapsed and the length is bounded, which keeps every pattern fast.
-    """
+    """Runs of blanks are collapsed and the length is bounded, which keeps every pattern fast."""
     text = re.sub(r"[ \t\r]+", " ", re.sub(r"\s*\n\s*", "\n", line[:4000]))
-    text = re.sub(r"\n+", "\n", text)[:1500]
+    return techniques_of_text(re.sub(r"\n+", "\n", text)[:1500])
+
+
+@lru_cache(maxsize=20_000)
+def techniques_of_text(text: str) -> frozenset[str]:
+    """Cached under the short form: the dashboard asks again for the same lines every few seconds."""
     return frozenset(tid for tid, pattern in PATTERNS if pattern.search(text))
 
 

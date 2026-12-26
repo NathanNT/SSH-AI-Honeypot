@@ -18,6 +18,7 @@ from ..limits import ip_unit
 from ..persona import Persona, stable_int
 from ..shell import External, Interrupted, Shell
 from ..store import Store
+from ..vfs import VfsError
 from .budget import Budget, BudgetExceeded
 from .guard import Blocked, Guard
 from .pricing import Price, default_effort, price_of
@@ -280,7 +281,7 @@ class Engine:
 
     def finish(self, shell, request, text: str, status: int, visitor: Visitor) -> int:
         """State changes are decided here, by code; the model never edits the session."""
-        shell.transcript.append((request.line, text[:2000]))
+        shell.transcript.append((request.line[:500], text[:2000]))
         del shell.transcript[:-20]
         if status == 0 and visitor.source != "fallback" and request.user == "root":
             self.apply_install(shell, request.argv)
@@ -293,8 +294,11 @@ class Engine:
         for name in argv[argv.index("install") + 1 :][:10]:
             if re.fullmatch(r"[a-z0-9][a-z0-9.+-]{1,40}", name) and not shell.which(name):
                 size = stable_int("bin" + name, 40000, 900000)
-                shell.vfs.write(f"/usr/bin/{name}", "", "root", origin="", size=size, binary=True)
-                shell.vfs.chattr(f"/usr/bin/{name}", "root", mode=0o755)
+                try:
+                    shell.vfs.write(f"/usr/bin/{name}", "", "root", origin="", size=size, binary=True)  # fmt: skip
+                    shell.vfs.chattr(f"/usr/bin/{name}", "root", mode=0o755)
+                except VfsError:
+                    return  # no space left: the program is not there, as on a real machine
 
     # --- models
     def try_models(self, shell, request, visitor, deadline: float, can_delegate: bool):

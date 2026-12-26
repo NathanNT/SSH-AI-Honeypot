@@ -81,6 +81,19 @@ class Buffer:
         return "".join(self.parts)
 
 
+def ternary(text: str, depth: int = 0) -> str:
+    """a ? b : c, written as Python does. Outside parentheses only."""
+    level, mark = 0, -1
+    for i, c in enumerate(text):
+        level += {"(": 1, ")": -1}.get(c, 0)
+        if c == "?" and not level and mark < 0:
+            mark = i
+        elif c == ":" and not level and mark >= 0 and depth < 8:
+            yes, no = text[mark + 1 : i], ternary(text[i + 1 :], depth + 1)
+            return f"({yes}) if ({text[:mark]}) else ({no})"
+    return text
+
+
 def replace(value: str, old: str, new: str, every: bool) -> str:
     """${value//old/new}, cut at the size of a variable while it is being built."""
     out, size, at = [], 0, 0
@@ -197,13 +210,16 @@ class Shell:
     status: int = 0
     steps: int = 0
     depth: int = 0
+    captured: int | None = None  # status of the last $(...) of a command
+    forks: int = 0  # subshells around the current command
     loops: int = 0  # around the current command, in the same process
     stack: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
     args: list[str] = field(default_factory=lambda: ["-bash"])
     line_no: int = 1
     current: str = ""  # the line being run, which `history` shows too
     meter: Meter = field(default_factory=Meter)
-    pace: Callable[[float], None] = lambda seconds: None  # told the processor time of each line
+    # Told the processor time of each line, and whether to wait now if it was too much.
+    pace: Callable[[float, bool], None] = lambda seconds, wait: None
 
     def __post_init__(self) -> None:
         if not self.env:
@@ -329,10 +345,10 @@ class Shell:
         return None
 
     # --- entry points
-    def renew(self) -> None:
+    def renew(self, wait: bool = True) -> None:
         """The end of a line, or of a statement typed in a client: tell its time, start a new budget."""
         self.steps = 0
-        self.pace(self.meter.renew())
+        self.pace(self.meter.renew(), wait)
 
     def tick(self) -> None:
         self.steps += 1
@@ -352,6 +368,15 @@ class Shell:
             return self.run_text(text, io)
         except LoopControl:  # from a place that is not a loop after all
             return 0
+        except P.Incomplete as exc:
+            if not self.steps:
+                raise  # the line itself is not finished: the visitor goes on typing
+            what = f"looking for matching `{exc.wanted}'" if exc.wanted else "reading"
+            screen.write(f"{self.prefix}: unexpected EOF while {what}\n")
+            self.status = 2
+            return 2
+        except VfsError as exc:
+            screen.write(f"{self.prefix}: {exc.message}\n")
         except (LimitReached, MemoryError):  # the whole line ends, not only a part of it
             screen.write(f"{self.prefix}: fork: retry: Resource temporarily unavailable\n")
             self.status = 254
@@ -367,7 +392,7 @@ class Shell:
             screen.write(f"{self.prefix}: bad substitution\n")
         finally:
             active.meter = before
-            self.renew()
+            self.renew(wait=False)  # the next line waits, once this one has shown its result
         self.status = 1
         return 1
 
@@ -393,10 +418,16 @@ class Shell:
                 if self.interactive and self.depth == 0 and not self.stack:
                     io.err.write(f"[1] {self.persona.next_pid()}\n")
                 wait, self.sleep = self.sleep, lambda seconds: None
+                saved = (self.cwd, dict(self.env), self.user)
+                self.forks += 1
                 try:
                     self.and_or(item, quiet)
+                except ExitShell:
+                    pass  # it only ends the background job
                 finally:
+                    self.forks -= 1
                     self.sleep = wait
+                    self.cwd, self.env, self.user = saved
                 self.status = 0
             else:
                 self.and_or(item, io)
@@ -413,15 +444,22 @@ class Shell:
         for i, command in enumerate(node.commands):
             last = i == len(node.commands) - 1
             tty = io.tty_in and i == 0
-            if last:
-                step = IO(stdin, io.out, io.err, io.piped, tty)
-                status = self.command(command, step, len(node.commands) > 1)
-            else:
-                buffer = Buffer(meter=self.meter)
-                saved = (self.cwd, dict(self.env), self.user)
-                self.command(command, IO(stdin, buffer, io.err, True, tty), True)
-                self.cwd, self.env, self.user = saved  # each stage runs in a subshell
-                stdin = buffer.value()
+            if len(node.commands) == 1:
+                status = self.command(command, IO(stdin, io.out, io.err, io.piped, tty))
+                break
+            buffer = Buffer(meter=self.meter)
+            step = IO(stdin, io.out if last else buffer, io.err, io.piped or not last, tty)
+            saved = (self.cwd, dict(self.env), self.user, self.loops)
+            self.loops = 0
+            self.forks += 1
+            try:  # each stage runs in a subshell
+                status = self.command(command, step, True)
+            except ExitShell as exc:
+                status = exc.status
+            finally:
+                self.forks -= 1
+                self.cwd, self.env, self.user, self.loops = saved
+            stdin = buffer.value()
         return int(not status) if node.negated else status
 
     # --- redirections
@@ -548,6 +586,7 @@ class Shell:
         return status
 
     def simple(self, node: P.Simple, io: IO, in_pipe: bool) -> int:
+        self.captured = None
         argv = [value for word in node.words for value in self.expand(word)]
         if len(argv) > MAX_ARGS or sum(map(len, argv)) > MAX_ARGV:
             raise LimitReached
@@ -557,7 +596,8 @@ class Shell:
             assigns[name] = (self.env.get(name, "") if append else "") + value
         if not argv:
             self.assign(assigns)
-            return self.with_redirects(node.redirects, io, lambda _io: 0)
+            status = self.captured or 0  # x=$(command) has the status of the command
+            return self.with_redirects(node.redirects, io, lambda _io: status)
         tricky = in_pipe or node.redirects or assigns or self.depth
         literal = all(p.kind == "lit" for w in node.words for p in w.parts)
         simple = not tricky and literal
@@ -692,6 +732,7 @@ class Shell:
         finally:
             self.cwd, self.env, self.user, self.loops = saved
             self.depth -= 1
+        self.captured = self.status
         return buffer.value().rstrip("\n")
 
     # --- expansions
@@ -739,15 +780,17 @@ class Shell:
         if op == "#" and not part.arg:
             return str(len(value))
         arg = self.expand_text(part.arg)
+        # Without a colon, only a variable that does not exist counts as missing.
+        there = bool(value) or not op.startswith(":") and part.text in self.env
         if op in (":-", "-"):
-            return value or arg
+            return value if there else arg
         if op in (":=", "="):
-            if not value:
+            if not there:
                 value = arg
                 self.assign({part.text: arg})
             return value
         if op in (":+", "+"):
-            return arg if value else ""
+            return arg if there else ""
         if op in ("#", "##", "%", "%%"):
             return globs.cut(value, arg, op)
         if op in ("/", "//"):
@@ -758,7 +801,8 @@ class Shell:
             try:
                 start = int(nums[0] or 0)
                 start = start if start >= 0 else max(0, len(value) + start)
-                stop = start + int(nums[1]) if len(nums) > 1 else None
+                size = int(nums[1]) if len(nums) > 1 else None
+                stop = None if size is None else start + size if size >= 0 else len(value) + size
                 return value[start:stop]
             except ValueError:
                 return value
@@ -766,7 +810,7 @@ class Shell:
 
     def expand_text(self, text: str) -> str:
         """Expansions inside a here-document or ${x:-default}: no splitting, no globbing."""
-        if "$" not in text and "\\" not in text:
+        if "$" not in text and "\\" not in text and "`" not in text:
             return text[:MAX_VAR]
         self.meter.charge(len(text))
         out, i, size = [], 0, 0
@@ -778,6 +822,11 @@ class Shell:
                 part, i = P.parse_dollar(text, i, True)
                 out.append(part.text if part.kind == "lit" else self.part_value(part))
                 size += len(out[-1])
+            elif text[i] == "`" and text.find("`", i + 1) > 0:
+                end = text.find("`", i + 1)
+                out.append(self.capture(text[i + 1 : end]))
+                size += len(out[-1])
+                i = end + 1
             else:
                 out.append(text[i])
                 i += 1
@@ -861,11 +910,14 @@ class Shell:
         if not m or len(text) > 1000:
             return [text]
         inner, items = m[1], None
-        r = re.fullmatch(r"(-?\d{1,6})\.\.(-?\d{1,6})", inner)
-        if r:
-            a, b = int(r[1]), int(r[2])
-            step = 1 if b >= a else -1
-            items = [str(n) for n in range(a, b + step, step)[:MAX_LOOP]]
+        r = re.fullmatch(r"(-?\d{1,6}|[A-Za-z])\.\.(-?\d{1,6}|[A-Za-z])(?:\.\.-?(\d{1,6}))?", inner)
+        if r and r[1].isalpha() == r[2].isalpha():
+            letters = r[1].isalpha()
+            a, b = (ord(r[1]), ord(r[2])) if letters else (int(r[1]), int(r[2]))
+            step = int(r[3] or 1) or 1
+            numbers = range(a, b + 1, step) if b >= a else range(a, b - 1, -step)
+            zeros = max(len(x) for x in (r[1], r[2])) if re.search(r"(?:^|\.|-)0\d", inner) else 0
+            items = [chr(n) if letters else f"{n:0{zeros}d}" for n in numbers[:MAX_LOOP]]
         elif "," in inner:
             items = inner.split(",")
         if items is None:
@@ -878,6 +930,12 @@ class Shell:
         return out
 
     def glob(self, pattern: str) -> list[str]:
+        try:
+            return self.find_paths(pattern)
+        except VfsError:  # too long a name, or links in a circle: nothing matches
+            return []
+
+    def find_paths(self, pattern: str) -> list[str]:
         absolute = pattern.startswith("/")
         parts = [p for p in pattern.split("/") if p]
         found = ["/" if absolute else ""]
@@ -893,7 +951,10 @@ class Shell:
                 folder = self.path(prefix or ".")
                 if not self.vfs.is_dir(folder):
                     continue
-                names = self.vfs.listdir(folder)
+                try:
+                    names = self.vfs.listdir(folder)
+                except VfsError:
+                    continue
                 if not part.startswith("."):
                     names = [n for n in names if not n.startswith(".")]
                 self.meter.charge(sum(map(len, names)))
@@ -921,9 +982,10 @@ class Shell:
             return value
         text = re.sub(r"(?<!\w)[A-Za-z_]\w*", lambda m: self.variable(m[0])[:64] or "0", text)
         text = re.sub(r"\b0([0-7]+)\b", r"0o\1", text)
-        text = text.replace("&&", " and ").replace("||", " or ")
         if len(text) > 200:
             return "0"
+        text = re.sub(r"!(?!=)", " not ", text.replace("&&", " and ").replace("||", " or "))
+        text = ternary(text.split(",")[-1] if "(" not in text else text)
 
         def ev(node):
             if isinstance(node, ast.Expression):
@@ -935,6 +997,10 @@ class Shell:
                 return {ast.USub: -v, ast.UAdd: v, ast.Invert: ~v, ast.Not: int(not v)}[
                     type(node.op)
                 ]
+            if isinstance(node, ast.IfExp):
+                return ev(node.body) if ev(node.test) else ev(node.orelse)
+            if isinstance(node, ast.Tuple) and node.elts:
+                return [ev(n) for n in node.elts][-1]
             if isinstance(node, ast.BoolOp):
                 vals = [bool(ev(v)) for v in node.values]
                 return int(all(vals) if isinstance(node.op, ast.And) else any(vals))

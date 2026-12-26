@@ -74,6 +74,7 @@ class Terminal:
         self.captured: list[str] = []
         self.captured_size = 0
         self.skip_lf = False
+        self.work, self.clock = 0.0, time.thread_time()
         self.on_work = lambda seconds: None  # told the processor time that editing a line takes
         self.on_upload = lambda sha256, size: None  # bytes piped to a command, e.g. `cat > x`
         self.mask: tuple[str, str] | None = None  # (address, what to record instead)
@@ -160,12 +161,13 @@ class Terminal:
     def read_all(self) -> str:
         """Standard input of a command: until end of file, or Ctrl-D on a terminal."""
         if self.pty:
-            lines = []
-            while sum(map(len, lines)) < MAX_STDIN:
+            lines, size = [], 0
+            while size < MAX_STDIN:
                 line = self.read_line("")
                 if line is None:
                     break
                 lines.append(line + "\n")
+                size += len(line) + 1
             return "".join(lines)
         # The whole stream is fingerprinted, only its beginning is kept.
         digest, size, kept = hashlib.sha256(), 0, bytearray()
@@ -195,10 +197,28 @@ class Terminal:
         del self.pending[: end + 1]
         return line.rstrip(b"\r").decode("utf-8", "replace")
 
+    def worked(self) -> None:
+        """Report the time that keys take, across lines: Enter alone is work too."""
+        now = time.thread_time()
+        self.work, self.clock = self.work + now - self.clock, now
+        if self.work > WORK_SHARE:
+            seconds, self.work = self.work, 0.0
+            self.on_work(seconds)
+            self.clock = time.thread_time()
+
     def read_line(self, prompt: str, echo: bool = True, history=(), complete=None) -> str | None:
         """Edit one line. None on Ctrl-D; raises Interrupted on Ctrl-C."""
         if not self.pty:
             return self.read_raw_line()
+        self.clock = time.thread_time()  # what ran since the last line has its own account
+        try:
+            return self.edit_line(prompt, echo, history, complete)
+        finally:
+            now = time.thread_time()
+            self.work, self.clock = self.work + now - self.clock, now
+
+    def edit_line(self, prompt: str, echo: bool, history, complete) -> str | None:
+        self.worked()
         self.write(prompt)
         self.recorder.flush()
         chars: list[str] = []
@@ -234,15 +254,16 @@ class Terminal:
             del chars[a:b]
             redraw(a, old)
 
-        began, keys = time.thread_time(), 0
+        keys = 0
         while True:
             if not self.pending and not self._wait():
                 return None
             keys += 1
-            if not keys & 15 and time.thread_time() - began > WORK_SHARE:
-                self.on_work(time.thread_time() - began)
-                began = time.thread_time()
+            if not keys & 15:
+                self.worked()
             byte = self.pending.pop(0)
+            if byte == 0x09:
+                keys |= 15  # looked at after this one: a Tab can cost much
             if byte == 0x1B:
                 key = self._escape()
                 if key in ("A", "B") and history:

@@ -456,7 +456,11 @@ def interact(sh, io, session: Session) -> int:
         sh.tick()
         line = sh.readline(f"MariaDB [{session.current or '(none)'}]> " if not buffer else "    -> ")  # fmt: skip
         sh.renew()  # each statement is a line of its own
-        if line is None or not buffer and re.fullmatch(r"\s*(?:exit|quit|\\q)\s*;?\s*", line):
+        if (
+            line is None
+            or not buffer
+            and line.strip().rstrip(";").rstrip() in ("exit", "quit", "\\q")
+        ):
             break
         if line.rstrip().endswith("\\c"):
             buffer = ""

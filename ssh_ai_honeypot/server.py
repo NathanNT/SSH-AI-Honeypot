@@ -18,12 +18,15 @@ from pathlib import Path
 import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+from paramiko.common import MSG_CHANNEL_DATA, MSG_CHANNEL_EXTENDED_DATA
+from paramiko.packet import Packetizer
 
 from .ai.engine import Engine, Visitor
 from .config import ConfigError, Settings
 from .director.actor import Wings
 from .geo import GeoLookup
 from .limits import AuthGate, BanList, ConnectionSlots, CpuShare, RateLimiter, Table, ip_unit
+from .meter import LimitReached, Meter, active
 from .persona import Persona
 from .sandbox.manager import Sandbox
 from .shell import IO, ExitShell, Incomplete, Interrupted, Shell
@@ -40,8 +43,12 @@ MAX_CHANNELS = 10
 MAX_COMMANDS = 2000
 MAX_TUNNELS = 30
 MAX_EVENTS = 500
+MAX_PACKET = 256 * 1024  # as OpenSSH
+WINDOW = 256 * 1024  # data that a client may send ahead on a channel
+MAX_COMMAND = 128 * 1024  # as Linux: one argument cannot be longer
+MAX_SUBSYSTEMS = 10
 MAX_HISTORY = 200_000  # characters, for one visitor
-MAX_PAUSE = 20.0
+TAB_CPU = 0.1  # seconds to look for the end of a name
 MAX_LINES = 6  # running at the same time for one visitor
 USERNAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 KEX = ("curve25519-sha256@libssh.org", "ecdh-sha2-nistp256", "ecdh-sha2-nistp384", "ecdh-sha2-nistp521", "diffie-hellman-group16-sha512", "diffie-hellman-group14-sha256")  # fmt: skip
@@ -74,10 +81,36 @@ def load_host_keys(folder: str) -> list[paramiko.PKey]:
     return keys
 
 
+class HoneyPacketizer(Packetizer):
+    """Refuses a packet larger than any honest one before reading it: the library trusts the length."""
+
+    def read_all(self, n, check_rekey=False):
+        if n > MAX_PACKET:
+            raise paramiko.SSHException("packet too large")
+        return super().read_all(n, check_rekey)
+
+
+def bounded(feed):
+    """The library never checks that a client respects the window: unread data could fill the memory."""
+
+    def check(channel, message):
+        unread = len(channel.in_buffer) + len(channel.in_stderr_buffer)
+        if unread > WINDOW + MAX_PACKET:
+            raise paramiko.SSHException("window exceeded")
+        feed(channel, message)
+
+    return check
+
+
 class HoneyTransport(paramiko.Transport):
     """Keeps the client's algorithm lists to compute its HASSH fingerprint."""
 
     hassh = ""
+    _channel_handler_table = {  # noqa: RUF012 - as in the parent class
+        **paramiko.Transport._channel_handler_table,
+        MSG_CHANNEL_DATA: bounded(paramiko.Channel._feed),
+        MSG_CHANNEL_EXTENDED_DATA: bounded(paramiko.Channel._feed_extended),
+    }
 
     def _really_parse_kex_init(self, m, ignore_first_byte=False):
         parsed = super()._really_parse_kex_init(m, ignore_first_byte)
@@ -108,7 +141,7 @@ class Gatekeeper(paramiko.ServerInterface):
         self.ptys: set[int] = set()
         self.channels = 0
         self.used: set[int] = set()
-        self.tunnels = 0
+        self.tunnels = self.subsystems = 0
         self.jobs: list[tuple[paramiko.Channel, str | None]] = []
         self.wake = threading.Event()
         self.close: threading.Event = threading.Event()
@@ -177,10 +210,16 @@ class Gatekeeper(paramiko.ServerInterface):
         return self._job(channel, None)
 
     def check_channel_exec_request(self, channel, command):
-        return self._job(channel, command.decode("utf-8", "replace"))
+        return len(command) <= MAX_COMMAND and self._job(
+            channel, command.decode("utf-8", "replace")
+        )
 
     def check_channel_subsystem_request(self, channel, name):
-        self.server.store.add_event(self.sid, "subsystem", str(name)[:100])
+        self.subsystems += 1
+        if self.subsystems <= MAX_SUBSYSTEMS:
+            self.server.store.add_event(self.sid, "subsystem", str(name)[:100])
+        else:
+            self.close.set()
         return False
 
     # A honeypot must never relay: destinations are recorded, connections refused.
@@ -298,7 +337,7 @@ class HoneypotServer:
         sid, started = secrets.token_hex(8), time.time()
         self.store.open_session(sid, ip, port, self.geo.find(ip), started=started)
         client.settimeout(LOGIN_GRACE)
-        transport = HoneyTransport(client)
+        transport = HoneyTransport(client, default_window_size=WINDOW, packetizer_class=HoneyPacketizer)  # fmt: skip
         transport.local_version = self.settings.ssh_version
         options = transport.get_security_options()
         options.kex, options.ciphers, options.digests = KEX, CIPHERS, MACS
@@ -381,6 +420,7 @@ class HoneypotServer:
             else:
                 self.persona.ensure_user(state.vfs, username)
             state.used = now
+            state.vfs.seen.on = self.wings is not None
             self.states.pop(unit, None)
             self.states[unit] = state
             while len(self.states) > 500:
@@ -420,7 +460,7 @@ class HoneypotServer:
             check_cancel=term.poll,
             ask=lambda prompt: term.read_line(prompt, echo=False),
             readline=term.read_line,
-            pace=lambda seconds: self.pace(visitor, term, seconds),
+            pace=lambda seconds, wait: self.pace(visitor, term, seconds, wait),
             client=address[0].removeprefix("::ffff:"),
             client_port=address[1],
             started=started,
@@ -492,11 +532,13 @@ class HoneypotServer:
                 text, shell.status = "", 130
         return shell.status
 
-    def pace(self, visitor: Visitor, term: Terminal, seconds: float) -> None:
+    def pace(self, visitor: Visitor, term: Terminal, seconds: float, wait: bool = True) -> None:
         """A visitor who asks for too much work waits: the others share the same processor."""
-        wait = self.share.spend(ip_unit(visitor.ip), seconds)
-        if wait > 0.5:
-            term.sleep(min(wait, MAX_PAUSE))
+        unit = ip_unit(visitor.ip)
+        left = self.share.spend(unit, seconds)
+        while wait and left > 0.5:
+            term.sleep(min(left, 5.0))
+            left = self.share.spend(unit, 0)
 
     def backstage(self, action: str, *args) -> None:
         """The visitor is served whatever happens to the director."""
@@ -523,6 +565,7 @@ class HoneypotServer:
             raise Disconnected  # as a dropped connection: a message would give the game away
         if self.wings:
             self.backstage("refresh", shell.vfs, visitor.ip)
+        self.pace(visitor, term, 0)  # a debt from before, on this connection or another
         status, unit = 130, ip_unit(visitor.ip)
         while not self.lines.enter(unit):
             term.sleep(0.1)
@@ -583,6 +626,16 @@ def remember(history: list[str], line: str) -> None:
 
 def complete(shell: Shell, text: str) -> str:
     """Tab: finish a command name or a path when there is a single candidate."""
+    before, active.meter = getattr(active, "meter", None), Meter(TAB_CPU)
+    try:
+        return candidates(shell, text)
+    except LimitReached:
+        return ""
+    finally:
+        active.meter = before
+
+
+def candidates(shell: Shell, text: str) -> str:
     word = re.split(r"[\s;|&<>]", text)[-1]
     first = len(re.split(r"[;|&]", text)[-1].split()) == (1 if word else 0)
     try:
@@ -599,11 +652,15 @@ def complete(shell: Shell, text: str) -> str:
             node = shell.vfs.get(base)
             if not node or not shell.vfs.allowed(node, shell.user, 4):
                 return ""
-            found = [
-                n + ("/" if shell.vfs.is_dir(shell.vfs.norm(n, base)) else " ")
+            base = shell.vfs.resolve(base)
+            names = [
+                n
                 for n in shell.vfs.listdir(base)
                 if n.startswith(stem) and (stem.startswith(".") or not n.startswith("."))
             ]
+            if len(names) > 1:
+                return os.path.commonprefix(names)[len(stem) :]
+            found = [n + ("/" if shell.vfs.is_dir(shell.vfs.norm(n, base)) else " ") for n in names]
     except OSError:
         return ""
     if not found:
