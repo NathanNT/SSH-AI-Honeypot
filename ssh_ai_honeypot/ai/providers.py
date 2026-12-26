@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
@@ -405,15 +406,19 @@ def disagreements(settings: Settings, machine: str, client: httpx.Client) -> lis
     texts = [m.strip() for chain in chains for m in chain.split(",") if m.strip() not in ("", "none")]  # fmt: skip
     names = list(dict.fromkeys(ModelSpec.parse(m).name for m in texts))
     data = json.dumps({"machine": machine, "models": names}).encode()
-    headers = {"content-type": "application/json", "x-seal": seal(settings.models_secret, data)}
     url = settings.models_url.rstrip("/")
     try:
-        response = client.post(f"{url}/v1/check", headers=headers, content=data)
+        for wait in (1.1, 1.1, 0):  # 425: it knows our secret, and started this very second
+            headers = {"content-type": "application/json", "x-seal": seal(settings.models_secret, data)}  # fmt: skip
+            response = client.post(f"{url}/v1/check", headers=headers, content=data)
+            if response.status_code != 425:
+                break
+            time.sleep(wait)
         if response.status_code == 401:
             return ["HONEY_MODELS_SECRET is not the same on both sides, or their clocks differ by more than a minute"]  # fmt: skip
         answer = response.json() if response.status_code == 200 else {}
         if response.status_code == 425:
-            return []  # it started this very second, and knows our secret
+            return ["it takes our requests for older than itself: look at the clocks of both sides"]
         same, missing = answer["machine"], [str(x)[:100] for x in answer["missing"]]
     except httpx.HTTPError as exc:
         return [f"nobody answers at {url} ({type(exc).__name__})"]

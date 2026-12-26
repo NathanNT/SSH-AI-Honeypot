@@ -5,9 +5,9 @@
 A decoy SSH server. It looks like a small Debian web server, lets attackers in after a few
 passwords, answers their commands, and records everything for you to study.
 
-> **Experimental: do not expose it to the Internet yet.** It has only run on localhost, with simulated visitors. The part
-> that keeps visitors' commands apart in separate processes has automated tests, but no independent review. No real
-> model, agent or virtual machine has been tried. See [known limits](docs/en/decisions.md#known-limits).
+> **Experimental: start with a [private trial](docs/en/production.md).** It has only run on localhost, with simulated
+> visitors. AI agents reviewed it several times, no security professional did. No real model, agent or virtual machine has
+> been tried. See [known limits](docs/en/decisions.md#known-limits).
 
 - **Fast and believable.** A real shell grammar and some 180 local commands answer most lines in
   milliseconds. A language model only handles the rest, streamed, with a strict deadline.

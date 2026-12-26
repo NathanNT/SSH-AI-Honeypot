@@ -31,8 +31,8 @@
 
 - **This project's own code.** It was reviewed several times by independent agents, on 25 and 26 December 2026, and
   their findings fixed (`tests/test_hostile.py`, `tests/test_budget.py`, `tests/test_workers.py`). Each review found
-  something new: expect that more remains. The last change, which runs visitors' lines in separate processes,
-  has automated tests but no independent review. Nor do the system call filter, the broker and the injection barriers. On Windows, a worker taken over is less confined than on Linux: see
+  something new: expect that more remains. The confinement of visitors, the broker, the
+  firewall and the injection barriers were reviewed twice on 26 December, locally. On Windows, a worker taken over is less confined than on Linux: see
   [what a costly line can do](architecture.md#what-a-costly-line-can-do). That is not a professional audit.
 
 ## Files sent by intruders

@@ -49,7 +49,7 @@ In `.env`, choose at least:
 | `HONEY_RETENTION_DAYS` | keep no longer than you need |
 | `HONEY_CAPTURE_FILES=0` | if you are not ready to hold what strangers send |
 | `HONEY_CPUS` | processors that the honeypot may use, 1 by default |
-| `HONEY_CHECK_TARGET` | a public address and port that answer, such as `1.1.1.1:443`: `check-prod` must fail to reach it |
+| `HONEY_CHECK_TARGET` | two witnesses that answer, which `check-prod` must fail to reach: a public address, and **the public address of this server with your admin port**, such as `1.1.1.1:443,203.0.113.7:2200`. Without the second, an admin port left open to the honeypot goes unseen |
 | `HONEY_PUBLISH` | leave it empty until everything below is green |
 
 ## Check, then open
@@ -57,11 +57,12 @@ In `.env`, choose at least:
 ```bash
 sudo docker compose up -d
 sudo docker compose exec honeypot ssh-ai-honeypot check-prod
-sudo sh deploy/firewall.sh status
+sudo sh deploy/firewall.sh status && echo "in force"
 ```
 
-1. Every line of `check-prod` says `ok`. Otherwise it says what to do. Check that the witness of `HONEY_CHECK_TARGET` does
-   answer from the server itself: a witness that is off proves nothing.
+1. Every line of `check-prod` says `ok`. Otherwise it says what to do. Check that the witnesses of `HONEY_CHECK_TARGET` do
+   answer from the server itself: a witness that is off proves nothing. `status` ends with `in force`. Both are needed:
+   `check-prod` only sees what it tried, `status` sees the rules.
 2. Stop here for a few days. The honeypot answers on the server only: reach it, and the dashboard, through the tunnel below,
    with `-L 2222:127.0.0.1:2222` added. Restart the server once, and run both checks again.
 3. Then set `HONEY_PUBLISH=0.0.0.0` and `HONEY_PORT=22` in `.env`, and run `sudo docker compose up -d`.
@@ -86,9 +87,11 @@ The key goes to `models`, never to the honeypot. The visitor's text goes to the 
 - **Alerts** tell you what deserves a look: see [alerts](captures.md#alerts).
 - **Update** every week: `git pull`, `sudo cp deploy/firewall.sh /usr/local/sbin/honeypot-firewall`,
   `sudo systemctl reload honeypot-firewall`, `sudo docker compose build --pull`, `sudo docker compose up -d`, then
-  `check-prod` again.
+  `check-prod` and `status` again.
 - **Watch what the firewall stopped.** `sudo sh deploy/firewall.sh status` counts it. On `hp-front`, `DROP` should stay near
   zero: the honeypot has no reason to open a connection. If it climbs, stop everything and look.
+- **If `status` says our rules do not come first**, another tool, such as fail2ban, put its own before them:
+  `sudo systemctl reload honeypot-firewall` puts ours back on top.
 
 ## If something looks wrong
 

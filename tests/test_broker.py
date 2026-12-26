@@ -318,6 +318,16 @@ def test_something_else_answers_there(split, api):
         assert len(found) == 1 and "not a broker" in found[0]
 
 
+def test_a_broker_that_finds_us_too_old_is_not_in_agreement(split, api, monkeypatch):
+    """It starts: it is asked again. It goes on: a clock went back, and it refuses every question."""
+    _b, exposed = split
+    waits = []
+    monkeypatch.setattr("ssh_ai_honeypot.ai.providers.time.sleep", waits.append)
+    api.reply = (425, {"error": "sealed before the broker started"})
+    found = ask_broker(replace(exposed, models_url=api.url))
+    assert len(found) == 1 and "clocks" in found[0] and 0 < sum(waits) < 5
+
+
 def test_the_check_needs_the_secret_and_a_sound_request(make):
     b = make()
     data = json.dumps({"machine": b.broker.machine, "models": [MODEL]}).encode()

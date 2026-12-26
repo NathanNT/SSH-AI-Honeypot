@@ -49,7 +49,7 @@ Dans `.env`, choisissez au moins :
 | `HONEY_RETENTION_DAYS` | ne gardez pas plus longtemps que nécessaire |
 | `HONEY_CAPTURE_FILES=0` | si vous n'êtes pas prêt à détenir ce que des inconnus envoient |
 | `HONEY_CPUS` | processeurs que le leurre peut utiliser, 1 par défaut |
-| `HONEY_CHECK_TARGET` | une adresse publique et un port qui répondent, comme `1.1.1.1:443` : `check-prod` ne doit pas réussir à les joindre |
+| `HONEY_CHECK_TARGET` | deux témoins qui répondent, que `check-prod` ne doit pas réussir à joindre : une adresse publique et **l'adresse publique de ce serveur avec votre port d'administration**, comme `1.1.1.1:443,203.0.113.7:2200`. Sans le second, un port d'administration resté ouvert au leurre ne se voit pas |
 | `HONEY_PUBLISH` | laissez-le vide tant que tout n'est pas vert ci-dessous |
 
 ## Contrôler, puis ouvrir
@@ -57,11 +57,12 @@ Dans `.env`, choisissez au moins :
 ```bash
 sudo docker compose up -d
 sudo docker compose exec honeypot ssh-ai-honeypot check-prod
-sudo sh deploy/firewall.sh status
+sudo sh deploy/firewall.sh status && echo "en vigueur"
 ```
 
-1. Chaque ligne de `check-prod` dit `ok`. Sinon, elle dit quoi faire. Vérifiez que le témoin de `HONEY_CHECK_TARGET` répond
-   bien depuis le serveur lui-même : un témoin éteint ne prouve rien.
+1. Chaque ligne de `check-prod` dit `ok`. Sinon, elle dit quoi faire. Vérifiez que les témoins de `HONEY_CHECK_TARGET`
+   répondent bien depuis le serveur lui-même : un témoin éteint ne prouve rien. `status` finit par `en vigueur`. Il faut les
+   deux : `check-prod` ne voit que ce qu'il a essayé, `status` voit les règles.
 2. Restez-en là quelques jours. Le leurre ne répond que sur le serveur : joignez-le, comme le tableau de bord, par le tunnel
    ci-dessous, en ajoutant `-L 2222:127.0.0.1:2222`. Redémarrez le serveur une fois, et relancez les deux contrôles.
 3. Mettez ensuite `HONEY_PUBLISH=0.0.0.0` et `HONEY_PORT=22` dans `.env`, puis lancez `sudo docker compose up -d`.
@@ -86,9 +87,11 @@ La clé va à `models`, jamais au leurre. Le texte du visiteur part chez le four
 - **Les alertes** disent ce qui mérite un regard : voir [alertes](captures.md#alertes).
 - **Mettez à jour** chaque semaine : `git pull`, `sudo cp deploy/firewall.sh /usr/local/sbin/honeypot-firewall`,
   `sudo systemctl reload honeypot-firewall`, `sudo docker compose build --pull`, `sudo docker compose up -d`, puis
-  de nouveau `check-prod`.
+  de nouveau `check-prod` et `status`.
 - **Regardez ce que le pare-feu a arrêté.** `sudo sh deploy/firewall.sh status` le compte. Sur `hp-front`, `DROP` doit rester
   proche de zéro : le leurre n'a aucune raison d'ouvrir une connexion. S'il monte, arrêtez tout et regardez.
+- **Si `status` dit que nos règles ne passent pas en premier**, un autre outil, comme fail2ban, a mis les siennes devant :
+  `sudo systemctl reload honeypot-firewall` remet les nôtres en tête.
 
 ## Si quelque chose cloche
 

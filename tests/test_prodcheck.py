@@ -147,9 +147,9 @@ def test_the_host_is_looked_for_on_each_network(place):
     """Its place on two networks and behind the default route; never this container itself."""
     second = "eth1\t0000140A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n"
     p = place({}, {"proc/net/route": HEAD + NEAR + second + FAR.replace("010011AC", "FE0011AC")})
-    assert prodcheck.hosts(p) == ["172.17.0.1", "10.20.0.1", "172.17.0.254"]
+    assert set(prodcheck.hosts(p)) == {"172.17.0.1", "10.20.0.1", "172.17.0.254"}
     trie = TRIE.replace("172.17.0.2\n", "172.17.0.1\n")
-    assert prodcheck.hosts(place({}, {"proc/net/fib_trie": trie})) == []
+    assert prodcheck.hosts(place({}, {"proc/net/fib_trie": trie})) == {}
 
 
 def test_the_broker_is_not_taken_for_the_host(place):
@@ -158,9 +158,15 @@ def test_the_broker_is_not_taken_for_the_host(place):
     env = {"HONEY_AI_MODELS": "openai:gpt-6-luna", "HONEY_MODELS_URL": "http://models:8792", "HONEY_MODELS_SECRET": "x" * 30}  # fmt: skip
     files = {"proc/net/route": HEAD + NEAR + second + FAR}
     where = {"models": ["10.20.0.1", "172.17.0.1"]}
-    p = place(env, files, addresses=lambda name: where.get(name, []))
-    assert prodcheck.hosts(p) == ["172.17.0.1"]
-    assert prodcheck.hosts(place(None, files, addresses=where.get)) == ["172.17.0.1", "10.20.0.1"]
+    said = {}
+    p = place(env, files, addresses=lambda name: where.get(name, []), answers=lambda h, n: said.get((h, n), "refused" if h == "10.20.0.1" else ""))  # fmt: skip
+    assert prodcheck.hosts(p) == {"172.17.0.1": False, "10.20.0.1": True}
+    assert prodcheck.no_host(p) == ""  # its closed doors say no
+    said["10.20.0.1", 2222] = "open"  # but it has no other service: this is the host
+    assert prodcheck.no_host(p) == "reaches 10.20.0.1:2222"
+    said["172.17.0.1", 22] = "refused"
+    assert "172.17.0.1:22" in prodcheck.no_host(p)
+    assert not any(prodcheck.hosts(place(None, files, addresses=where.get)).values())
     assert prodcheck.addresses_of("no-such-name.invalid") == []
 
 

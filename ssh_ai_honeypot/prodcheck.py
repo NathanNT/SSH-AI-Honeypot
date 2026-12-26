@@ -184,21 +184,20 @@ def first_answer(p: Place, tcp: list[tuple[str, int]], udp: list[tuple[str, int]
         return next(filter(None, pool.map(knock, jobs)), "")
 
 
-def hosts(p: Place) -> list[str]:
+def hosts(p: Place) -> dict[str, bool]:
     """Where the machine that hosts this place stands on each network: the gateway, the first address.
 
-    A closed network of Docker keeps no address for the host: the first one may be the broker's."""
+    True when it may say no. A closed network of Docker keeps no address for the host: the first one may be the
+    broker's, whose closed doors answer. A gateway is always the host."""
     broker = p.addresses(urlsplit(p.settings.models_url).hostname or "") if p.settings.models_url else []  # fmt: skip
-    found, gateways = [], set()
+    gateways, firsts = [], []
     for line in p.text("/proc/net/route").splitlines()[1:]:
         cells = line.split()
         network, gateway, mask = (int.from_bytes(bytes.fromhex(cells[i])[::-1], "big") for i in (1, 2, 7))  # fmt: skip
-        found += [gateway] if gateway else []
-        gateways |= {str(ip_address(gateway))}
-        found += [(network & mask) + 1] if mask not in (0, 0xFFFFFFFF) else []
+        gateways += [str(ip_address(gateway))] if gateway else []
+        firsts += [str(ip_address((network & mask) + 1))] if mask not in (0, 0xFFFFFFFF) else []
     mine = local_addresses(p)
-    others = {*mine, *(b for b in broker if b not in gateways)}
-    return [h for h in dict.fromkeys(str(ip_address(n)) for n in found) if h not in others]
+    return {h: h in broker and h not in gateways for h in gateways + firsts if h not in mine}
 
 
 def local_addresses(p: Place) -> list[str]:
@@ -210,7 +209,13 @@ def local_addresses(p: Place) -> list[str]:
 def no_host(p: Place) -> str:
     """Silence is the only good answer. A refusal comes from the host too: no barrier stands before it."""
     there = hosts(p)
-    return first_answer(p, [(h, n) for h in there for n in box.HOST_PORTS], [(h, n) for h in there for n in (53, 9)])  # fmt: skip
+    deaf = [h for h, may_refuse in there.items() if not may_refuse]
+    found = first_answer(p, [(h, n) for h in deaf for n in box.HOST_PORTS], [(h, n) for h in deaf for n in (53, 9)])  # fmt: skip
+    if found:
+        return found
+    ours = urlsplit(p.settings.models_url).port
+    doors = [(h, n) for h, may_refuse in there.items() if may_refuse for n in box.HOST_PORTS if n != ours]  # fmt: skip
+    return next((f"reaches {h}:{n}" for h, n in doors if p.answers(h, n) == "open"), "")
 
 
 def no_way_out(p: Place) -> str:
