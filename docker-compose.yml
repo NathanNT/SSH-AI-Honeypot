@@ -15,6 +15,9 @@ services:
   honeypot:
     <<: *common
     command: serve
+    # The server, and up to 512 MB of processes for the visitors' lines (HONEY_SHELL_TOTAL_MB).
+    mem_limit: 1g
+    pids_limit: 600
     env_file: .env
     environment:
       HONEY_HOST: 0.0.0.0 # inside the container; the line below decides who can connect

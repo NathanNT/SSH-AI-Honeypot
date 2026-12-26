@@ -37,10 +37,12 @@ Les exports de campagne réutilisent aussi des bibliothèques existantes : `stix
 `jsonschema` (MIT).
 
 Pour une large exposition, préférez Cowrie : son code a rencontré bien plus d'attaquants. Le shell de ce projet a été
-examiné plusieurs fois, et chaque fois de nouvelles façons de le bloquer ou de le saturer ont été trouvées : cinq le
-25 décembre 2026, puis d'autres le lendemain, dont une courte ligne qui prenait un gigaoctet de mémoire. Celles qui sont
-connues sont corrigées et testées, et chaque ligne a désormais un budget de temps, de mémoire et de sortie, pour contenir
-celles qui restent à trouver. Supposez qu'il en reste : gardez la limite de mémoire des conteneurs fournis.
+examiné plusieurs fois les 25 et 26 décembre 2026, et chaque fois de nouvelles lignes le bloquaient ou le saturaient, dont
+une courte qui prenait un gigaoctet de mémoire. Compter à l'intérieur du programme n'a pas suffi. Les lignes s'exécutent
+maintenant dans des processus séparés dont la mémoire, et sous Linux le processeur, sont limités par le système : une ligne
+d'un genre que personne n'a encore trouvé devrait coûter un `Killed` à son auteur, pas le service. [Ce qui est garanti, et
+par qui](architecture.md#ce-que-peut-faire-une-ligne-coûteuse), diffère entre Linux et Windows. La couche SSH n'a pas ce
+filet : supposez que des défauts restent, et gardez la limite de mémoire des conteneurs fournis.
 
 [Le directeur](director.md) s'appuie sur le paquet officiel `mcp` (MIT) pour ses outils, et pilote le Claude Agent SDK
 (MIT, sous les conditions commerciales d'Anthropic) ou le Codex SDK (Apache-2.0) plutôt qu'une boucle maison. Les deux

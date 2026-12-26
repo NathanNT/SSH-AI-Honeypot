@@ -87,6 +87,9 @@ services:
   web01-ssh:
     <<: *ours
     command: serve
+    # The server, and up to 512 MB of processes for the visitors' lines (HONEY_SHELL_TOTAL_MB).
+    mem_limit: 1g
+    pids_limit: 600
     # Listed one by one: the exposed process must not know the console's secrets.
     environment:
       HONEY_AI_MODELS: ${HONEY_AI_MODELS:-}

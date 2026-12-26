@@ -16,6 +16,7 @@
 | VM without a network card | Easier to prove than a firewall. |
 | Refuse to start if isolation is not proven | A warning in a log goes unread. |
 | Report by fixed rules, without a model | Repeatable, free, and out of the visitor's reach. |
+| Visitors' lines in separate processes | Limits checked inside the program were got around at each review; the system can end a process, not a thread. |
 | SQLite, two processes | Enough for this traffic; the dashboard is not in the exposed process. |
 | No online location service | Visitors' addresses stay with you. |
 | JSON log files removed | Two copies would have made erasure unreliable. `report --format json` and the database replace them. |
@@ -50,7 +51,9 @@ For a file piped through `cat >`, the fingerprint (SHA-256) and size are recorde
 **What the caps do not cover.** They rely on published prices, entered by hand on 25 December 2026. Set a
 limit at the provider as well.
 
-**Scale.** One process, one thread per connection, 100 connections at most by default.
+**Scale.** One server process with one thread per connection, 100 connections at most by default, and up to 20 worker
+processes for the lines being run. When more addresses than that keep heavy lines running, new visitors wait a few seconds
+and some lines end with `Killed`.
 
 ## Not verified
 

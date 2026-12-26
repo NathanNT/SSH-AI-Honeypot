@@ -25,8 +25,9 @@
   enregistrées.
 
 - **Le code de ce projet.** Il a été relu plusieurs fois par des agents indépendants, les 25 et 26 décembre 2026, et
-  leurs constats corrigés (`tests/test_hostile.py`, `tests/test_budget.py`). Chaque relecture a trouvé du nouveau :
-  attendez-vous à ce qu'il en reste. Ce n'est pas un audit professionnel.
+  leurs constats corrigés (`tests/test_hostile.py`, `tests/test_budget.py`, `tests/test_workers.py`). Chaque relecture a
+  trouvé du nouveau : attendez-vous à ce qu'il en reste. Sous Windows, un exécutant détourné est moins enfermé que sous
+  Linux : voir [ce que peut faire une ligne coûteuse](architecture.md#ce-que-peut-faire-une-ligne-coûteuse). Ce n'est pas un audit professionnel.
 
 ## Modèle de menace du directeur
 

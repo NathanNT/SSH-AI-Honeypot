@@ -1,6 +1,7 @@
-"""What one line may cost. Everything that a visitor can make grow or repeat reports here.
+"""What one line may cost. Everything that a visitor can make grow or repeat should report here.
 
-The sizes are counted before a text is built. The time is that of the processor, so that waiting for a
+This is best effort: what forgets to report is ended from outside, by the system or by workers.py. The
+sizes are meant to be counted before a text is built. The time is that of the processor, so that waiting for a
 model or for a `sleep` is free. Past a limit, every later step of the same line fails at once.
 """
 
