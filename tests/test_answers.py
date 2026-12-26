@@ -168,6 +168,7 @@ def test_models_without_key_or_price_are_skipped(settings):
 
 def test_answer_then_cache(engine_for, settings, api, store, make_shell):
     engine = engine_for(configured(settings, api, "anthropic"))
+    api.pause = 0.05  # longer than a tick of the Windows clock, about 16 ms
     api.reply = (200, WIRE["anthropic"][1])
     text, status, source = ask(engine, make_shell(), "lsof -c nginx")
     assert (text, status, source) == ("● nginx.service\nactive\n", 3, "model")
