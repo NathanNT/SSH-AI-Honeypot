@@ -41,7 +41,7 @@ def place(tmp_path, monkeypatch):
                 path = tmp_path / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, "utf-8")
-        options = {"root": tmp_path, "env": given, "platform": "linux", "uid": 1000, "settings": Settings.from_env(given), "connect": lambda h, p: False, "answers": lambda h, p: "", "workers": lambda s: [GOOD, GOOD], "writable": lambda p: p == "/data", "library": lambda: "5.1.0"}  # fmt: skip
+        options = {"root": tmp_path, "env": given, "platform": "linux", "uid": 1000, "settings": Settings.from_env(given), "connect": lambda h, p: False, "resolve": lambda name: False, "answers": lambda h, p: "", "workers": lambda s: [GOOD, GOOD], "writable": lambda p: p == "/data", "library": lambda: "5.1.0"}  # fmt: skip
         return prodcheck.Place(**{**options, **changes})
 
     return make
@@ -92,6 +92,7 @@ def broken_library():
         ("no way out", {"files": {"proc/net/ipv6_route": SIX.format("00000400", "eth0")}}),
         ("no way out", {"env": {"HONEY_CHECK_TARGET": "192.0.2.9:80"}, "answers": lambda h, p: "open" if (h, p) == ("192.0.2.9", 80) else ""}),
         ("no way out", {"env": {"HONEY_CHECK_TARGET": "192.0.2.8:80, [2001:db8::1]:80"}, "answers": lambda h, p: "refused" if h == "2001:db8::1" else ""}),
+        ("no names", {"resolve": lambda name: name == "example.com"}),
         ("choices", {"env": {"HONEY_STORE_PASSWORDS": None}}),
         ("choices", {"env": {"HONEY_RETENTION_DAYS": None}}),
         ("dashboard", {"env": {"HONEY_DASH_HOST": "0.0.0.0"}}),
@@ -132,10 +133,16 @@ def test_a_barrier_is_proven_by_a_witness(place):
     assert wrong(p) == {} and asked == [("192.0.2.9", 80)]
 
 
+def test_an_empty_key_is_no_key(place):
+    """Compose files pass every variable, empty when it is not set."""
+    empty = dict.fromkeys(("OPENAI_API_KEY", "GROQ_API_KEY", "HONEY_DIRECTOR_API_KEY", "HONEY_ALERTS_DISCORD_WEBHOOK", "HONEY_DASH_PASSWORD_HASH"), "")  # fmt: skip
+    assert wrong(place(empty)) == {} and Settings.from_env(empty).secrets == {}
+
+
 def test_nobody_is_contacted_by_default(place):
     asked = []
     wrong(place({}, {"proc/net/route": HEAD + NEAR + FAR}, answers=lambda *a: asked.append(a) or "", resolve=lambda n: asked.append(n)))  # fmt: skip
-    assert asked == []
+    assert asked == ["example.com"]  # a reserved name, asked of the name server of this place
 
 
 def test_a_target_must_look_like_one():

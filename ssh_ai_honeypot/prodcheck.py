@@ -1,7 +1,8 @@
 """`check-prod`: is this place fit to receive strangers? To run where the server will run, before it does.
 
 Each check looks at the machine itself, not at what the settings claim. One that cannot be carried out
-counts as failed. Nothing outside is contacted, except the witness given by HONEY_CHECK_TARGET.
+counts as failed. Nothing outside is contacted, except the witness given by HONEY_CHECK_TARGET. The name server
+of this place is asked for `example.com`, a reserved name: names that resolve are a way out too.
 """
 
 from __future__ import annotations
@@ -92,7 +93,7 @@ def account(p: Place) -> str:
 
 def filtered(p: Place) -> str:
     states = p.workers(p.settings)
-    if len(states) < 2:
+    if len(states) < min(2, p.settings.shell_workers):
         return "the workers did not start"
     good = all((s.get("Seccomp"), s.get("NoNewPrivs")) == ("2", "1") for s in states)
     return "" if good else "a worker runs without its filter"
@@ -157,6 +158,11 @@ def no_way_out(p: Place) -> str:
     if routes and not targets:
         return f"there is a route to the outside ({routes[0]}), and no witness to prove that it is closed"  # fmt: skip
     return ""
+
+
+def no_names(p: Place) -> str:
+    """A question to a name server carries data out, even when nothing else can leave."""
+    return "public names are resolved" if p.resolve("example.com") else ""
 
 
 def choices(p: Place) -> str:
@@ -229,6 +235,7 @@ CHECKS: list[tuple[str, Callable[[Place], str], str]] = [
     ("disk", disk, "read-only root; only the data folders and /tmp can be written to"),
     ("keys", keys, "remove them from this service: the broker, the dashboard and the alerts have their own"),
     ("no way out", no_way_out, "block what leaves this container; to prove it, set HONEY_CHECK_TARGET to a host:port that answers from elsewhere"),
+    ("no names", no_names, "give this container a name server that answers nothing, such as `dns: [127.0.0.1]`"),
     ("choices", choices, "decide what is kept of the passwords, and for how long; write both, even if the default suits you"),
     ("dashboard", dashboard, "keep it on localhost and on another network than this server"),
     ("identity", identity, "invent another machine"),
