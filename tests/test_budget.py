@@ -237,8 +237,12 @@ def test_a_heavy_visitor_waits_and_the_others_do_not(start):  # noqa: F811
     server.share.burst, server.share.rate = 0.3, 0.2
     t = Terminal(login(server))
     t.channel.settimeout(60)
-    began = time.time()
     t("echo " + "/*/*/../../" * 40 + "\r")
+    owed = server.share.spend("127.0.0.1", 0)
+    assert owed > 0  # the line used more than the reserve
+    server.share.spend("127.0.0.1", 0.4)  # two more seconds at this rate, whatever this machine
+    began = time.time()
+    t("echo ok\r")
     assert time.time() - began > 1.5
     assert server.share.spend("another", 0.1) == 0
     t.channel.close()
