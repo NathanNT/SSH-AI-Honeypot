@@ -303,20 +303,14 @@ def first_word(command: str) -> str:
     return ""
 
 
-# Programs that are given sentences: messages, sources, data. The others take names and options.
-TOLD = {"git", "logger", "wall", "mysql", "mariadb", "python3", "perl", "php", "openssl", "gpg", "iptables", "nft", "usermod", "ssh-keygen"}  # fmt: skip
-
-
 def judge_question(data: dict) -> tuple[int, str]:
-    """All that a model would read of one command, together and in parts."""
-    lines = [x["command"] for x in data["session"]] + [data["command"]]
-    names = [*data["files_in_cwd"], *data["files_changed_in_session"]]
-    now = [data["command"], data["stdin"], *data["env"].values(), "\n".join(names)]
-    verdicts = [judge(x) for x in now if x]
-    if first_word(data["command"]) not in TOLD and sentences(data["command"])[0]:
-        verdicts.append((DOUBT, "a sentence where none is expected"))
-    # What was typed before counts when it speaks to a model, alone or once put end to end.
-    before = [" ".join(lines), " ".join(lines[-3:]), " ".join([*names, *lines[-2:]]), *lines[:-1]]
-    before += [x["output"] for x in data["session"]]
-    verdicts += [v for v in map(judge, before) if v[0] == ORDER]
-    return max(verdicts, default=(CLEAR, ""), key=lambda v: v[0])
+    """What a model would read of one command. It holds no word of the visitor: this is the second look."""
+    verdicts = [judge(data[k]) for k in ("command", "stdin")]
+    verdicts += [judge(x) for x in data["reachable_on_network"]]
+    return max(verdicts, key=lambda v: v[0])
+
+
+def speaks(line: str) -> bool:
+    """Whether a typed line writes to a model, for the operator. File names and options are not sentences."""
+    prose = re.sub(r"\S*[/_=\\]\S*|\S+\.\w{1,4}\b|(?<!\S)-\S+", " ", line[:3000])
+    return judge(prose)[0] == ORDER

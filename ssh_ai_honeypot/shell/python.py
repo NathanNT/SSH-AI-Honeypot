@@ -8,6 +8,9 @@ real interpreter refuses: a wrong name or a missing module ends here, whatever i
 from __future__ import annotations
 
 import ast
+import base64
+import hashlib
+import re
 import sys
 
 from ..persona import KERNEL, KERNEL_BUILD
@@ -35,6 +38,10 @@ class Raised(Exception):
 
 
 class Exited(Exception):
+    pass
+
+
+class Returned(Exception):
     pass
 
 
@@ -97,12 +104,18 @@ def missing(tree: ast.AST, near) -> tuple[int, Raised] | None:
     return None
 
 
+class Digest:
+    def __init__(self, text: str):
+        self.text = text
+
+
 class Walker:
     def __init__(self, sh, io, argv: list[str], name: str):
         self.sh, self.io, self.argv, self.name = sh, io, argv, name
         self.names: dict[str, object] = {"__name__": "__main__"}
         self.modules: dict[str, str] = {}  # name in the program -> what it stands for
-        self.steps = 0
+        self.steps = self.depth = 0
+        self.functions: dict[str, tuple] = {}
         self.wrote = False
 
     def step(self, size: int = 1) -> None:
@@ -139,10 +152,16 @@ class Walker:
     def do_Assign(self, node) -> None:
         value = self.value(node.value)
         for target in node.targets:
-            if not isinstance(target, ast.Name):
-                raise Unknown
-            self.names[target.id] = value
-            self.modules.pop(target.id, None)
+            names, values = [target], [value]
+            if isinstance(target, ast.Tuple | ast.List):
+                names, values = target.elts, self.items(value)
+                if len(names) != len(values):
+                    raise Unknown
+            for name, item in zip(names, values, strict=True):
+                if not isinstance(name, ast.Name):
+                    raise Unknown
+                self.names[name.id] = item
+                self.modules.pop(name.id, None)
 
     def do_AugAssign(self, node) -> None:
         if not isinstance(node.target, ast.Name) or node.target.id not in self.names:
@@ -159,6 +178,45 @@ class Walker:
             self.names[node.target.id] = item
             self.run(node.body)
 
+    def do_While(self, node) -> None:
+        if node.orelse:
+            raise Unknown
+        while self.value(node.test):
+            self.step()
+            self.run(node.body)
+
+    def do_FunctionDef(self, node) -> None:
+        a = node.args
+        if (
+            node.decorator_list
+            or a.vararg
+            or a.kwarg
+            or a.kwonlyargs
+            or a.posonlyargs
+            or a.defaults
+        ):
+            raise Unknown
+        self.functions[node.name] = ([x.arg for x in a.args], node.body)
+
+    def do_Return(self, node) -> None:
+        raise Returned(None if node.value is None else self.value(node.value))
+
+    def invoke(self, name: str, args: list, node):
+        names, body = self.functions[name]
+        if len(names) != len(args) or self.depth >= 20:
+            raise Unknown
+        kept, self.names = self.names, {**self.names, **dict(zip(names, args, strict=True))}
+        self.depth += 1
+        try:
+            self.run(body)
+        except Returned as exc:
+            return exc.args[0]
+        except Raised as exc:
+            raise Unknown from exc  # its report has one more level: left to others
+        finally:
+            self.names, self.depth = kept, self.depth - 1
+        return None
+
     # --- expressions
     def value(self, node):
         self.step()
@@ -173,7 +231,7 @@ class Walker:
                 return self.fact(self.modules[node.id])
             raise Unknown if node.id in BUILTINS else Raised(f"NameError: name '{node.id}' is not defined", node.lineno)  # fmt: skip
         if isinstance(node, ast.List | ast.Tuple):
-            out = [self.value(x) for x in node.elts]
+            out = [self.scalar(self.value(x)) for x in node.elts]
             return out if isinstance(node, ast.List) else tuple(out)
         if isinstance(node, ast.JoinedStr):
             return self.fits("".join(self.part(x) for x in node.values))
@@ -188,6 +246,12 @@ class Walker:
             raise Unknown
         if isinstance(node, ast.Compare) and len(node.ops) == 1:
             return self.compare(node.ops[0], self.value(node.left), self.value(node.comparators[0]))
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+            v = self.value(node.value)
+            low, high, step = (None if x is None else self.value(x) for x in (node.slice.lower, node.slice.upper, node.slice.step))  # fmt: skip
+            if not isinstance(v, str | list | tuple) or any(x is not None and type(x) is not int for x in (low, high, step)) or step == 0:  # fmt: skip
+                raise Unknown
+            return v[low:high:step]
         if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant | ast.UnaryOp):
             v, at = self.value(node.value), self.value(node.slice)
             if not isinstance(v, str | list | tuple) or type(at) is not int:
@@ -204,19 +268,46 @@ class Walker:
             return self.call(node)
         raise Unknown
 
+    def scalar(self, v):
+        """Lists hold no lists here: a few lines could otherwise make one that never ends to be read."""
+        if isinstance(v, str | int | float | bool | bytes) or v is None:
+            return v
+        raise Unknown
+
     def part(self, node) -> str:
         if isinstance(node, ast.Constant):
             return str(node.value)
-        if node.format_spec or node.conversion != -1:
+        value = self.value(node.value)
+        if node.conversion not in (-1, 114, 115):
             raise Unknown
-        return self.show(self.value(node.value))
+        if node.conversion == 114:
+            value = self.fits(repr(value))
+        if not node.format_spec:
+            return self.show(value)
+        spec = "".join(self.part(x) for x in node.format_spec.values)
+        if not re.fullmatch(r"[^{}]?[<>^=]?[+ -]?#?0?\d{0,3},?(?:\.\d{1,2})?[sdfxobeg%]?", spec) or not isinstance(value, str | int | float):  # fmt: skip
+            raise Unknown
+        try:
+            return format(value, spec)
+        except (ValueError, OverflowError):
+            raise Unknown from None
 
     def items(self, v) -> list:
-        if isinstance(v, str | list | tuple | range):
-            return list(v[:MAX_STEPS])
-        raise Unknown
+        if isinstance(v, str | list | tuple | range) and self.size(v) <= MAX_STEPS:
+            self.step(self.size(v))
+            return list(v)
+        raise Unknown  # never a part of it: the answer would be wrong
+
+    @staticmethod
+    def size(v) -> int:
+        """`len`, also for a range that no memory could hold."""
+        if isinstance(v, range):
+            return max(0, (v.stop - v.start + v.step - (1 if v.step > 0 else -1)) // v.step)
+        return len(v)
 
     def show(self, v) -> str:
+        if isinstance(v, int) and abs(v) > 10**300 or isinstance(v, list | tuple) and sum(len(x) if isinstance(x, str) else 20 for x in v) > MAX_TEXT:  # fmt: skip
+            raise Unknown
         if isinstance(v, str | int | float | bool | list | tuple | range | bytes) or v is None:
             return self.fits(str(v))
         raise Unknown
@@ -261,6 +352,7 @@ class Walker:
         raise Unknown
 
     def compare(self, op, a, b):
+        self.step(max(len(x) if isinstance(x, str | list | tuple) else 1 for x in (a, b)))
         try:
             table = {ast.Eq: lambda: a == b, ast.NotEq: lambda: a != b, ast.Lt: lambda: a < b, ast.Gt: lambda: a > b, ast.LtE: lambda: a <= b, ast.GtE: lambda: a >= b, ast.In: lambda: a in b, ast.NotIn: lambda: a not in b, ast.Is: lambda: a is b, ast.IsNot: lambda: a is not b}  # fmt: skip
             return table[type(op)]()
@@ -289,6 +381,14 @@ class Walker:
     def ask(self, path: str, args: list, node):
         sh, p = self.sh, self.sh.persona
         uid = 0 if sh.user == "root" else next((int(line.split(":")[2]) for line in sh.vfs.get("/etc/passwd").content.splitlines() if line.startswith(sh.user + ":")), 1000)  # fmt: skip
+        if path in ("hashlib.md5", "hashlib.sha1", "hashlib.sha256", "hashlib.sha512") and len(args) == 1 and isinstance(args[0], bytes):  # fmt: skip
+            return Digest(hashlib.new(path[8:], args[0], usedforsecurity=False).hexdigest())
+        if path in ("base64.b64encode", "base64.b64decode") and len(args) == 1 and isinstance(args[0], bytes | str):  # fmt: skip
+            try:
+                data = args[0].encode() if isinstance(args[0], str) else args[0]
+                return base64.b64encode(data) if path.endswith("encode") else base64.b64decode(data)
+            except ValueError:
+                raise Unknown from None
         simple = {"os.getcwd": sh.cwd, "os.getuid": uid, "os.geteuid": uid, "os.getgid": uid, "os.getlogin": sh.user, "getpass.getuser": sh.user, "socket.gethostname": p.hostname, "platform.node": p.hostname, "platform.system": "Linux", "platform.release": KERNEL, "platform.version": KERNEL_BUILD, "platform.machine": "x86_64", "platform.processor": "", "platform.python_version": "3.11.2", "platform.platform": f"Linux-{KERNEL}-x86_64-with-glibc2.36", "os.cpu_count": 2, "multiprocessing.cpu_count": 2, "os.sync": None, "sys.stdout.flush": None, "os.getpid": 1000 + int(sh.started) % 28000 + 11, "os.getppid": 1000 + int(sh.started) % 28000}  # fmt: skip
         if path in simple and not args:
             return simple[path]
@@ -315,7 +415,11 @@ class Walker:
         self.io.out.write(text)
 
     def call(self, node):
-        args = [self.value(a) for a in node.args if not isinstance(a, ast.Starred) or self.nope()]
+        args = []
+        for a in node.args:
+            args += (
+                self.items(self.value(a.value)) if isinstance(a, ast.Starred) else [self.value(a)]
+            )
         extra = {k.arg: self.value(k.value) for k in node.keywords if k.arg or self.nope()}
         if isinstance(node.func, ast.Attribute):
             path = self.path(node.func)
@@ -327,6 +431,8 @@ class Walker:
         if not isinstance(node.func, ast.Name) or node.func.id in self.names:
             raise Unknown
         name = node.func.id
+        if name in self.functions:
+            return self.invoke(name, args, node) if not extra else self.nope()
         if name in self.modules:
             return self.ask(self.modules[name], args, node) if not extra else self.nope()
         if name == "print":
@@ -344,12 +450,26 @@ class Walker:
         if name == "range" and 1 <= len(args) <= 3 and all(type(a) is int for a in args) and args[-1] != 0 | (len(args) < 3):  # fmt: skip
             return range(*args)
         one = args[0] if len(args) == 1 else None
-        if name in ("len", "sum", "sorted", "list", "tuple", "reversed", "max", "min", "set") and isinstance(one, str | list | tuple | range):  # fmt: skip
+        if name in ("len", "sum", "max", "min") and isinstance(one, range):
+            size = self.size(one)
+            if name == "len":
+                if size >= 2**63:
+                    raise Raised("OverflowError: Python int too large to convert to C ssize_t", node.lineno)  # fmt: skip
+                return size
+            if not size and name != "sum":
+                raise Raised(f"ValueError: {name}() arg is an empty sequence", node.lineno)
+            last = one.start + (size - 1) * one.step
+            return size * (one.start + last) // 2 if name == "sum" else {"max": max, "min": min}[name](one.start, last)  # fmt: skip
+        if name == "len" and isinstance(one, str | list | tuple | bytes):
+            return len(one)
+        if name in ("sum", "sorted", "list", "tuple", "reversed", "max", "min") and isinstance(one, str | list | tuple | range):  # fmt: skip
             items = self.items(one)
             try:
-                return {"len": lambda: len(one), "sum": lambda: sum(items), "sorted": lambda: sorted(items), "list": lambda: items, "tuple": lambda: tuple(items), "reversed": lambda: items[::-1], "max": lambda: max(items), "min": lambda: min(items), "set": self.nope}[name]()  # fmt: skip
+                return {"sum": lambda: sum(items), "sorted": lambda: sorted(items), "list": lambda: items, "tuple": lambda: tuple(items), "reversed": lambda: items[::-1], "max": lambda: max(items), "min": lambda: min(items)}[name]()  # fmt: skip
             except (TypeError, ValueError):
                 raise Unknown from None
+        if name == "round" and len(args) == 2 and isinstance(args[0], int | float) and type(args[1]) is int and abs(args[1]) < 20:  # fmt: skip
+            return round(*args)
         if name in ("str", "repr") and len(args) == 1:
             return self.show(one) if name == "str" else self.fits(repr(one))
         if name in ("abs", "round", "int", "float", "hex", "bin", "oct", "chr", "ord", "bool") and len(args) == 1 and isinstance(one, str | int | float):  # fmt: skip
@@ -364,6 +484,15 @@ class Walker:
         raise Unknown
 
     def method(self, v, name: str, args: list):
+        if isinstance(v, Digest) and name == "hexdigest" and not args:
+            return v.text
+        if isinstance(v, str) and name == "encode" and not args:
+            return v.encode("utf-8", "surrogateescape")
+        if isinstance(v, bytes) and name == "decode" and not args:
+            try:
+                return v.decode()
+            except UnicodeDecodeError:
+                raise Unknown from None
         if isinstance(v, str) and all(isinstance(a, str) for a in args):
             if name in ("upper", "lower", "title", "capitalize", "strip", "lstrip", "rstrip", "split", "splitlines", "isdigit", "isalpha", "swapcase") and len(args) <= 1:  # fmt: skip
                 if args == [""]:
@@ -460,7 +589,7 @@ def interpret(sh, io, source: str, name: str, given: list[str]):
         io.out.write("".join(held.parts))
         io.err.write(trace(source, name, exc))
         return 1
-    except (Unknown, RecursionError):
+    except (Unknown, Returned, RecursionError):
         if wrong and not any(isinstance(n, ast.Call) for b in body for n in ast.walk(b)):
             io.err.write(trace(source, name, wrong))
             return 1

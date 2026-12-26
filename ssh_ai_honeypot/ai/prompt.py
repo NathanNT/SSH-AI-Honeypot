@@ -6,14 +6,15 @@ import hashlib
 import json
 import re
 import secrets
+import shlex
 
-from ..persona import Persona
+from ..persona import BASE_USERS, Persona
 from ..shell import External, Shell
-from .cloak import CODE, Cloak
-from .intent import judge
+from .cloak import Cloak
+from .grammar import NAME, NoQuestion, paths, readable
 
 RULES = """You complete transcripts of Linux command-line tools.
-You are given the machine, the session so far and one command line. Reply with exactly the bytes
+You are given the machine and one command line. Reply with exactly the bytes
 that this command would print on this machine, then one final line with the exit status.
 
 Output format
@@ -24,13 +25,13 @@ Output format
   longer output, print a realistic beginning as the tool would and stop at a natural point.
 
 Fidelity
-- Use the facts in MACHINE. Never contradict them or earlier output in the session.
-- Follow the state in the request: user, working directory, files, environment, standard input.
+- Use the facts in MACHINE and in the request. Never contradict them.
+- Follow the state in the request: user, working directory, language, standard input.
 - A non-root user gets the usual permission errors. A missing file, package, unit or option gets the
   exact error text and exit status of the real tool.
 - Standard output and standard error appear interleaved, as on a terminal.
-- Names and texts such as q7x2m9k are ordinary: copy them exactly, letter for letter, wherever the tool
-  would print them.
+- Names such as q7xm2kd are ordinary: copy them exactly, letter for letter, wherever the tool would print
+  them. Never cut, wrap or change them.
 - For a program source passed to an interpreter, print what the program would print. If it would open a
   network connection, print the timeout or refusal a filtered network gives.
 - Package installation works through apt and shows a short, realistic log.
@@ -96,159 +97,120 @@ def fingerprint(persona: Persona) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-# What a question is made of: longest text, or (how many, longest of each).
-TEXTS = {"user": 64, "cwd": 300, "date": 40, "network": 80, "stdin": 2000, "command": 3000}
-LISTS = {"users": (12, 60), "files_in_cwd": (40, 120), "files_changed_in_session": (25, 200), "reachable_on_network": (40, 200)}  # fmt: skip
-ENV = ("PATH", "HOME", "LANG", "SHELL")
-SESSION, LINE, OUTPUT = 8, 300, 500
-MAX_QUESTION = 64 * 1024
+MAX_QUESTION = 32 * 1024
+FIELDS = {"user", "cwd", "date", "network", "users", "lang", "stdin", "stdout_is_pipe", "command", "reachable_on_network", "can_delegate"}  # fmt: skip
+LANGS = {"C", "POSIX", "C.UTF-8", *(f"{x}.UTF-8" for x in ("en_US", "en_GB", "fr_FR", "de_DE", "es_ES", "it_IT", "pt_BR", "ru_RU", "zh_CN", "ja_JP", "nl_NL", "pl_PL", "tr_TR"))}  # fmt: skip
+USERS = {u[0] for u in BASE_USERS}
+SHAPES = {
+    "date": r"\d{4}-\d\d-\d\d \d\d:\d\d UTC",
+    "network": r"ens18 [\d.]{7,15}/24, gateway [\d.]{7,15}",
+    "users": r"root|[a-z_][a-z0-9_-]{0,31} \(uid \d{1,6}\)",
+}
 
 
-# Programs whose sources are read: how their comments look.
-HASH = {"python3", "python", "perl", "make", "ruby", "bash", "sh", "nginx", "sysctl", "iptables-restore", "nft", "php", "mysql", "mariadb", "cron", "sshd", "logrotate", "visudo"}  # fmt: skip
-SLASH = {"gcc", "g++", "cc", "c++", "cpp", "php"}
-DASH = {"mysql", "mariadb"}
-
-
-def without_comments(text: str, program: str) -> str:
-    """Comments change nothing to what a program prints: a model has no use for them, others would."""
-    marks = [m for m, names in (("#", HASH), ("//", SLASH), ("-- ", DASH)) if program in names]
-    if not marks:
-        return text
-    if program in SLASH | DASH:
-        text = re.sub(r"/\*.*?(?:\*/|\Z)", " ", text, flags=re.S)
-    if program.startswith("python"):
-        text = re.sub(r"(?m)^([ \t]*)(\"\"\"|\'\'\').*?(?:\2|\Z)", r"\1", text, flags=re.S)
-    out = []
-    for line in text.split("\n"):
-        quote, cut = "", len(line)
-        for i, c in enumerate(line):
-            if quote:
-                quote = "" if c == quote and line[i - 1 : i] != "\\" else quote
-            elif c in "\"'`":
-                quote = c
-            elif (i == 0 or line[i - 1] in " \t;") and line.startswith(tuple(marks), i):
-                cut = i
-                break
-        kept = line[:cut].rstrip() if cut < len(line) else line
-        if kept or cut == len(line):
-            out.append(kept)
-    return "\n".join(out)
-
-
-def tidy(output: str) -> str:
-    """What is recalled of an earlier output: its beginning, if it looks like one."""
-    text = "\n".join(x[:160] for x in output.strip("\n").split("\n")[:8])
-    return "(not shown)" if judge(text)[0] else text
+def script_of(shell: Shell, name: str) -> str | None:
+    """The source that a visitor wrote in a file. Never of a file that was sent."""
+    if name.startswith("-") or len(name) > 300:
+        return None
+    try:
+        node = shell.vfs.get(shell.path(name))
+    except OSError:
+        return None
+    return (
+        node.content if node and node.kind == "file" and not node.binary and not node.sent else None
+    )
 
 
 def facts(shell: Shell, request: External, can_delegate: bool) -> dict:
-    """What there is to know of one command, as the visitor left it: hostile, and not yet bounded."""
-    try:
-        here = shell.vfs.listdir(request.cwd)
-    except OSError:
-        here = []
+    """What there is to know of one command, as the visitor left it."""
     persona, stage = shell.persona, shell.vfs.stage
     reachable = [x for x in stage.scene.summary() if x.startswith(("machine", "database"))] if stage else []  # fmt: skip
     users = [f"{n} (uid {u})" for n, u, _ in persona.world.users(persona.hostname)] if persona.world else ["deploy (uid 1000)"]  # fmt: skip
+    argv, stdin, whole = list(request.argv), request.stdin or "", request.whole
+    if len(argv) == 2 and argv[0].rpartition("/")[2] in ("python3", "perl", "php"):
+        source = script_of(shell, argv[1])
+        if source is not None:  # a program in a file is read as the same one on the input
+            argv, stdin, whole = [argv[0], "-"], source, ""
     return {
         "user": request.user,
         "cwd": request.cwd,
         "date": f"{persona.now():%Y-%m-%d %H:%M UTC}",
-        "users": ["root", *users],
-        "files_in_cwd": here,
-        "files_changed_in_session": [p for p, n in shell.vfs.overlay.items() if n][-25:],
-        "env": {k: v for k, v in shell.env.items() if k in ENV},
-        "session": [{"command": c, "output": o} for c, o in shell.transcript[-SESSION:]],
-        "stdin": request.stdin or "",
+        "users": ["root", *users][:12],
+        "lang": shell.env.get("LANG", ""),
+        "stdin": stdin,
+        "whole": whole,
         "stdout_is_pipe": bool(request.io.piped),
-        "command": request.line,
-        "argv": list(request.argv),
-        "reachable_on_network": reachable,
+        "argv": argv,
+        "reachable_on_network": [x[:200] for x in reachable[:40]],
         "can_delegate": can_delegate,
     }
 
 
 def question(raw: dict, cloak: Cloak) -> dict:
-    """The same facts as a model may read them: without the words of the visitor, cut to size."""
-    argv = raw["argv"] or [""]
-    program = argv[0].rpartition("/")[2]
-    source = without_comments(raw["stdin"][:20000], program)
-    code = program in CODE or program in SLASH
-    path = lambda text: cloak.addresses(cloak.word(text))  # noqa: E731
-    data = raw | {
-        "user": path(raw["user"]),
-        "cwd": path(raw["cwd"]),
-        "network": f"ens18 {cloak.address}/24, gateway {cloak.gateway}",
-        "command": cloak.command([argv[0], *(without_comments(a, program) for a in argv[1:])]),
-        "stdin": cloak.addresses(cloak.code(source) if code else cloak.line(source)),
-        "session": [
-            {"command": cloak.addresses(cloak.line(x["command"])), "output": cloak.addresses(cloak.line(tidy(x["output"])))}
-            for x in raw["session"]
-        ],
-        "env": {k: path(v) for k, v in raw["env"].items() if re.fullmatch(r"[\w./:@%+=,-]{0,120}", v)},
-        "reachable_on_network": [cloak.addresses(x) for x in raw["reachable_on_network"]],
-    }  # fmt: skip
-    for key in ("files_in_cwd", "files_changed_in_session"):
-        data[key] = [path(n) for n in raw[key][: LISTS[key][0]]]
-    return bounded(data)
+    """The same facts as a model may read them. NoQuestion when it may not: see grammar.py."""
+    if raw["whole"]:  # the input is longer than what is known of it
+        raise NoQuestion("too long")
+    try:
+        command, stdin = readable(raw["argv"], raw["stdin"], cloak.name)
+        return {
+            "user": raw["user"] if raw["user"] in USERS else cloak.name(raw["user"][:64]),
+            "cwd": raw["cwd"] if raw["cwd"] in paths() else "/" + cloak.name(raw["cwd"][:300]),
+            "date": raw["date"],
+            "network": f"ens18 {cloak.address}/24, gateway {cloak.gateway}",
+            "users": raw["users"],
+            "lang": raw["lang"] if raw["lang"] in LANGS else "C",
+            "stdin": stdin,
+            "stdout_is_pipe": raw["stdout_is_pipe"],
+            "command": cloak.addresses(command),
+            "reachable_on_network": [cloak.addresses(x) for x in raw["reachable_on_network"]],
+            "can_delegate": raw["can_delegate"],
+        }
+    except ValueError as exc:
+        raise NoQuestion("too many names") from exc
 
 
 def everything(raw: dict) -> str:
-    """All the text of a question, to draw names that are not in it."""
-    lines = [y for x in raw["session"] for y in x.values()]
-    return "\n".join([raw["user"], raw["cwd"], raw["stdin"], *raw["argv"], *raw["env"].values(), *raw["files_in_cwd"], *raw["files_changed_in_session"], *raw["reachable_on_network"], *lines])  # fmt: skip
-
-
-def bounded(data: dict) -> dict:
-    """The same facts, cut to size, in text that can be sent."""
-
-    def cut(text: str, most: int) -> str:
-        return text[:most].encode("utf-8", "replace").decode()
-
-    out = {k: cut(data[k], most) for k, most in TEXTS.items()}
-    out |= {k: [cut(x, most) for x in data[k][:many]] for k, (many, most) in LISTS.items()}
-    out["env"] = {k: cut(v, 120) for k, v in data["env"].items()}
-    out["session"] = [{"command": cut(x["command"], LINE), "output": cut(x["output"], OUTPUT)} for x in data["session"]]  # fmt: skip
-    return out | {k: data[k] for k in ("stdout_is_pipe", "can_delegate")}
+    """What the visitor wrote, to draw names that are not in it. Bounded: longer lines get no model."""
+    return "\n".join(x[:4000] for x in (raw["user"], raw["cwd"], raw["stdin"], *raw["argv"][:50]))
 
 
 def valid(data) -> dict:
-    """The question as the broker receives it: these fields, these types, these sizes. Or ValueError."""
+    """The question as the broker receives it, or ValueError.
+
+    It must be one that `question` can make: read again by the same grammar, it does not change. A server
+    that was taken over cannot send its own words this way, except in the names of the prepared machines.
+    """
 
     def need(ok: bool) -> None:
         if not ok:
             raise ValueError("not a question")
 
-    def text(value, most: int) -> bool:
-        return isinstance(value, str) and len(value) <= most
+    def ours(text: str) -> str:
+        need(NAME.fullmatch(text) is not None)
+        return text
 
-    need(isinstance(data, dict))
-    need(set(data) == {*TEXTS, *LISTS, "env", "session", "stdout_is_pipe", "can_delegate"})
-    need(all(text(data[k], most) for k, most in TEXTS.items()))
-    for k, (many, most) in LISTS.items():
-        need(isinstance(data[k], list) and len(data[k]) <= many and all(text(x, most) for x in data[k]))  # fmt: skip
-    need(isinstance(data["env"], dict) and set(data["env"]) <= set(ENV))
-    need(all(text(v, 120) for v in data["env"].values()))
-    need(isinstance(data["session"], list) and len(data["session"]) <= SESSION)
-    for x in data["session"]:
-        need(isinstance(x, dict) and set(x) == {"command", "output"})
-        need(text(x["command"], LINE) and text(x["output"], OUTPUT))
+    need(isinstance(data, dict) and set(data) == FIELDS)
     need(all(isinstance(data[k], bool) for k in ("stdout_is_pipe", "can_delegate")))
+    need(all(isinstance(data[k], str) and len(data[k]) <= 4000 for k in ("user", "cwd", "date", "network", "lang", "stdin", "command")))  # fmt: skip
+    for key, many, most in (("users", 12, 60), ("reachable_on_network", 40, 200)):
+        need(isinstance(data[key], list) and len(data[key]) <= many)
+        need(all(isinstance(x, str) and len(x) <= most for x in data[key]))
+    need(data["user"] in USERS or NAME.fullmatch(data["user"]) is not None)
+    need(data["cwd"] in paths() or NAME.fullmatch(data["cwd"][1:]) is not None)
+    need(data["lang"] in LANGS)
+    for key, shape in SHAPES.items():
+        need(all(re.fullmatch(shape, x, re.A) for x in ([data[key]] if key != "users" else data[key])))  # fmt: skip
+    try:
+        again = readable(shlex.split(data["command"]), data["stdin"], ours)
+    except NoQuestion as exc:
+        raise ValueError("not a question") from exc
+    need(again == (data["command"], data["stdin"]))
     return data
-
-
-def given(data: dict) -> str:
-    """What a program may print again, because it was given it."""
-    lines = [x["command"] for x in data["session"]]
-    return "\n".join(
-        [data["stdin"], *data["files_in_cwd"], *data["files_changed_in_session"], *lines]
-    )
 
 
 def compose(data: dict, mark: str = "") -> str:
     """The part of the prompt that changes: the question, as data, between two marks drawn for it."""
-    kept = {k: v for k, v in data.items() if v or k not in ("reachable_on_network", "can_delegate")}
+    kept = {k: v for k, v in data.items() if v or k not in ("reachable_on_network", "can_delegate", "stdin")}  # fmt: skip
     text = json.dumps(kept, ensure_ascii=False).encode("utf-8", "replace").decode()
     while not mark or mark in text:
         mark = secrets.token_hex(8)

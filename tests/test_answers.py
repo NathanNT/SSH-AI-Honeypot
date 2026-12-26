@@ -209,7 +209,7 @@ def test_first_token_deadline_and_second_model(engine_for, settings, api, store,
     start = time.monotonic()
     text, status, source = ask(engine, make_shell(), "lsof -c nginx")
     took = time.monotonic() - start
-    assert source == "fallback" and status == 1 and "lsof: " in text
+    assert (text, status, source) == ("Segmentation fault\n", 139, "fallback")
     assert 0.7 < took < 1.6 and len(api.requests) == 2  # both models tried, then a plausible error
     errors = [r["error"] for r in store.rows("SELECT error FROM answers WHERE source='model'")]
     assert errors == ["timeout", "timeout"]
@@ -236,7 +236,7 @@ def test_circuit_breaker(engine_for, settings, api, make_shell):
     engine = engine_for(configured(settings, api, "groq"))
     api.reply = (500, {"error": {"code": "server_error"}})
     for i in range(5):
-        assert ask(engine, make_shell(), f"lsof -c u{i}")[2] == "fallback"
+        assert ask(engine, make_shell(), f"lsof -p {i}")[2] == "fallback"
     assert len(api.requests) == 3
 
 
@@ -255,13 +255,14 @@ def test_refusal_goes_to_the_next_model(engine_for, settings, api, make_shell):
 
 def test_no_model_at_all(engine_for, settings, make_shell):
     engine = engine_for(settings)
-    text, status, source = ask(engine, make_shell(), "apt-cache policy nmap")
-    assert source == "fallback" and status == 100 and "Could not get lock" in text
+    _text, status, source = ask(engine, make_shell(), "apt-cache policy nmap")
+    assert source == "fallback" and status == 139
     for argv in (["vim"], ["gcc", "x.c"], ["mysql"], ["lsof", "--odd"], ["lsof", "x"], ["tsort"], ["make"]):  # fmt: skip
         said, code = fallback(argv, engine.persona)
-        assert code and said.endswith("\n") and argv[0] in said + "Error opening ERROR vim mysql"
+        assert code and said.endswith("\n") and "nvalid" not in said
     first = fallback(["foo"], engine.persona)
-    assert first == fallback(["foo"], engine.persona) and "foo" in first[0]
+    assert first == fallback(["foo"], engine.persona)
+    assert "Segmentation fault      foo -x" in fallback(["foo", "-x"], engine.persona, "bash")[0]
 
 
 def test_ctrl_c_stops_a_model_call(engine_for, settings, api, make_shell):

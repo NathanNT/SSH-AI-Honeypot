@@ -73,6 +73,38 @@ def cmd(*names, builtin=False):
     return register
 
 
+def stopped(sh, service: str) -> bool:
+    """Whether the visitor stopped it: see Units in programs.py."""
+    path = f"/run/systemd/units/{service}"
+    return sh.vfs.exists(path) and sh.vfs.get(path).content == "inactive"
+
+
+SERVICE_OF = {512: "cron", 571: "ssh", 604: "nginx", 605: "nginx", 606: "nginx", 688: "mariadb"}
+
+
+def group_table(sh) -> dict[str, tuple[int, list[str]]]:
+    """/etc/group: name -> (number, members)."""
+    out = {}
+    for line in sh.vfs.get("/etc/group").content.splitlines()[:500]:
+        cells = line.split(":")
+        if len(cells) == 4 and is_number(cells[2]):
+            out[cells[0]] = (int(cells[2]), [m for m in cells[3].split(",") if m])
+    return out
+
+
+def join_group(sh, user: str, names: list[str], leave: bool = False) -> None:
+    rows = []
+    for line in sh.vfs.get("/etc/group").content.splitlines():
+        cells = line.split(":")
+        if len(cells) == 4 and cells[0] in names:
+            members = [m for m in cells[3].split(",") if m and m != user] + (
+                [] if leave else [user]
+            )
+            line = ":".join([*cells[:3], ",".join(members)])
+        rows.append(line)
+    sh.vfs.write("/etc/group", "\n".join(rows) + "\n", "root")
+
+
 def opts(argv, short, longs=()):
     """GNU-style options. Returns (dict, operands) or None if an option is unknown."""
     try:
@@ -1152,7 +1184,9 @@ def file_(sh, argv, io):
             kind = f"cannot open `{name}' (No such file or directory)"
         elif node.kind == "dir":
             kind = "directory"
-        elif node.sent and node.length:
+        elif node.length and (
+            node.sent or not node.binary and re.search("[\0\udc80-\udcff]", node.content[:512])
+        ):
             kind = sent_kind(node.content)
         elif node.binary:
             kind = "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, stripped"  # fmt: skip
@@ -1922,8 +1956,9 @@ def id_(sh, argv, io):
         io.err.write(f"{argv[0]}: ‘{user}’: no such user\n")
         return 1
     uid, gid = ids
-    group = {33: "www-data", 65534: "nogroup"}.get(gid, user)
-    extra = [(27, "sudo")] if uid >= 1000 and uid < 60000 else []
+    table = group_table(sh)
+    group = next((n for n, (number, _m) in table.items() if number == gid), user)
+    extra = [(number, n) for n, (number, members) in table.items() if user in members and number != gid]  # fmt: skip
     flags = {c for a in argv[1:] if a.startswith("-") for c in a[1:]}
     if argv[0] == "groups":
         io.out.write(" ".join([group, *(n for _, n in extra)]) + "\n")
@@ -2034,16 +2069,17 @@ def ps(sh, argv, io):
         for p in mine[2:]:
             io.out.write(f"{p[0]:7d} {p[2]:<8} 00:00:00 {p[8].lstrip('-').split()[0]}\n")
         return 0
-    rows = [*PROCESSES, *mine] if set(flags) & set("aexA") else mine[2:]
+    running = [p for p in PROCESSES if p[0] not in SERVICE_OF or not stopped(sh, SERVICE_OF[p[0]])]
+    rows = [*running, *mine] if set(flags) & set("aexA") else mine[2:]
     if "u" in flags:
         io.out.write("USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND\n")
         for i, p in enumerate(rows):
-            when = boot if i < len(PROCESSES) else day
+            when = boot if i < len(running) else day
             io.out.write(f"{(uid if p[1] == sh.user else p[1]):<8} {p[0]:7d} {p[4]:>4} {p[5]:>4} {p[6]:6d} {p[7]:5d} {p[2]:<8} {p[3]:<4} {when:<7} 0:00 {p[8]}\n")  # fmt: skip
     elif "f" in flags:
         io.out.write("UID          PID    PPID  C STIME TTY          TIME CMD\n")
         for i, p in enumerate(rows):
-            when = boot if i < len(PROCESSES) else day
+            when = boot if i < len(running) else day
             parent = 0 if p[0] < 3 else 2 if p[8].startswith("[") else 1
             io.out.write(f"{(uid if p[1] == sh.user else p[1]):<8} {p[0]:7d} {parent:7d}  0 {when:<5} {p[2]:<8} 00:00:00 {p[8]}\n")  # fmt: skip
     else:
@@ -2218,6 +2254,7 @@ def netstat(sh, argv, io):
         return DELEGATE
     peer, mine, root = f"{sh.client}:{sh.client_port}", f"{sh.persona.private_ip}:22", sh.user == "root"  # fmt: skip
     listen = [("0.0.0.0:22", 571, "sshd"), ("0.0.0.0:80", 604, "nginx"), ("0.0.0.0:443", 604, "nginx"), ("127.0.0.1:3306", 688, "mariadbd")]  # fmt: skip
+    listen = [x for x in listen if not stopped(sh, SERVICE_OF[x[1]])]
     if argv[0] == "ss":
         io.out.write("State   Recv-Q  Send-Q   Local Address:Port    Peer Address:Port  Process\n")
         for addr, pid, name in listen if "l" in flags or "a" in flags else []:
@@ -2335,6 +2372,12 @@ def useradd(sh, argv, io):
     if argv[0] == "adduser" or "-m" in argv:
         sh.vfs.mkdir(home, "root", True)
         sh.vfs.chattr(home, "root", owner=user, group=user)
+    table = group_table(sh)
+    if user not in table:
+        sh.vfs.write("/etc/group", f"{user}:x:{uid}:\n", "root", append=True)
+    wanted = [g for g in values.get("-G", "").split(",") if g in table]
+    if wanted:
+        join_group(sh, user, wanted)
     sh.emit("persistence", {"kind": "account", "content": user})
     if argv[0] == "adduser":
         io.out.write(f"Adding user `{user}' ...\nAdding new group `{user}' ({uid}) ...\nAdding new user `{user}' ({uid}) with group `{user} ({uid})' ...\nCreating home directory `{home}' ...\nCopying files from `/etc/skel' ...\n")  # fmt: skip
@@ -2568,6 +2611,12 @@ def wget(sh, argv, io):
     return 0
 
 
+class Nowhere:
+    @staticmethod
+    def write(text: str) -> None:
+        """`curl -s`: errors are not shown."""
+
+
 @cmd("curl")
 def curl(sh, argv, io):
     args, urls, output, silent, head, remote = argv[1:], [], None, False, False, False
@@ -2596,6 +2645,12 @@ def curl(sh, argv, io):
     if not urls:
         io.err.write("curl: try 'curl --help' or 'curl --manual' for more information\n")
         return 2
+    if (
+        silent
+        and "S" not in "".join(a for a in argv[1:] if re.fullmatch(r"-\w+", a))
+        and "--show-error" not in argv
+    ):
+        io = IO(io.source, io.out, Nowhere(), io.piped, io.tty_in)
     for raw in urls:
         parsed = parse_url(raw)
         if not parsed:
@@ -2629,6 +2684,9 @@ def curl(sh, argv, io):
         if not resolves(url.hostname) and not is_self(sh, url.hostname):
             io.err.write(f"curl: (6) Could not resolve host: {url.hostname}\n")
             return 6
+        if is_self(sh, url.hostname) and stopped(sh, "nginx"):
+            io.err.write(f"curl: (7) Failed to connect to {url.hostname} port {port} after 0 ms: Couldn't connect to server\n")  # fmt: skip
+            return 7
         if is_self(sh, url.hostname) and not (output or remote or head):
             missing = "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.22.1</center>\r\n</body>\r\n</html>\r\n"  # fmt: skip
             page = own_page(sh, url)

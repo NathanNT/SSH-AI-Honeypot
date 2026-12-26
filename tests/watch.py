@@ -26,7 +26,7 @@ import sys, threading
 from ssh_ai_honeypot.config import Settings
 from ssh_ai_honeypot.server import HoneypotServer
 folder = sys.argv[1]
-server = HoneypotServer(Settings(port=0, db_path=folder + "/h.db", hostkey_dir=folder + "/keys", quarantine_dir=folder + "/quarantine", max_sleep=float(sys.argv[2]),
+server = HoneypotServer(Settings(port=0, db_path=folder + "/h.db", hostkey_dir=folder + "/keys", quarantine_dir=folder + "/quarantine", max_sleep=float(sys.argv[2]), ai_models=sys.argv[3],
     rate_max_commands=100000, max_connections_per_ip=40, access_after_attempts=1))
 server.auth_delay = 0
 import os
@@ -107,9 +107,16 @@ def tree(pid: int) -> list[int]:
 class Watched:
     """A server process, killed past `limit` bytes above its start or after `seconds`."""
 
-    def __init__(self, folder, limit: int = 700 * MB, seconds: float = 120, max_sleep: float = 0.2):
+    def __init__(
+        self,
+        folder,
+        limit: int = 700 * MB,
+        seconds: float = 120,
+        max_sleep: float = 0.2,
+        models: str = "",
+    ):
         env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT), *filter(None, [os.environ.get("PYTHONPATH")])])}  # fmt: skip
-        self.process = subprocess.Popen([sys.executable, "-c", SERVE, str(folder), str(max_sleep)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)  # fmt: skip
+        self.process = subprocess.Popen([sys.executable, "-c", SERVE, str(folder), str(max_sleep), models], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)  # fmt: skip
         self.port, self.server = map(int, self.process.stdout.readline().split())
         self.said: list[str] = []
         threading.Thread(target=lambda: self.said.extend(self.process.stdout), daemon=True).start()

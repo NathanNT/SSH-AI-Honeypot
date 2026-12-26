@@ -17,7 +17,17 @@ from datetime import UTC, datetime, timedelta
 from ..persona import CPU_COUNT, CPU_MODEL, KERNEL, KERNEL_BUILD, MEM_KB, PROCESSES, stable_int
 from ..vfs import VfsError
 from . import database, python  # noqa: F401 - their commands first: some are completed below
-from .commands import COMMANDS, cmd, inputs, is_number, lines_of, opts, to_bytes
+from .commands import (
+    COMMANDS,
+    cmd,
+    inputs,
+    is_number,
+    join_group,
+    lines_of,
+    opts,
+    stopped,
+    to_bytes,
+)
 from .interp import DELEGATE
 
 MAX_FILE = 200_000  # characters of a file that these small tools go through
@@ -412,6 +422,35 @@ ARCHIVE = {
 }  # fmt: skip
 
 
+@cmd("apt-cache")
+def apt_cache(sh, argv, io):
+    """`search`, `policy` and `show`, over the packages that this machine knows."""
+    words = [a for a in argv[1:] if not a.startswith("-")]
+    have = {**INSTALLED, **added(sh)}
+    if any(a.startswith("-") and a not in ("-n", "--names-only") for a in argv[1:]) or not words:
+        return DELEGATE
+    verb, *names = words
+    if verb == "search" and names:
+        rows = {k: v[1] for k, v in INSTALLED.items()} | dict.fromkeys(ARCHIVE, "package of the Debian archive")  # fmt: skip
+        rows = {k: v for k, v in rows.items() if all(n.lower() in f"{k} {v}".lower() for w in names for n in w.split())}  # fmt: skip
+        return say(io, "".join(f"{k} - {v}\n" for k, v in sorted(rows.items())))
+    if verb in ("policy", "show") and names:
+        status = 0
+        for n in names[:20]:
+            if n not in have and n not in ARCHIVE:
+                if verb == "show":
+                    status = fail(io, f"N: Unable to locate package {n}\nE: No packages found", 100)
+                continue
+            v = have.get(n) or (ARCHIVE[n][0], "package of the Debian archive")
+            if verb == "policy":
+                inside = f" *** {v[0]} 500\n        500 http://deb.debian.org/debian bookworm/main amd64 Packages\n        100 /var/lib/dpkg/status\n" if n in have else f"     {v[0]} 500\n        500 http://deb.debian.org/debian bookworm/main amd64 Packages\n"  # fmt: skip
+                io.out.write(f"{n}:\n  Installed: {v[0] if n in have else '(none)'}\n  Candidate: {v[0]}\n  Version table:\n{inside}")  # fmt: skip
+            else:
+                io.out.write(f"Package: {n}\nVersion: {v[0]}\nArchitecture: amd64\nMaintainer: Debian Maintainers <debian-devel@lists.debian.org>\nInstalled-Size: {stable_int(n, 90, 6000)}\nDescription-en: {v[1]}\nSection: admin\nPriority: optional\nFilename: pool/main/{n[0]}/{n}/{n}_{v[0].partition(':')[2] or v[0]}_amd64.deb\n\n")  # fmt: skip
+        return status
+    return DELEGATE if verb in ("depends", "rdepends", "madison", "pkgnames", "stats", "showpkg", "dump", "unmet", "showsrc") else fail(io, f"E: Invalid operation {verb}", 100)  # fmt: skip
+
+
 def lock_refused(io) -> int:
     return fail(io, "E: Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)\nE: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), are you root?", 100)  # fmt: skip
 
@@ -535,6 +574,8 @@ def dpkg(sh, argv, io):
 
 # --- hardware and kernel
 
+# Every column that `lsblk` has, and those that we fill.
+DISK = set("name kname path maj:min fsavail fssize fstype fsused fsuse% fsver mountpoint mountpoints label uuid ptuuid pttype parttype partlabel partuuid partflags ra ro rm hotplug model serial size state owner group mode alignment min-io opt-io phy-sec log-sec rota sched rq-size type disc-aln disc-gran disc-max disc-zero wsame wwn rand pkname hctl tran subsystems rev vendor zoned dax target source options avail used use% propagation".split())  # fmt: skip
 COLUMNS = {
     "NAME": ("sda", "sda1", "sr0"), "MAJ:MIN": ("8:0", "8:1", "11:0"), "RM": ("0", "0", "1"), "SIZE": ("40G", "40G", "1024M"), "RO": ("0", "0", "0"), "TYPE": ("disk", "part", "rom"), "MOUNTPOINTS": ("", "/", ""), "MOUNTPOINT": ("", "/", ""), "FSTYPE": ("", "ext4", ""), "FSVER": ("", "1.0", ""), "LABEL": ("", "", ""), "FSAVAIL": ("", "26G", ""), "FSUSE%": ("", "29%", ""), "MODEL": ("QEMU HARDDISK", "", "QEMU DVD-ROM"), "SERIAL": ("drive-scsi0", "", "QM00003"), "VENDOR": ("QEMU    ", "", "QEMU    "), "ROTA": ("1", "1", "1"), "TRAN": ("", "", "ata"), "STATE": ("running", "", "running"), "KNAME": ("sda", "sda1", "sr0"), "PKNAME": ("", "sda", ""), "PATH": ("/dev/sda", "/dev/sda1", "/dev/sr0"),
 }  # fmt: skip
@@ -561,8 +602,10 @@ def lsblk(sh, argv, io):
         names = [x.upper() for x in str(flags.get("o") or flags.get("output") or "NAME,MAJ:MIN,RM,SIZE,RO,TYPE,MOUNTPOINTS").split(",")]  # fmt: skip
     table = COLUMNS | {"UUID": ("", disk_id(sh), "")}
     for x in names:
-        if x not in table:
+        if x.lower() not in DISK:
             return fail(io, f"lsblk: unknown column: {x[:200]}")
+    if any(x not in table for x in names):
+        return DELEGATE
     rows = [0, 2] if "d" in flags or "nodeps" in flags else [0, 1, 2]
     if devices:
         rows = [n for n in rows if table["PATH"][n] in devices or n == 1 and "/dev/sda" in devices]
@@ -591,12 +634,12 @@ FIXED = {
 
 @cmd(*FIXED)
 def fixed(sh, argv, io):
-    known = {"lsmod": "", "lspci": "vnktmqbDxPs:d:i:", "lsusb": "vts:d:D:", "locale": "amck", "lslocks": "bhinpruo:", "ipcs": "imqsatpclub", "lsmem": "abhJnoPrSs"}  # fmt: skip
+    known = {"lsmod": "", "lspci": "vnktmqQbDxPp:s:d:i:MA:O:G:H:F:g", "lsusb": "vts:d:D:Vh", "locale": "amckv", "lslocks": "bhinpruo:JV", "ipcs": "i:mqsatpclubhV", "lsmem": "abhJno:PrS:s:V"}  # fmt: skip
     if len(argv) == 1:
         return say(io, FIXED[argv[0]])
     if argv[0] == "locale" and argv[1:] == ["-a"]:
         return say(io, "C\nC.utf8\nen_US.utf8\nPOSIX\n")
-    wrong = bad_option(argv[0], argv, known[argv[0]], ("help", "version", "tree", "json", "output=", "all"))  # fmt: skip
+    wrong = bad_option(argv[0], argv, known[argv[0]], ("help", "version", "tree", "json", "output=", "all", "verbose", "category-name", "keyword-name", "charmaps", "all-locales", "split=", "sysroot=", "summary=", "bytes", "noheadings", "pairs", "raw", "human", "pid=", "noinaccessible", "notruncate", "output-all", "queues", "shmems", "semaphores", "id=", "time", "creator", "limits"))  # fmt: skip
     if argv[0] == "lsmod":
         return fail(io, "Usage: lsmod")
     return fail(io, wrong) if wrong else DELEGATE
@@ -756,6 +799,14 @@ def network(sh, argv, io):
         if len(words) == 1 and words[0] in ("ens18", "lo"):
             return say(io, f"Settings for {words[0]}:\n\tSupported ports: [  ]\n\tSupported link modes:   Not reported\n\tSpeed: Unknown!\n\tDuplex: Unknown! (255)\n\tAuto-negotiation: off\n\tPort: Other\n\tPHYAD: 0\n\tTransceiver: internal\n\tLink detected: yes\n")  # fmt: skip
         return fail(io, "netlink error: No such device" if words and not words[0].startswith("-") else "ethtool: bad command line argument(s)\nFor more information run ethtool -h", 1)  # fmt: skip
+    if name == "lsof" and words and all(w == "-i" or re.fullmatch(r"-[nP]+i?|-i[46]?(?:tcp|TCP)?(?::\d{1,5})?|:\d{1,5}", w) for w in words) and "i" in "".join(words):  # fmt: skip
+        ports = [int(m[1]) for w in words if (m := re.search(r":(\d+)$", w))]
+        plain = "P" in "".join(words)
+        rows = [("sshd", 571, "root", 3, 22, "ssh", "*", "ssh"), ("nginx", 604, "root", 6, 80, "http", "*", "nginx"), ("nginx", 605, "www-data", 6, 80, "http", "*", "nginx"), ("nginx", 604, "root", 7, 443, "https", "*", "nginx"), ("nginx", 605, "www-data", 7, 443, "https", "*", "nginx"), ("mariadbd", 688, "mysql", 20, 3306, "mysql", "localhost", "mariadb")]  # fmt: skip
+        rows = [r for r in rows if (not ports or r[4] in ports) and not stopped(sh, r[7]) and sh.user == "root"]  # fmt: skip
+        if not rows:
+            return 1
+        return say(io, "COMMAND  PID     USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\n" + "".join(f"{c:<8} {p:>3} {u:>8} {f:>4}u  IPv4  {14000 + p + f:>5}      0t0  TCP {h if h == '*' or 'n' not in ''.join(words) else '127.0.0.1'}:{n if plain else s_} (LISTEN)\n" for c, p, u, f, n, s_, h, _x in rows))  # fmt: skip
     if name == "traceroute" and words:
         host = words[-1]
         if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host):
@@ -796,6 +847,8 @@ def accounts(sh, argv, io):
         for g in words[0].split(",") if len(words) > 1 else []:
             if g not in groups:
                 return fail(io, f"usermod: group '{g}' does not exist", 6)
+        if words[:-1]:
+            join_group(sh, target, words[0].split(","))
     if name == "gpasswd":
         person = words[0] if len(words) > 1 else ""
         if person and person not in people:
@@ -803,13 +856,15 @@ def accounts(sh, argv, io):
         if target not in groups:
             return fail(io, f"gpasswd: group '{target}' does not exist in /etc/group")
         verb = "Adding" if "-a" in argv else "Removing"
+        if person:
+            join_group(sh, person, [target], leave="-a" not in argv)
         return say(io, f"{verb} user {person} {'to' if '-a' in argv else 'from'} group {target}\n") if person else DELEGATE  # fmt: skip
     if target not in people:
         return fail(io, f"{name}: user '{target}' does not exist", 6)
     return 0 if name in ("usermod", "chsh", "chfn") else DELEGATE
 
 
-@cmd("logger", "wall", "renice", "screen", "man", "mktemp", "truncate", "umount", "chroot", "nsenter", "tsort", "mkfifo", "update-alternatives", "run-parts", "ldconfig", "taskset", "watch", "script")  # fmt: skip
+@cmd("logger", "wall", "renice", "screen", "man", "mktemp", "umount", "chroot", "nsenter", "tsort", "mkfifo", "update-alternatives", "run-parts", "ldconfig", "taskset", "watch", "script")  # fmt: skip
 def odds(sh, argv, io):
     name, words = argv[0], argv[1:]
     plain = [w for w in words if not w.startswith("-")]
@@ -852,13 +907,6 @@ def odds(sh, argv, io):
             return fail(io, f"umount: {plain[-1]}: must be superuser to unmount.", 32)
         where = plain[-1]
         return fail(io, f"umount: {where}: target is busy." if where in rows else f"umount: {where}: {'not mounted' if sh.vfs.exists(sh.path(where)) else 'no mount point specified'}.", 32)  # fmt: skip
-    if name == "truncate":
-        m = re.fullmatch(r"-s\s?(\d{1,12})([KMG]?)", " ".join(words[:2]) if words[:1] == ["-s"] else "".join(words[:1]))  # fmt: skip
-        if not m or m[1] != "0" or not plain:
-            return DELEGATE
-        for path in [p for p in plain if p != "0"][:20]:
-            sh.vfs.write(sh.path(path), "", sh.user)
-        return 0
     if name == "chroot":
         place = plain[0] if plain else ""
         if not place:
@@ -884,7 +932,7 @@ def number(text: str) -> int | None:
     return int(text) if re.fullmatch(r"-?\d{1,18}", text) else None
 
 
-@cmd("nl", "xxd", "hexdump", "od", "fold", "paste", "factor", "expr", "bc", "diff", "cmp", "comm", "join", "shuf", "expand", "strings", "split")  # fmt: skip
+@cmd("nl", "xxd", "hexdump", "od", "fold", "paste", "factor", "expr", "bc", "diff", "cmp", "comm", "join", "shuf", "expand", "strings")  # fmt: skip
 def tools(sh, argv, io):
     name, words = argv[0], argv[1:]
     files = [w for w in words if not w.startswith("-") or w == "-"]
@@ -897,9 +945,9 @@ def tools(sh, argv, io):
         return bc(io, flags)
     if name in ("diff", "cmp", "comm", "join"):
         return compare(sh, name, flags, files, io)
-    if name == "shuf" or name == "split" and files:
+    if name == "shuf":
         return DELEGATE
-    allowed = {"nl": r"-(?:b?a|ba)", "xxd": r"$^", "hexdump": r"-C", "od": r"-c", "fold": r"-(?:w ?)?\d{1,4}|-s|-w", "paste": r"-s|-d.?", "expand": r"$^", "strings": r"-a", "split": r"$^"}[name]  # fmt: skip
+    allowed = {"nl": r"-(?:b?a|ba)", "xxd": r"$^", "hexdump": r"-C", "od": r"-c", "fold": r"-(?:w ?)?\d{1,4}|-s|-w", "paste": r"-s|-d.?", "expand": r"$^", "strings": r"-a"}[name]  # fmt: skip
     if any(not re.fullmatch(allowed, f) for f in flags):
         return DELEGATE
     if name == "fold":
@@ -1111,61 +1159,25 @@ def compare(sh, name: str, flags: list[str], files: list[str], io) -> int:
     return say(io, "\n".join(out) + "\n", 1)
 
 
-# --- archives, compilers, repositories, servers
+# --- compilers, repositories, servers
+
+ALLOWED_ZIP = VERSIONS["zip"][1].split("\n")[0] + "\nZip 3.0 (July 5th 2008). Usage:\nzip [-options] [-b path] [-t mmddyyyy] [-n suffixes] [zipfile list] [-xi list]\n"  # fmt: skip
+HEADERS = set("assert complex ctype errno fcntl fenv float grp inttypes iso646 limits locale math netdb poll pthread pwd regex sched semaphore setjmp signal stdarg stdatomic stdbool stddef stdint stdio stdlib stdnoreturn string strings syslog termios time uchar unistd utime wchar wctype dirent dlfcn endian getopt iconv ifaddrs libgen paths spawn syscall wait ucontext uchar alloca elf link malloc".split())  # fmt: skip
 
 
-@cmd("tar", "gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zip", "unzip", "zcat")
-def archives(sh, argv, io):
-    name, words = argv[0], argv[1:]
-    if name == "tar":
-        if not words:
-            return fail(io, "tar: You must specify one of the '-Acdtrux', '--delete' or '--test-label' options\nTry 'tar --help' or 'tar --usage' for more information.", 2)  # fmt: skip
-        mode = words[0].lstrip("-")
-        if not re.fullmatch(r"[cxtzjJvfpPkmhS]+", mode) or words[0].startswith("--") or "f" not in mode or len(words) < 2:  # fmt: skip
-            return DELEGATE
-        archive, rest = words[1], words[2:]
-        place = ""
-        if "-C" in rest and rest.index("-C") + 1 < len(rest):
-            place = rest[rest.index("-C") + 1]
-            rest = [w for w in rest if w not in ("-C", place)]
-        if place and not sh.vfs.exists(sh.path(place)):
-            return fail(io, f"tar: {place}: Cannot open: No such file or directory\ntar: Error is not recoverable: exiting now", 2)  # fmt: skip
-        if "c" not in mode:
-            if archive != "-" and not sh.vfs.exists(sh.path(archive)):
-                child = "tar (child)" if set(mode) & set("zjJ") else "tar"
-                more = "\ntar: Child returned status 2" if set(mode) & set("zjJ") else ""
-                return fail(io, f"{child}: {archive}: Cannot open: No such file or directory\n{child}: Error is not recoverable: exiting now{more}{chr(10) + 'tar: Error is not recoverable: exiting now' if more else ''}", 2)  # fmt: skip
-            return fail(io, "\ngzip: stdin: not in gzip format\ntar: Child returned status 1\ntar: Error is not recoverable: exiting now" if "z" in mode else "tar: This does not look like a tar archive\ntar: Exiting with failure status due to previous errors", 2)  # fmt: skip
-        if not rest:
-            return fail(io, "tar: Cowardly refusing to create an empty archive\nTry 'tar --help' or 'tar --usage' for more information.", 2)  # fmt: skip
-        status, total = 0, 0
-        if any(w.startswith("/") for w in rest) and "P" not in mode:
-            io.err.write("tar: Removing leading `/' from member names\n")
-        for word in rest[:20]:
-            root = sh.path(word if not place else f"{place}/{word}")
-            if not sh.vfs.exists(root):
-                status = fail(io, f"tar: {word}: Cannot stat: No such file or directory", 2)
-                continue
-            total += stable_int(root, 2000, 90000)
-        if archive == "-":
-            return DELEGATE
-        sh.vfs.write(sh.path(archive), "", sh.user, origin="", size=total + 10240, binary=True)
-        return fail(io, "tar: Exiting with failure status due to previous errors", 2) if status else 0  # fmt: skip
-    files = [w for w in words if not w.startswith("-")]
-    if name == "zip" and len(files) < 2:
-        return DELEGATE if files else say(io, VERSIONS["zip"][1].split("\n")[0] + "\nZip 3.0 (July 5th 2008). Usage:\nzip [-options] [-b path] [-t mmddyyyy] [-n suffixes] [zipfile list] [-xi list]\n")  # fmt: skip
-    if name == "unzip" and files:
-        f = files[0]
-        if not sh.vfs.exists(sh.path(f)):
-            return fail(io, f"unzip:  cannot find or open {f}, {f}.zip or {f}.ZIP.", 9)
-        return fail(io, f"Archive:  {f}\n  End-of-central-directory signature not found.  Either this file is not\n  a zipfile, or it constitutes one disk of a multi-part archive.\nunzip:  cannot find zipfile directory in one of {f} or\n        {f}.zip, and cannot find {f}.ZIP, period.", 9)  # fmt: skip
-    if files and name != "zip":
-        missing = [f for f in files[:10] if not sh.vfs.exists(sh.path(f))]
-        for f in missing:
-            tail = "" if "." in f.rpartition("/")[2] or name in ("gzip", "xz", "bzip2") else ".gz" if name in ("gunzip", "zcat") else ""  # fmt: skip
-            fail(io, f"{'gzip' if name in ('gunzip', 'zcat') else name}: {f}{tail}: No such file or directory")  # fmt: skip
-        return 1 if missing else DELEGATE
-    return DELEGATE
+@cmd("mkfs", "mkfs.ext4", "mkswap", "fsck", "parted")
+def disks(sh, argv, io):
+    """There is one disk, and it is in use."""
+    name, place = argv[0], next((a for a in reversed(argv[1:]) if a.startswith("/")), "")
+    if sh.user != "root" or not place:
+        return (
+            DELEGATE if not place else fail(io, f"{name}: cannot open {place}: Permission denied")
+        )
+    if place in ("/dev/sda", "/dev/sda1"):
+        return fail(io, f"{name}: error: {place} is mounted; will not make swapspace" if name == "mkswap" else f"mke2fs 1.47.0 (5-Feb-2023)\n{place} {'is mounted' if place == '/dev/sda1' else 'is apparently in use by the system'}; will not make a filesystem here!" if name.startswith("mkfs") else f"{name} from util-linux 2.38.1\n{place} is mounted." if name == "fsck" else f"Error: Partition(s) on {place} are being used.")  # fmt: skip
+    if sh.vfs.exists(sh.path(place)):
+        return DELEGATE
+    return fail(io, f"mke2fs 1.47.0 (5-Feb-2023)\nThe file {place} does not exist and no size was specified." if name.startswith("mkfs") else f"{name}: cannot open {place}: No such file or directory" if name == "mkswap" else f"fsck.ext2: No such file or directory while trying to open {place}\nPossibly non-existent device?" if name == "fsck" else f"Error: Could not stat device {place} - No such file or directory.")  # fmt: skip
 
 
 @cmd("gcc", "g++", "cc", "c++", "make")
@@ -1193,12 +1205,52 @@ def build(sh, argv, io):
     sources = [w for i, w in enumerate(words) if not w.startswith("-") and words[i - 1 : i] != ["-o"]]  # fmt: skip
     if words in (["-dumpversion"], ["-dumpmachine"]):
         return say(io, "12\n" if words == ["-dumpversion"] else "x86_64-linux-gnu\n")
+    if words == ["-v"]:
+        return fail(io, "Using built-in specs.\nCOLLECT_GCC=" + name + "\nCOLLECT_LTO_WRAPPER=/usr/lib/gcc/x86_64-linux-gnu/12/lto-wrapper\nOFFLOAD_TARGET_NAMES=nvptx-none:amdgcn-amdhsa\nOFFLOAD_TARGET_DEFAULT=1\nTarget: x86_64-linux-gnu\nConfigured with: ../src/configure -v --with-pkgversion='Debian 12.2.0-14+deb12u1' --with-bugurl=file:///usr/share/doc/gcc-12/README.Bugs --enable-languages=c,ada,c++,go,d,fortran,objc,obj-c++,m2 --prefix=/usr --with-gcc-major-version-only --program-suffix=-12 --program-prefix=x86_64-linux-gnu- --enable-shared --enable-linker-build-id --build=x86_64-linux-gnu --host=x86_64-linux-gnu --target=x86_64-linux-gnu\nThread model: posix\nSupported LTO compression algorithms: zlib zstd\ngcc version 12.2.0 (Debian 12.2.0-14+deb12u1) ", 0)  # fmt: skip
     if not sources:
         return fail(io, f"{name}: fatal error: no input files\ncompilation terminated.")
     missing = [f for f in sources if f != "-" and not sh.vfs.exists(sh.path(f))]
     if missing:
         return fail(io, "\n".join(f"{name}: error: {f}: No such file or directory" if not f.endswith((".c", ".cc", ".cpp")) else f"cc1: fatal error: {f}: No such file or directory\ncompilation terminated." for f in missing[:5]) + ("" if missing[-1].endswith((".c", ".cc", ".cpp")) else f"\n{name}: fatal error: no input files\ncompilation terminated."))  # fmt: skip
-    return DELEGATE
+    return compile_(sh, io, name, words, sources)
+
+
+def compile_(sh, io, name: str, words: list[str], sources: list[str]):
+    """Reads enough of a source to refuse what no compiler takes, and makes the file that it would make."""
+    if any(re.match(r"-(?:E|S|M|fsyntax-only)", w) for w in words) or "-" in sources:
+        return DELEGATE
+    for f in sources:
+        if not f.endswith((".c", ".cc", ".cpp", ".cxx")):
+            continue
+        text = sh.read(f)[:MAX_FILE]
+        for n, line in enumerate(lines_of(text), 1):
+            m = re.match(r"\s*#\s*include\s*(<([\w./+-]+)>|\"([\w./+-]+)\")", line)
+            if not m:
+                continue
+            head = m[2] or m[3]
+            there = m[3] and sh.vfs.exists(sh.path(m[3]))
+            base = head.removesuffix(".h").rpartition("/")[2]
+            known = head.endswith(".h") and (base in HEADERS or re.match(r"(?:sys|arpa|netinet|net|linux|asm|bits|openssl)/\w+\.h$", head) and not head.startswith("openssl")) or f.endswith((".cc", ".cpp", ".cxx")) and re.fullmatch(r"\w+", head)  # fmt: skip
+            if not there and not known:
+                at = line.index(m[1]) + 1
+                return fail(io, f"{f}:{n}:{at + 1}: fatal error: {head}: No such file or directory\n{n:5d} | {line}\n      | {' ' * at}^{'~' * (len(m[1]) - 1)}\ncompilation terminated.")  # fmt: skip
+        bare = re.sub(
+            r"/\*.*?\*/|//[^\n]*|\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'", " ", text, flags=re.S
+        )
+        if bare.count("{") != bare.count("}") or bare.count("(") != bare.count(")"):
+            last = len(lines_of(text))
+            return fail(
+                io, f"{f}:{last}:1: error: expected declaration or statement at end of input"
+            )
+        if "-c" not in words and not any(re.search(r"\bmain\s*\(", sh.read(x)[:MAX_FILE]) for x in sources):  # fmt: skip
+            return fail(io, "/usr/bin/ld: /usr/lib/gcc/x86_64-linux-gnu/12/../../../x86_64-linux-gnu/Scrt1.o: in function `_start':\n(.text+0x17): undefined reference to `main'\ncollect2: error: ld returned 1 exit status")  # fmt: skip
+    where = next((words[i + 1] for i, w in enumerate(words[:-1]) if w == "-o"), None)
+    made = [where] if where else [re.sub(r"\.\w+$", ".o", f.rpartition("/")[2]) for f in sources] if "-c" in words else ["a.out"]  # fmt: skip
+    for path in made:
+        size = stable_int("made" + "".join(sources), 15900, 16900)
+        sh.vfs.write(sh.path(path), "", sh.user, origin="built here", size=size, binary=True)
+        sh.vfs.chattr(sh.path(path), sh.user, mode=0o644 if "-c" in words else 0o755)
+    return 0
 
 
 GIT = "add am annotate apply archive bisect blame branch bundle checkout cherry-pick clean clone commit config describe diff fetch format-patch gc grep help init log ls-files ls-remote ls-tree maintenance merge mv notes pull push range-diff rebase reflog remote repack reset restore revert rev-list rev-parse rm shortlog show sparse-checkout stash status submodule switch tag version worktree".split()  # fmt: skip
@@ -1312,6 +1364,60 @@ def repository(sh, verb: str, words: list[str], io, root: str) -> int:
     return DELEGATE
 
 
+CHARSETS = {"utf8": "utf-8", "latin1": "iso8859-1", "iso88591": "iso8859-1", "iso885915": "iso8859-15", "ascii": "ascii", "usascii": "ascii", "utf16": "utf-16", "utf16le": "utf-16-le", "utf16be": "utf-16-be", "utf32": "utf-32", "cp1252": "cp1252", "windows1252": "cp1252", "cp437": "cp437", "cp850": "cp850", "koi8r": "koi8-r", "cp1251": "cp1251", "windows1251": "cp1251", "shiftjis": "shift_jis", "eucjp": "euc-jp", "gb2312": "gb2312", "gbk": "gbk", "big5": "big5"}  # fmt: skip
+
+
+@cmd("iconv", "base32")
+def encodings(sh, argv, io):
+    name, words = argv[0], argv[1:]
+    if name == "base32":
+        back = bool({"-d", "--decode"} & set(words))
+        if any(w.startswith("-") and w not in ("-d", "--decode", "-i") for w in words):
+            return DELEGATE
+        for _label, text in inputs(sh, [w for w in words if not w.startswith("-")], io, name):
+            if text is None:
+                return 1
+            if back:
+                try:
+                    io.out.write(base64.b32decode(re.sub(r"\s", "", text)).decode("utf-8", "surrogateescape"))  # fmt: skip
+                except ValueError:
+                    return fail(io, "base32: invalid input")
+            else:
+                data = base64.b32encode(to_bytes(text)).decode()
+                io.out.write("".join(data[i : i + 76] + "\n" for i in range(0, len(data), 76)))
+        return 0
+    if words in (["-l"], ["--list"]):
+        known = ["437//", "ANSI_X3.4-1968// ANSI_X3.4-1986// ASCII// CP367// CSASCII// ISO646-US// US-ASCII// US//", "BIG5// BIG-5// BIG-FIVE// CN-BIG5//", "CP437// IBM437//", "CP850// IBM850//", "CP1250// MS-EE// WINDOWS-1250//", "CP1251// MS-CYRL// WINDOWS-1251//", "CP1252// MS-ANSI// WINDOWS-1252//", "EUC-JP// EUCJP// UJIS//", "GB2312// EUC-CN//", "GBK// CP936// MS936//", "ISO-8859-1// ISO8859-1// ISO88591// L1// LATIN1//", "ISO-8859-2// ISO8859-2// L2// LATIN2//", "ISO-8859-15// ISO8859-15// LATIN-9//", "KOI8-R//", "SHIFT_JIS// SJIS// MS_KANJI//", "UTF-7//", "UTF-8// UTF8//", "UTF-16// UTF16//", "UTF-16BE//", "UTF-16LE//", "UTF-32// UTF32//"]  # fmt: skip
+        head = "" if io.piped else "The following list contains all the coded character sets known.  This does\nnot necessarily mean that all combinations of these names can be used for\nthe FROM and TO command line parameters.  One coded character set can be\nlisted with several different names (aliases).\n\n  "  # fmt: skip
+        return say(io, head + ("\n" if io.piped else "\n  ").join(known) + "\n")
+    values, files = {"f": "utf-8", "t": "utf-8"}, []
+    rest = list(words)
+    while rest:
+        w = rest.pop(0)
+        m = re.fullmatch(r"(?:-([ft])|--(from|to)-code=)(.*)", w)
+        if m:
+            values[m[1] or m[2][0]] = m[3] or (rest.pop(0) if rest else "")
+        elif w.startswith("-") and w not in ("-c", "-"):
+            return DELEGATE
+        else:
+            files.append(w)
+    sets = {}
+    for key, value in values.items():
+        clean = re.sub(r"[^a-z0-9]", "", value.lower().partition("//")[0])
+        if clean not in CHARSETS:
+            return fail(io, f"iconv: conversion {'from' if key == 'f' else 'to'} `{value}' is not supported\nTry `iconv --help' or `iconv --usage' for more information.")  # fmt: skip
+        sets[key] = CHARSETS[clean]
+    for label, text in inputs(sh, files, io, "iconv") if not files or all(sh.vfs.exists(sh.path(f)) for f in files) else []:  # fmt: skip
+        try:
+            plain = to_bytes(text or "").decode(sets["f"], "ignore" if "-c" in words else "strict")
+            io.out.write(plain.encode(sets["t"], "ignore" if "-c" in words or "//" in values["t"] else "strict").decode("utf-8", "surrogateescape"))  # fmt: skip
+        except UnicodeError as exc:
+            return fail(io, f"iconv: illegal input sequence at position {getattr(exc, 'start', 0)}")
+        del label
+    gone = [f for f in files if not sh.vfs.exists(sh.path(f))]
+    return fail(io, f"iconv: cannot open input file `{gone[0]}': No such file or directory") if gone else 0  # fmt: skip
+
+
 @cmd("nginx", "sshd", "php", "perl", "openssl", "ssh-keygen", "strace", "ldd", "gpg", "socat", "logrotate")  # fmt: skip
 def servers(sh, argv, io):
     name, words = argv[0], argv[1:]
@@ -1345,7 +1451,7 @@ def servers(sh, argv, io):
     if name == "openssl":
         return openssl(sh, words, io)
     if name in ("perl", "php"):
-        return script(name, words, io)
+        return script(sh, name, words, io)
     if name == "ssh-keygen":
         return keygen(sh, words, io)
     if name == "strace" and not words:
@@ -1353,7 +1459,34 @@ def servers(sh, argv, io):
     return DELEGATE
 
 
+DIGESTS = {"md5": hashlib.md5, "sha1": hashlib.sha1, "sha256": hashlib.sha256, "sha384": hashlib.sha384, "sha512": hashlib.sha512, "sha224": hashlib.sha224}  # fmt: skip
+
+
 def openssl(sh, words: list[str], io) -> int:
+    kind = next((w.lstrip("-") for w in words if w.lstrip("-") in DIGESTS), "")
+    if words and (words[0] in DIGESTS or words[0] == "dgst") and all(w in ("dgst", "-r") or w.lstrip("-") in DIGESTS or not w.startswith("-") for w in words):  # fmt: skip
+        files, status = [w for w in words[1:] if w not in DIGESTS and not w.startswith("-")], 0
+        for label, text in inputs(sh, files, io, "openssl"):
+            if text is None:
+                status = 1
+                continue
+            made = DIGESTS[kind or "sha256"](to_bytes(text)).hexdigest()
+            shown = "stdin" if label == "-" else label
+            io.out.write(f"{made} *{shown}\n" if "-r" in words else f"{'SHA2-' + (kind or 'sha256')[3:] if (kind or 'sha256').startswith('sha') and kind != 'sha1' else kind.upper()}({shown})= {made}\n")  # fmt: skip
+        return status
+    if words in (["base64", "-d"], ["enc", "-base64", "-d"], ["base64", "-d", "-A"], ["enc", "-d", "-base64"]):  # fmt: skip
+        clean = re.sub(r"\s", "", io.stdin or "")
+        try:
+            io.out.write(base64.b64decode(clean, validate=True).decode("utf-8", "surrogateescape"))
+        except ValueError:
+            return fail(io, "error reading input file")
+        return 0
+    if "-in" in words[:-1] and not sh.vfs.exists(sh.path(words[words.index("-in") + 1])):
+        path = words[words.index("-in") + 1]
+        return fail(io, f"Can't open \"{path}\" for reading, No such file or directory\n40E7A2B1C57F0000:error:80000002:system library:BIO_new_file:No such file or directory:../crypto/bio/bss_file.c:67:calling fopen({path}, r)\n40E7A2B1C57F0000:error:10000080:BIO routines:BIO_new_file:no such file:../crypto/bio/bss_file.c:75:\nUnable to load {'certificate' if words[0] == 'x509' else 'input'}")  # fmt: skip
+    if words in (["base64"], ["base64", "-A"], ["enc", "-base64"], ["enc", "-base64", "-A"]):
+        data = base64.b64encode(to_bytes(io.stdin or "")).decode()  # fmt: skip
+        return say(io, data if "-A" in words else "".join(data[i : i + 64] + "\n" for i in range(0, len(data), 64)))  # fmt: skip
     if words[:1] == ["rand"]:
         size = next((int(w) for w in reversed(words) if is_number(w)), 0)
         if not size or size > 4096 or not {"-hex", "-base64"} & set(words):
@@ -1368,7 +1501,20 @@ def openssl(sh, words: list[str], io) -> int:
 
 def keygen(sh, words: list[str], io) -> int:
     """`-t KIND -N '' -f FILE`: what scripts type. The key is made of invented bytes."""
-    values = {w: words[i + 1] for i, w in enumerate(words[:-1]) if w in ("-t", "-b", "-N", "-f", "-C", "-P")}  # fmt: skip
+    values = {w: words[i + 1] for i, w in enumerate(words[:-1]) if w in ("-t", "-b", "-N", "-f", "-C", "-P", "-lf")}  # fmt: skip
+    if "-lf" in values or "-l" in words and "-f" in values:
+        path = values.get("-lf") or values["-f"]
+        if not sh.vfs.exists(sh.path(path)):
+            return fail(io, f"ssh-keygen: {path}: No such file or directory", 255)
+        cells = sh.read(path).split()
+        try:
+            data = base64.b64decode(cells[1], validate=True)
+        except (IndexError, ValueError):
+            return fail(io, f"{path} is not a public key file.", 255)
+        kind = {"ssh-rsa": "(RSA)", "ssh-ed25519": "(ED25519)"}.get(cells[0], "(ECDSA)")
+        bits = {"(RSA)": 3072, "(ED25519)": 256}.get(kind, 256)
+        mark = base64.b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+        return say(io, f"{bits} SHA256:{mark} {' '.join(cells[2:]) or 'no comment'} {kind}\n")
     kind = values.get("-t", "rsa")
     if kind not in ("rsa", "ed25519", "ecdsa") or "-N" not in values or "-f" not in values:
         return DELEGATE
@@ -1389,27 +1535,201 @@ def keygen(sh, words: list[str], io) -> int:
     return say(io, f"Generating public/private {kind} key pair.\nYour identification has been saved in {path}\nYour public key has been saved in {path}.pub\nThe key fingerprint is:\nSHA256:{mark} {about}\nThe key's randomart image is:\n+{title:-^17}+\n{art}+----[SHA256]-----+\n")  # fmt: skip
 
 
-def script(name: str, words: list[str], io) -> int:
-    """One-line programs that only print constants, which is how robots test for an interpreter."""
-    if len(words) != 2 or words[0] not in ("-e", "-r", "-E"):
-        return DELEGATE
-    verb = r"(?:echo|print)" if name == "php" else r"(?:print|say)"
-    out = []
-    text = words[1].strip().removeprefix("<?php").strip()
-    pattern = re.compile(verb + r"""\s*\(?\s*("(?:[^"\\$@]|\\.)*"|'(?:[^'\\]|\\.)*'|\d{1,15})\s*\)?\s*(?:;\s*|$)""")  # fmt: skip
-    at = 0
-    while at < len(text):
-        m = pattern.match(text, at)
-        if not m or len(out) > 100:
+ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "e": "\x1b", "a": "\a", "f": "\f"}
+
+
+def literal(text: str, name: str) -> str | None:
+    """What a quoted string stands for. None when it holds something else than text."""
+    quote, body = text[0], text[1:-1]
+    if quote == "'":
+        return re.sub(r"\\(['\\])", r"\1", body)
+    if re.search(r"(?<!\\)(?:\\\\)*[$@]" if name == "perl" else r"(?<!\\)(?:\\\\)*\$", body):
+        return None
+
+    def one(m: re.Match) -> str:
+        code = m[1]
+        if code[0] == "x":
+            return chr(int(code.strip("x{}") or "0", 16))
+        if code[0] == "u" and len(code) > 1:
+            return chr(int(code.strip("u{}"), 16))
+        if code[0] in "01234567":
+            return chr(int(code, 8))
+        plain = ESCAPES.get(code)
+        return plain if plain is not None else code if name == "perl" else "\\" + code if code.isalpha() else code  # fmt: skip
+
+    if name == "perl" and re.search(r"\\[lLuUEQNc]", body):
+        return None
+    try:
+        return re.sub(r"\\(x\{[0-9a-fA-F]{1,5}\}|x[0-9a-fA-F]{1,2}|u\{[0-9a-fA-F]{1,5}\}|[0-7]{1,3}|.)", one, body, flags=re.S)  # fmt: skip
+    except ValueError:
+        return None
+
+
+def number_of(text: str) -> str:
+    return str(int(text)) if text.isdigit() else text
+
+
+ONE_LINERS = {  # name: (how many arguments, what it gives), in both languages when it is the same
+    "length": (1, lambda a: str(len(a))), "strlen": (1, lambda a: str(len(to_bytes(a)))), "uc": (1, str.upper), "strtoupper": (1, str.upper), "lc": (1, str.lower), "strtolower": (1, str.lower),
+    "ucfirst": (1, lambda a: a[:1].upper() + a[1:]), "lcfirst": (1, lambda a: a[:1].lower() + a[1:]), "strrev": (1, lambda a: a[::-1]), "md5": (1, lambda a: hashlib.md5(to_bytes(a), usedforsecurity=False).hexdigest()), "sha1": (1, lambda a: hashlib.sha1(to_bytes(a), usedforsecurity=False).hexdigest()),
+    "base64_encode": (1, lambda a: base64.b64encode(to_bytes(a)).decode()), "bin2hex": (1, lambda a: to_bytes(a).hex()), "trim": (1, lambda a: a.strip(" \t\n\r\0\x0b")), "ord": (1, lambda a: str(to_bytes(a)[0]) if a else "0"), "chr": (1, lambda a: chr(int(a) % 256) if a.isdigit() and len(a) < 7 else None),
+    "phpversion": (0, lambda: "8.2.29"), "php_uname": (0, lambda: None), "str_repeat": (2, lambda a, n: a * int(n) if n.isdigit() and len(n) < 6 and len(a) * int(n) < 50_000 else None),
+}  # fmt: skip
+PERL_ONLY, PHP_ONLY = {"length", "uc", "lc"}, {"strlen", "strtoupper", "strtolower", "strrev", "md5", "sha1", "base64_encode", "bin2hex", "trim", "phpversion", "php_uname", "str_repeat"}  # fmt: skip
+PIECE = re.compile(r"\s*(?:(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')|(\d{1,15}(?:\.\d{1,9})?)|([A-Za-z_]\w*)|(\S))", re.S)  # fmt: skip
+
+
+class Reader:
+    """`print length("x") . "\\n"; exit 3`: constants, a few functions on them, and nothing else."""
+
+    def __init__(self, sh, io, name: str, text: str):
+        self.sh, self.io, self.name, self.out, self.steps = sh, io, name, [], 0
+        self.tokens = list(PIECE.finditer(text))
+        self.at = 0
+
+    def peek(self) -> str:
+        return self.tokens[self.at][0].strip() if self.at < len(self.tokens) else ""
+
+    def take(self, wanted: str = "") -> re.Match:
+        if self.at >= len(self.tokens) or wanted and self.peek() != wanted:
+            raise ValueError
+        self.at += 1
+        return self.tokens[self.at - 1]
+
+    def term(self, depth: int = 0) -> str:
+        self.steps += 1
+        if depth > 8 or self.steps > 400:
+            raise ValueError
+        m = self.take()
+        if m[1]:
+            value = literal(m[1], self.name)
+        elif m[2]:
+            value = number_of(m[2])
+        elif m[4] == "(":
+            value = self.joined(depth + 1)
+            self.take(")")
+        elif m[3]:
+            value = self.call(m[3], depth)
+        else:
+            raise ValueError
+        if value is None:
+            raise ValueError
+        return value
+
+    def joined(self, depth: int = 0) -> str:
+        value = self.term(depth)
+        while self.peek() in ("+", "-", "*", "/", "%"):
+            op, other = self.take()[0].strip(), self.term(depth)
+            made = (
+                arithmetic(f"{value} {op} {other}") if value.isdigit() and other.isdigit() else None
+            )
+            if made is None or self.peek() in ("*", "/", "%") and op in "+-" or op == "/" and int(value) % int(other):  # fmt: skip
+                raise ValueError
+            value = str(made)
+        while self.peek() == ".":
+            self.take()
+            value += self.term(depth)
+        if len(value) > 60_000:
+            raise ValueError
+        return value
+
+    def call(self, word: str, depth: int) -> str | None:
+        if self.name == "php" and word in ("PHP_EOL", "PHP_VERSION", "PHP_OS", "PHP_OS_FAMILY"):
+            return {"PHP_EOL": "\n", "PHP_VERSION": "8.2.29"}.get(word, "Linux")
+        if self.name == "perl" and word == "scalar" and self.peek() == "reverse":
+            self.take()
+            return self.term(depth + 1)[::-1]
+        if word not in ONE_LINERS or word in (PHP_ONLY if self.name == "perl" else PERL_ONLY):
+            raise ValueError
+        count, work = ONE_LINERS[word]
+        if self.name == "perl" and self.peek() != "(":
+            return work(self.term(depth + 1))
+        self.take("(")
+        values = [self.joined(depth + 1) for _ in range(count) if not _ or self.take(",")]
+        self.take(")")
+        return work(*values)
+
+    def run(self) -> int:
+        """The exit status. ValueError when the program does something else."""
+        while self.at < len(self.tokens):
+            word = self.take()[0].strip()
+            if word == ";":
+                continue
+            if word in ("print", "say", "echo") and (word == "echo") <= (self.name == "php"):
+                self.out.append(self.joined())
+                while self.peek() == "," and (word == "echo" or self.name == "perl"):
+                    self.take()
+                    self.out.append(self.joined())
+                if word == "say":
+                    self.out.append("\n")
+            elif word in ("exit", "die") and self.name in ("perl", "php"):
+                value = "" if self.peek() in (";", "") else self.joined()
+                self.end()
+                if word == "exit" and (not value or value.isdigit()):
+                    return int(value or 0) & 255
+                if self.name == "php":
+                    self.out.append(value)
+                    return 0
+                self.show()
+                self.io.err.write(
+                    value if value.endswith("\n") else f"{value or 'Died'} at -e line 1.\n"
+                )
+                return 255
+            elif word in ("system", "passthru", "shell_exec", "exec") and self.steps < 50:
+                command = self.joined()
+                self.end()
+                self.show()
+                status = COMMANDS["bash"](self.sh, ["bash", "-c", command], self.io)
+                if word == "exec" and self.name == "perl":
+                    return status if isinstance(status, int) else 0
+            else:
+                raise ValueError
+            self.end()
+        return 0
+
+    def end(self) -> None:
+        if self.peek() not in (";", ""):
+            raise ValueError
+
+    def show(self) -> None:
+        self.io.out.write("".join(self.out))
+        self.out.clear()
+
+
+CORE = set("strict warnings utf8 POSIX Socket Data::Dumper File::Find File::Basename File::Spec File::Copy File::Path File::Temp IO::Socket IO::Socket::INET IO::File IO::Handle IO::Select List::Util Scalar::Util MIME::Base64 MIME::QuotedPrint Time::HiRes Time::Local Time::Piece Digest::MD5 Digest::SHA Getopt::Long Getopt::Std Storable Text::Wrap Text::ParseWords Term::ANSIColor Sys::Hostname Cwd Carp Encode Benchmark Config constant bigint Math::BigInt JSON::PP HTTP::Tiny Net::FTP Net::SMTP Tie::File threads Errno Fcntl".split())  # fmt: skip
+
+
+def script(sh, name: str, words: list[str], io) -> int:
+    """One-line programs on constants, which is how robots test for an interpreter."""
+    if name == "php" and len(words) == 2 and words[0] == "-l":
+        if not sh.vfs.exists(sh.path(words[1])):
+            return fail(io, f"Could not open input file: {words[1]}")
+        text = sh.read(words[1])[:MAX_FILE]
+        if any(text.count(a) != text.count(b) for a, b in ("{}", "()", "[]")):
             return DELEGATE
-        value = m[1]
-        if value[0] == '"':
-            value = re.sub(r"\\(.)", lambda x: {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "e": "\x1b"}.get(x[1], x[1]), value[1:-1])  # fmt: skip
-        elif value[0] == "'":
-            value = re.sub(r"\\(['\\])", r"\1", value[1:-1])
-        out.append(value + ("\n" if words[0] == "-E" else ""))
-        at = m.end()
-    return say(io, "".join(out))
+        return say(io, f"No syntax errors detected in {words[1]}\n")
+    if (
+        name == "perl"
+        and words
+        and (m := re.fullmatch(r"-M([A-Za-z]\w*(?:::\w+)*)(?:=\S*)?", words[0]))
+    ):
+        if m[1] in CORE or not words[1:]:
+            return DELEGATE
+        path = m[1].replace("::", "/")
+        return fail(io, f"Can't locate {path}.pm in @INC (you may need to install the {m[1]} module) (@INC contains: /etc/perl /usr/local/lib/x86_64-linux-gnu/perl/5.36.0 /usr/local/share/perl/5.36.0 /usr/lib/x86_64-linux-gnu/perl5/5.36 /usr/share/perl5 /usr/lib/x86_64-linux-gnu/perl-base /usr/lib/x86_64-linux-gnu/perl/5.36 /usr/share/perl/5.36 /usr/local/lib/site_perl).\nBEGIN failed--compilation aborted.", 2)  # fmt: skip
+    flags = ("-e", "-E") if name == "perl" else ("-r",)
+    if len(words) != 2 or words[0] not in flags or len(words[1]) > 5000:
+        return DELEGATE
+    text = words[1].strip().removeprefix("<?php").strip()
+    reader = Reader(sh, io, name, text)
+    if re.search(r"\b(?:system|exec|passthru|shell_exec)\b", text) and not re.fullmatch(r"\s*(?:system|exec|passthru|shell_exec)\s*\(?\s*(?:\"[^\"$@\\]*\"|'[^'\\]*')\s*\)?\s*;?\s*", text):  # fmt: skip
+        return DELEGATE  # nothing is run of a program that is only half understood
+    try:
+        status = reader.run()
+    except ValueError:
+        return DELEGATE
+    reader.show()
+    return status
 
 
 def mysql(sh, argv, io):
@@ -1440,6 +1760,8 @@ def mysql(sh, argv, io):
         refused = f"ERROR 1045 (28000): Access denied for user '{user}'@'localhost' (using password: YES)"  # fmt: skip
     if name == "mysqldump":
         refused = f"mysqldump: Got error: {refused[6:10]}: \"{refused.partition(': ')[2]}\" when trying to connect"  # fmt: skip
+    if stopped(sh, "mariadb"):
+        return fail(io, "ERROR 2002 (HY000): Can't connect to local server through socket '/run/mysqld/mysqld.sock' (2)")  # fmt: skip
     if sh.user != "root" or user != "root" or password:
         return fail(io, refused, 2 if name == "mysqldump" else 1)
     if name == "mysqldump":

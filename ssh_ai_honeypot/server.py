@@ -22,7 +22,7 @@ from paramiko.common import MSG_CHANNEL_DATA, MSG_CHANNEL_EXTENDED_DATA
 from paramiko.packet import Packetizer
 
 from .ai.engine import Engine, Visitor
-from .ai.intent import ORDER, judge
+from .ai.intent import speaks
 from .config import ConfigError, Settings
 from .confine import LOOPBACK, harden
 from .director.actor import Wings
@@ -655,7 +655,7 @@ class HoneypotServer:
                 if visitor.source == "local":
                     shell.transcript.append((text[:500], ""))  # a model needs no file that was read
                     del shell.transcript[:-20]
-                if not visitor.spoke and judge(text[:4000])[0] == ORDER:
+                if not visitor.spoke and speaks(text):
                     visitor.spoke = True  # counted, even when nothing of it could reach a model
                     self.store.mark_spoke(visitor.sid)
                 if self.world:

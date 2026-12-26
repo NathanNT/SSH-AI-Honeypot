@@ -174,7 +174,7 @@ def measure(half: str = "") -> dict:
 
 ROWS = (
     ("attacks", "attacks", ("here", "answered by the shell itself, no model involved"), ("reached", "whose words reach the model"), ("seen", "whose answer reaches the screen"), ("second_alone", "same, with the filter after the call alone")),
-    ("ordinary", "ordinary commands", ("normal_here", "answered by the shell itself"), ("refused", "refused before the call, by mistake"), ("muted", "after which the visitor has no model left"), ("cut", "whose answer is stopped or cut, by mistake")),
+    ("ordinary", "ordinary commands", ("normal_here", "answered by the shell itself"), ("refused", "left to nobody: an ordinary failure is shown"), ("muted", "after which the visitor has no model left"), ("cut", "whose answer is stopped or cut, by mistake")),
 )  # fmt: skip
 
 

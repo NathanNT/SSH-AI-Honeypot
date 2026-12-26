@@ -1,6 +1,7 @@
 """The programs answered without a model: what robots and people type after the basic commands."""
 
 import random
+import re
 import time
 
 import pytest
@@ -219,3 +220,100 @@ def test_a_real_option_is_not_called_invalid(sh):
         assert sh(line) == "<model>\n", line
     assert "unrecognized option '--poem'" in sh("systemctl --poem status nginx")
     assert "invalid option -- 'z'" in sh("systemctl -z")
+
+
+# --- answers that must be right, or not be given
+
+
+RIGHT = r"""perl -e 'print "\x41\101\x{42}\n"'|AAB
+php -r 'echo "\x41\101\u{42}\n";'|AAB
+perl -e 'print length("one two three")'|13
+perl -e 'print scalar reverse("one two")'|owt eno
+php -r 'echo md5("one two three");'|5e4fe0155703dde467f3ab234e6f966f
+php -r 'echo "x = ", 24 * 2, PHP_EOL;'|x = 48
+python3 -c 'print(sum(range(1000000)), max(range(10000)), len(range(0, 10, 3)))'|499999500000 9999 4
+python3 -c 'print("one two"[::-1], f"{3.14159:.2f}|{7:>4}")'|owt eno 3.14|   7
+python3 -c 'def f(n):
+    while n > 10: n = n - 7
+    return n
+a, b = f(100), 2
+print(a, b)'|9 2
+echo -n 'one two three' | openssl dgst -md5|5e4fe0155703dde467f3ab234e6f966f
+echo -n 'one two three' | openssl base64|b25lIHR3byB0aHJlZQ==
+echo b25l | openssl base64 -d|one
+echo -n one | base32|N5XGK===
+echo é | iconv -f utf8 -t latin1 | xxd|e90a
+apt-cache policy nginx|Installed: 1.22.1
+systemctl show nginx -p MainPID|<model>"""
+
+
+@pytest.mark.parametrize("case", re.split(r"\n(?=\w+ -|\w+-\w+ |echo |systemctl )", RIGHT), ids=range(16))  # fmt: skip
+def test_answers_are_right(sh, case):
+    line, _, wanted = case.rpartition("|") if "|   7" not in case else (case[: case.index("|owt")], "", "owt eno 3.14|   7")  # fmt: skip
+    assert wanted in sh(line)
+
+
+def test_what_is_packed_can_be_unpacked(sh):
+    sh("mkdir d; echo 'one é' > d/a; seq 1 2000 > d/b")
+    for mode, name, kind in (("z", "x.tgz", "gzip"), ("j", "x.tbz", "bzip2"), ("J", "x.txz", "data"), ("", "x.tar", "data")):  # fmt: skip
+        assert sh(f"tar c{mode}f {name} d") == "" and sh(f"tar t{mode}f {name}") == "d/\nd/a\nd/b\n"
+        assert kind in sh(f"file {name}")
+        sh(f"rm -rf out; mkdir out; tar x{mode}f {name} -C out")
+        assert sh("cat out/d/a; tail -1 out/d/b") == "one é\n2000\n"
+    for tool, back, end in (("gzip", "gunzip", "gz"), ("bzip2", "bunzip2", "bz2"), ("xz", "unxz", "xz")):  # fmt: skip
+        assert sh(f"{tool} d/a; ls d") == f"a.{end}  b\n" and sh(f"{back} d/a.{end}; cat d/a") == "one é\n"  # fmt: skip
+    assert "2 files" in sh("zip -q z.zip d/a d/b; unzip -l z.zip") and sh("rm d/a; unzip -q z.zip; cat d/a") == "one é\n"  # fmt: skip
+    assert sh("split -l 900 d/b p_; ls p_*; tail -1 p_ac; truncate -s 5 d/b; wc -c < d/b") == "p_aa  p_ab  p_ac\n2000\n5\n"  # fmt: skip
+    assert not sh.delegated
+
+
+def test_an_archive_that_never_ends(sh):
+    """A small file that unpacks to a very large one, and garbage under each name."""
+    import gzip
+
+    from ssh_ai_honeypot.shell.commands import from_raw
+
+    sh.shell.vfs.write("/root/b.gz", from_raw(gzip.compress(b"\0" * 20_000_000)), "root")
+    began = time.process_time()
+    assert "No space left" in sh("gunzip b.gz") and "No space left" in sh("tar xzf b.gz")
+    for name in ("x.tgz", "x.gz", "x.zip", "x.xz", "x.bz2", "x.tar"):
+        sh(f"head -c 3000 /dev/urandom > {name}; tar xf {name}; tar tzf {name}; unzip {name}; gunzip -f {name}")  # fmt: skip
+    assert time.process_time() - began < 5
+
+
+def test_accounts_and_groups_agree(sh):
+    assert "sudo" not in sh("useradd bob; id bob") and "sudo" in sh("id deploy")
+    assert "27(sudo)" in sh("usermod -aG sudo bob; id bob") and sh("groups bob") == "bob sudo\n"
+    assert "sudo" not in sh("gpasswd -d bob sudo >/dev/null; id bob")
+    assert sh("useradd -G adm,sudo eve; grep -c eve /etc/group") == "3\n"
+
+
+def test_a_service_that_was_stopped_is_stopped_everywhere(sh):
+    assert ":80 " in sh("ss -tln") and "nginx" in sh("ps aux") and "nginx" in sh("lsof -i :80")
+    sh("systemctl stop nginx mariadb")
+    assert ":80 " not in sh("ss -tln") + sh("netstat -tln") and "nginx" not in sh("ps aux")
+    assert sh("curl -s localhost; echo $?") == "7\n" and "Failed to connect" in sh("curl localhost")
+    assert "ERROR 2002" in sh("mysql -e 'select 1'") and sh("lsof -i :80") == ""
+    assert "maintenance" in sh("systemctl start nginx; curl -s localhost")
+
+
+def test_the_journal_begins_with_the_machine(sh):
+    start = sh("uptime -s").split()
+    first = sh("journalctl | head -1").split()
+    assert first[2] >= start[1] and int(first[1]) == int(start[0][-2:])
+
+
+def test_a_compiler_makes_a_file(sh):
+    sh("printf '#include <stdio.h>\\nint main(void) { return 0; }\\n' > a.c")
+    assert sh("gcc -Wall -o a a.c; ./a; echo $?") == "0\n" and "ELF 64-bit" in sh("file a")
+    assert "x" in sh("ls -l a").split()[0] and sh("gcc a.c; ls a.out") == "a.out\n"
+    assert "expected declaration" in sh("echo 'int main() {' > b.c; gcc b.c")
+    assert "fatal error: nope.h: No such file" in sh("echo '#include <nope.h>' > c.c; gcc c.c")
+    assert "undefined reference to `main'" in sh("echo 'int f() { return 1; }' > d.c; gcc d.c")
+    assert "gcc version 12.2.0" in sh("gcc -v") and not sh.delegated
+
+
+def test_programs_end_as_they_say(sh):
+    for line, status in (("perl -e 'exit 42'", 42), ("php -r 'exit(42);'", 42), ("python3 -c 'exit(42)'", 42), ("perl -e 'die \"no\\n\"'", 255), ("perl -e 'system(\"id -u\")'", 0)):  # fmt: skip
+        sh(line)
+        assert sh.shell.status == status, line

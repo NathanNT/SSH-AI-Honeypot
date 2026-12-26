@@ -689,7 +689,7 @@ class Shell:
             self.nested -= 1
 
     def start(self, argv: list[str], io: IO, line: str, simple: bool) -> int:
-        from . import database, programs, transfer  # noqa: F401 - register their commands
+        from . import archives, database, programs, transfer  # noqa: F401 - register their commands
         from .commands import BUILTINS, COMMANDS
 
         self.tick()

@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import time
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from .config import Settings
 from .vfs import Node, Vfs
@@ -416,25 +416,25 @@ class Persona:
         f("/var/log/nginx/error.log", "", 0o640, "www-data", "adm")
         when = datetime.fromtimestamp(self.boot_time, UTC)
         lines = [
-            f"{when:%b %e} {when:%H}:{m:02d}:{s:02d} {host} {text}\n"
+            f"{when + timedelta(minutes=m, seconds=s):%b %e %H:%M:%S} {host} {text}\n"
             for m, s, text in (
                 (
-                    1,
-                    12,
+                    0,
+                    8,
                     "systemd[1]: Started cron.service - Regular background program processing daemon.",
                 ),
-                (1, 12, "systemd[1]: Started ssh.service - OpenBSD Secure Shell server."),
+                (0, 9, "systemd[1]: Started ssh.service - OpenBSD Secure Shell server."),
                 (
-                    1,
-                    13,
+                    0,
+                    9,
                     "systemd[1]: Started nginx.service - A high performance web server and a reverse proxy server.",
                 ),
-                (1, 15, "systemd[1]: Started mariadb.service - MariaDB 10.11 database server."),
+                (0, 12, "systemd[1]: Started mariadb.service - MariaDB 10.11 database server."),
                 (17, 1, "CRON[1204]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)"),
             )
         ]
         f("/var/log/syslog", "".join(lines), 0o640, "root", "adm", age=200 * DAY)
-        f("/var/log/auth.log", f"{when:%b %e} {when:%H}:01:12 {host} sshd[571]: Server listening on 0.0.0.0 port 22.\n", 0o640, "root", "adm", age=200 * DAY)  # fmt: skip
+        f("/var/log/auth.log", f"{when + timedelta(seconds=9):%b %e %H:%M:%S} {host} sshd[571]: Server listening on 0.0.0.0 port 22.\n", 0o640, "root", "adm", age=200 * DAY)  # fmt: skip
         f("/var/log/dpkg.log", "", 0o644, age=200 * DAY)
         for log in ("lastlog", "wtmp", "btmp"):
             size = stable_int("log" + log, 20000, 900000)

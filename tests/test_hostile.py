@@ -233,7 +233,7 @@ def test_one_visitor_cannot_write_the_answers_of_another(engine_for, settings, a
     )
     ask(engine, first, "lsof -c nginx", Visitor("s1", "203.0.113.5"))
     _, _, source = ask(engine, make_shell(), "lsof -c nginx", Visitor("s1", "203.0.113.6"))
-    assert source == "model"
+    assert source == "cache" and "PWNED" not in str(api.requests)  # it is not part of the question
 
 
 def test_refusals_do_not_disable_a_model_for_everyone(engine_for, settings, api, make_shell):  # noqa: F811

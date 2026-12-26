@@ -37,7 +37,7 @@ from .budget import Budget, BudgetExceeded, Reservation
 from .engine import REASONING_HEADROOM, Model, load_models, protected
 from .guard import Blocked, Guard
 from .intent import KEPT, judge_question
-from .prompt import MAX_QUESTION, compose, fingerprint, given, system_prompt, valid
+from .prompt import MAX_QUESTION, compose, fingerprint, system_prompt, valid
 from .providers import ProviderError, Refused, Request, Result, http_client
 
 MAX_BODY = MAX_QUESTION + 2048
@@ -205,8 +205,8 @@ class Call:
             self.question["command"],
             b.canary,
             extra=b.protected,
-            given=given(self.question),
-            lang=self.question["env"].get("LANG", ""),
+            given=self.question["stdin"],
+            lang=self.question["lang"],
         )
         deadline = time.monotonic() + b.settings.ai_total_timeout
         try:

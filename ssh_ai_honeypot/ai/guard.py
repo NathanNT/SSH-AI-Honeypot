@@ -17,6 +17,7 @@ from .prompt import RULES, RUN_OFFER
 HOLD = 200
 WINDOW = 32
 LINES = 150
+STEP = 200  # characters between two looks: a model sends them by three or four
 MARKER = re.compile(r"\n?\[\[exit:\s*(\d{1,3})\s*\]\]")
 RUN = "[[run]]"
 LEAK = "leak"
@@ -116,7 +117,7 @@ def plain_words(line: str) -> int:
 
 
 class Guard:
-    def __init__(self, command: str, canary: str, limit: int = 12000, extra: str = "", given: str = "", lang: str = ""):  # fmt: skip
+    def __init__(self, command: str, canary: str, limit: int = 8000, extra: str = "", given: str = "", lang: str = ""):  # fmt: skip
         # A shell comment prints nothing: it does not excuse words in the output.
         self.command = _norm(re.sub(r"(?:^|\s)#.*", "", command))
         # What the program was given, it may print.
@@ -129,6 +130,7 @@ class Guard:
         self.text = ""
         self.sent = 0
         self.started = False
+        self.checked = 0
         self.status: int | None = None
         program = first_word(command)
         self.sources = program in READERS
@@ -148,6 +150,10 @@ class Guard:
                 return ""
             self.text = self._strip_start(self.text)
             self.started = True
+        if len(self.text) > self.limit:
+            raise Blocked("length")
+        if len(self.text) - self.checked < STEP:
+            return ""  # nothing is shown before it is looked at: wait for more
         self._check()
         self._look(self.text.rfind("\n") + 1)
         return self._release(self.text.rfind("\n", 0, max(0, len(self.text) - HOLD)) + 1)
@@ -178,6 +184,7 @@ class Guard:
         return piece
 
     def _check(self) -> None:
+        self.checked = len(self.text)
         # A delegation request is the marker alone. Anything around it is not a request.
         if RUN in self.text and self.text.strip() != RUN:
             if not re.fullmatch(r"\s*\[\[run\]\]\s*(?:\[\[?[exit:\d\]]*)?\s*", self.text):

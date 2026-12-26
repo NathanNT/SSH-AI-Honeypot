@@ -18,7 +18,7 @@ from ..director.scene import Scene, Stage
 from ..meter import Metered
 from ..persona import Persona
 from ..vfs import Vfs
-from . import database, programs, transfer  # noqa: F401 - register their commands: nothing can be imported once confined
+from . import archives, database, programs, transfer  # noqa: F401 - register their commands: nothing can be imported once confined
 from .complete import complete
 from .interp import IO, ExitShell, External, Interrupted, Shell
 from .parser import Incomplete

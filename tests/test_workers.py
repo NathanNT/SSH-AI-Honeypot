@@ -400,3 +400,28 @@ def test_a_slow_measure_is_only_excused_by_other_programs(monkeypatch):
     fairly(lambda: "")
     monkeypatch.undo()
     assert 0 <= watch.occupied(0.2) <= 1
+
+
+NESTED = """a='a a a a a a a a a a'; b="$a $a $a $a $a $a $a $a $a $a"; c="$b $b $b $b $b $b $b $b $b $b"; locale -k $c $c $c $c $c $c $c $c $c $c $c $c"""  # fmt: skip
+BOMB = "python3 -c 'a=[1];b=[1]\nfor i in range(33): a=[a,a];b=[b,b]\nprint(a==b)'"
+
+
+@pytest.mark.parametrize("line", [NESTED, BOMB], ids=["many words", "a list in a list"])
+def test_a_short_line_that_a_model_would_read(watched, line):
+    """What a question to a model costs is paid by the server itself: 0.2 s at most, and nobody waits."""
+
+    def measure() -> str:
+        server = watched(models="fake:fast")
+        second, first = Second(server), server.visitor()
+        run(first, "lsof -p 1")
+        began = time.time()
+        run(first, line)
+        took = time.time() - began
+        time.sleep(0.3)
+        second.close()
+        assert not second.wrong
+        first.close()
+        slow = max(second.took)
+        return f"the line took {took:.1f} s, the other waited {slow:.1f} s" if took > 6 or slow >= 1 else ""  # fmt: skip
+
+    fairly(measure)

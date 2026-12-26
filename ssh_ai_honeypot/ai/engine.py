@@ -21,11 +21,12 @@ from ..shell import External, Interrupted, Shell
 from ..store import Store
 from ..vfs import VfsError
 from .budget import Budget, BudgetExceeded
-from .cloak import Cloak
+from .cloak import MOST_SHOWN, Cloak, Torn
+from .grammar import NoQuestion
 from .guard import LEAK, Blocked, Guard
 from .intent import CLEAR, HELD, KEPT, ORDER, judge_question
 from .pricing import Price, default_effort, price_of
-from .prompt import compose, everything, facts, fingerprint, given, question, system_prompt
+from .prompt import compose, everything, facts, fingerprint, question, system_prompt
 from .providers import (
     Misconfigured,
     ModelSpec,
@@ -114,12 +115,14 @@ COMPILERS = {"gcc": "cc1", "cc": "cc1", "g++": "cc1plus", "c++": "cc1plus"}
 
 
 def fallback(argv: list[str], persona: Persona, prefix: str = "-bash") -> tuple[str, int]:
-    """A believable failure of this program when nobody answered. Stable for a given command."""
+    """A failure of the machine, not of the line: nothing here says that an option or a name is wrong.
+
+    Nobody answered, so nobody knows whether it is. The same line always fails in the same way.
+    """
     name = argv[0].rsplit("/", 1)[-1]
-    words = argv[1:]
     if name in ("systemctl", "service", "journalctl", "loginctl", "hostnamectl", "timedatectl", "localectl"):  # fmt: skip
         return "Failed to connect to bus: Connection timed out\n", 1
-    if name in ("apt", "apt-get", "dpkg", "apt-cache", "dpkg-query"):
+    if name in ("apt", "apt-get", "dpkg"):
         pid = stable_int(persona.hostname + "apt", 900, 30000)
         return (
             "E: Could not get lock /var/lib/dpkg/lock-frontend. "
@@ -135,17 +138,11 @@ def fallback(argv: list[str], persona: Persona, prefix: str = "-bash") -> tuple[
         return "Error opening terminal: unknown.\n", 1
     if name in COMPILERS:
         return f"{name}: fatal error: Killed signal terminated program {COMPILERS[name]}\ncompilation terminated.\n", 1  # fmt: skip
-    if name == "make":
-        return "make: *** [Makefile:2: all] Killed\n", 2
-    if name in ("python3", "perl", "php", "openssl", "git", "tar", "gpg", "gzip", "xz"):
-        return "Killed\n", 137
-    options = [w for w in words if w.startswith("-") and len(w) > 1]
-    if options:
-        said = f"unrecognized option '{options[-1].partition('=')[0]}'" if options[-1].startswith("--") else f"invalid option -- '{options[-1][1]}'"  # fmt: skip
-        return f"{name}: {said}\nTry '{name} --help' for more information.\n", 1
-    if words:
-        return f"{name}: {words[-1][:200]}: Resource temporarily unavailable\n", 1
-    return f"{prefix}: fork: retry: Resource temporarily unavailable\n{prefix}: {name}: Cannot allocate memory\n", 254  # fmt: skip
+    crash, status = ("Killed", 137) if name in ("python3", "perl", "php", "awk", "mawk", "make", "openssl", "git", "gpg") else ("Segmentation fault", 139)  # fmt: skip
+    if prefix == "-bash":
+        return f"{crash}\n", status
+    line = " ".join(argv)[:300].split("\n")[0]
+    return f"{prefix}: line 1: {stable_int(line, 2000, 30000):5d} {crash:<23} {line}\n", status
 
 
 def parse_arms(text: str) -> dict[str, str]:
@@ -238,11 +235,13 @@ class Engine:
             return self.alone(shell, request, visitor)
         if shell.vfs.muted:
             return self.alone(shell, request, visitor, f"{HELD}: earlier request")
-        secret = [lure.password for lure in self.persona.world.lures.values()] if self.persona.world else []  # fmt: skip
         raw = facts(shell, request, False)
-        cloak = Cloak(self.persona, shell.client, secret, everything(raw))
-        asked = question(raw, cloak)
-        level, why = judge_question(asked)  # of what would leave: the words of the visitor are gone
+        cloak = Cloak(self.persona, shell.client, everything(raw))
+        try:
+            asked = question(raw, cloak)
+        except NoQuestion as exc:  # an ordinary line, that no model could answer rightly
+            return self.alone(shell, request, visitor, f"{HELD}: {exc}")
+        level, why = judge_question(asked)
         if level != CLEAR:
             self.doubt(shell, visitor, level == ORDER)
             return self.alone(shell, request, visitor, f"{KEPT if level == ORDER else HELD}: {why}")  # fmt: skip
@@ -253,7 +252,7 @@ class Engine:
         key = self.cache_key(shell, request, models, asked, cloak)
         hit = self.store.cache_get(key)
         if hit and self.sound(cloak.unsteady(hit["output"]), asked):
-            visitor.source, text = "cache", cloak.show(cloak.unsteady(hit["output"]))
+            visitor.source, text = "cache", cloak.show(cloak.unsteady(hit["output"]))[:MOST_SHOWN]
             request.io.out.write(text)
             self.store.add_answer(visitor.sid, request.line, "cache", hit["model"], 0.0, 0.0)
             return self.finish(shell, request, text, hit["status"], visitor)
@@ -292,8 +291,8 @@ class Engine:
             asked["command"],
             self.canary,
             extra=self.private,
-            given=given(asked),
-            lang=asked["env"].get("LANG", ""),
+            given=asked["stdin"],
+            lang=asked["lang"],
         )
         try:
             guard.feed(output)
@@ -362,10 +361,6 @@ class Engine:
             ",".join(m.name for m in models),
             cloak.steady(steady),
             *cloak.meant(),
-            request.whole
-            or hashlib.sha256(
-                (request.stdin or "").encode("utf-8", "replace")
-            ).hexdigest(),  # fmt: skip
             shell.vfs.digest(),
         )
         return hashlib.sha256("\0".join(parts).encode("utf-8", "replace")).hexdigest()
@@ -462,7 +457,7 @@ class Engine:
                 except queue.Full:
                     pass
 
-        guard = Guard(ask.question["command"], self.canary, extra=self.private, given=given(ask.question), lang=ask.question["env"].get("LANG", ""))  # fmt: skip
+        guard = Guard(ask.question["command"], self.canary, extra=self.private, given=ask.question["stdin"], lang=ask.question["lang"])  # fmt: skip
         raw, shown, ended = [], [], False
         threading.Thread(target=work, daemon=True, name="model-call").start()
 
@@ -499,6 +494,8 @@ class Engine:
         except Interrupted:
             attempt.error = "interrupted"
             raise
+        except Torn:
+            attempt.error, attempt.blocked = "blocked: torn name", ""  # the fault of the model
         except Blocked as exc:
             if exc.reason == "run":
                 model.failures = 0
@@ -515,7 +512,11 @@ class Engine:
         finally:
             cancelled.set()
             attempt.total_ms = (time.monotonic() - start) * 1000
-        show("", last=True)
+        if attempt.error != "blocked: torn name":
+            try:
+                show("", last=True)
+            except Torn:
+                attempt.error = attempt.error or "blocked: torn name"
         text = "".join(shown)
         if attempt.error and not text:
             return None, result.final_usage  # nothing was shown: another model may still answer
