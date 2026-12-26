@@ -24,8 +24,9 @@
 - **Les secrets de la machine.** Qui en prend le contrôle obtient la clé du modèle et les données
   enregistrées.
 
-- **Le code de ce projet.** Il a été relu une fois par un agent indépendant, le 25 décembre 2026, et ses
-  constats corrigés (`tests/test_hostile.py`). Ce n'est pas un audit.
+- **Le code de ce projet.** Il a été relu plusieurs fois par des agents indépendants, les 25 et 26 décembre 2026, et
+  leurs constats corrigés (`tests/test_hostile.py`, `tests/test_budget.py`). Chaque relecture a trouvé du nouveau :
+  attendez-vous à ce qu'il en reste. Ce n'est pas un audit professionnel.
 
 ## Modèle de menace du directeur
 

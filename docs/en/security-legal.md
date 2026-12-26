@@ -22,8 +22,9 @@
 - **The VM**, if you turn it on: see [VM isolation](vm-isolation.md).
 - **Secrets on the machine.** Whoever takes control of it gets the model key and the recorded data.
 
-- **This project's own code.** It was reviewed once by an independent agent, on 25 December 2026, and its
-  findings fixed (`tests/test_hostile.py`). That is not an audit.
+- **This project's own code.** It was reviewed several times by independent agents, on 25 and 26 December 2026, and
+  their findings fixed (`tests/test_hostile.py`, `tests/test_budget.py`). Each review found something new: expect that
+  more remains. That is not a professional audit.
 
 ## Threat model of the director
 

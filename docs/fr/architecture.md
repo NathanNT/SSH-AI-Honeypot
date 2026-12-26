@@ -68,6 +68,9 @@ comptent aussi : dans le doute, c'est « déjà vu ».
 - **Ressources.** Étapes, boucles, imbrication, sortie, mémoire, longueur de ligne, connexions et durée de
   session sont bornées. Les motifs tapés par les visiteurs passent par
   [RE2](https://github.com/google/re2), dont la durée est linéaire.
+  Par-dessus, `meter.py` donne à chaque ligne un budget : 1,5 seconde de processeur et 4 millions de caractères lus,
+  développés ou écrits, comptés avant que le texte soit construit. Au-delà, la ligne se termine par `fork: retry: Resource
+  temporarily unavailable`. Chaque adresse a aussi une part du processeur ; qui l'épuise attend, seul.
 - **Consignes cachées dans une commande.** Le texte du visiteur est envoyé comme donnée JSON, jamais mêlé
   aux consignes. Le filtre bloque une marque aléatoire et tout extrait des règles de 32 lettres, quels que
   soient la casse et les espaces.

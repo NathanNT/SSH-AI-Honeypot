@@ -67,6 +67,9 @@ count too: the record errs on the side of "already seen".
 
 - **Resources.** Steps, loops, nesting, output, memory, line length, connections and session length are
   bounded. Patterns typed by visitors run in [RE2](https://github.com/google/re2), whose time is linear.
+  On top of these, `meter.py` gives each line a budget: 1.5 seconds of processor and 4 million characters read,
+  expanded or written, counted before the text is built. Past it, the line ends with `fork: retry: Resource
+  temporarily unavailable`. Each address also has a share of the processor; whoever uses it up waits, alone.
 - **Instructions hidden in a command.** The visitor's text is sent as JSON data, never mixed with the
   instructions. The filter blocks a random marker and any extract of the rules of 32 letters, whatever its case or spacing.
 - **Failing model.** After three failures in a row, a model is set aside for one minute. Refusals do not
