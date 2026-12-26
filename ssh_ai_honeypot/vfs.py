@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import posixpath
 import sys
+import threading
 import time
 from dataclasses import dataclass, field, replace
 
@@ -60,6 +61,11 @@ class Node:
         return 4096 if self.kind == "dir" else len(self.content.encode("utf-8", "replace"))
 
 
+def login_print(user: str, password: str) -> str:
+    """How a refused login is remembered, without the password."""
+    return Node("file", f"{user}\0{password}").print
+
+
 @dataclass
 class Seen:
     """What the visitor has been shown, so that nobody can change it behind their back.
@@ -102,6 +108,10 @@ class Vfs:
     overlay: dict[str, Node | None] = field(default_factory=dict)  # None = deleted
     used: int = 0
     costs: dict[str, int] = field(default_factory=dict)  # what each path counts in `used`
+    # The copy that a worker holds is brought up to date with what changed since: see `since`.
+    turn: int = 0
+    turns: dict[str, int] = field(default_factory=dict)  # path -> when it last changed
+    lock: object = field(default_factory=threading.Lock, repr=False)
     # Between the two: what the director prepared for this visitor (director/scene.py).
     stage: object | None = None
     prepared: dict[str, Node] = field(default_factory=dict)
@@ -196,7 +206,29 @@ class Vfs:
         return node
 
     # --- changes
+    def mark(self, path: str) -> None:
+        """This path of the overlay changed."""
+        self.turn += 1
+        self.turns[path] = self.turn
+
+    def since(self, turn: int) -> dict[str, Node | None]:
+        """What changed in the overlay after that moment."""
+        if turn >= self.turn:
+            return {}
+        return {p: self.overlay[p] for p, t in list(self.turns.items()) if t > turn and p in self.overlay}  # fmt: skip
+
+    def accept(self, path: str, node: Node | None) -> None:
+        """A change made on another copy, by the same visitor. What does not fit is dropped."""
+        try:
+            self._store(path, node)
+        except VfsError:
+            pass
+
     def _put(self, path: str, node: Node | None) -> None:
+        self._store(path, node)
+        self.seen.add("own", path)
+
+    def _store(self, path: str, node: Node | None) -> None:
         cost = sys.getsizeof(path) + (node.weight if node else 0)
         delta = cost - self.costs.get(path, 0)
         if self.used + delta > MAX_OVERLAY_BYTES or (
@@ -206,7 +238,7 @@ class Vfs:
         self.overlay[path] = node
         self.costs[path] = cost
         self.used += delta
-        self.seen.add("own", path)
+        self.mark(path)
 
     def under(self, folder: str) -> dict[str, Node]:
         """Everything below a folder, as the visitor finds it. Counts as listed, folder by folder."""

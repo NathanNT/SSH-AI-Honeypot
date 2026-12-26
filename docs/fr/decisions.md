@@ -16,6 +16,7 @@
 | VM sans carte réseau | Plus facile à prouver qu'un pare-feu. |
 | Refuser de démarrer si l'isolation n'est pas prouvée | Personne ne lit un avertissement dans un journal. |
 | Rapport par règles fixes, sans modèle | Reproductible, gratuit, et hors de portée du visiteur. |
+| Les lignes des visiteurs dans des processus séparés | Les limites vérifiées dans le programme ont été contournées à chaque relecture ; le système peut arrêter un processus, pas un fil. |
 | SQLite, deux processus | Suffisant pour ce trafic ; le tableau de bord n'est pas dans le processus exposé. |
 | Aucun service de localisation en ligne | Les adresses des visiteurs restent chez vous. |
 | Fichiers de journal JSON supprimés | Deux copies auraient rendu l'effacement peu fiable. `report --format json` et la base les remplacent. |
@@ -52,7 +53,9 @@ enregistrées, pas le contenu.
 **Ce que les plafonds ne couvrent pas.** Ils reposent sur des prix publiés, saisis à la main le
 25 décembre 2026. Fixez aussi une limite chez le fournisseur.
 
-**Échelle.** Un processus, un fil par connexion, 100 connexions au plus par défaut.
+**Échelle.** Un processus serveur avec un fil par connexion, 100 connexions au plus par défaut, et jusqu'à 20 processus
+exécutants pour les lignes en cours. Quand davantage d'adresses font tourner des lignes lourdes, les nouveaux visiteurs
+attendent quelques secondes et des lignes finissent par `Killed`.
 
 ## Non vérifié
 

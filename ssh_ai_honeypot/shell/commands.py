@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 import re2
 
-from ..meter import work
+from ..meter import LimitReached, work
 from ..persona import (
     BIN_NAMES,
     CPU_COUNT,
@@ -28,7 +28,8 @@ from ..persona import (
 )
 from ..vfs import VfsError
 from . import globs
-from .interp import DELEGATE, IO, ExitShell, LoopControl
+from .blobs import FILL_TEXT, PIECE, ZEROS_TEXT, Blob
+from .interp import DELEGATE, IO, MAX_BINARY, ExitShell, LoopControl
 from .parser import byte_char
 
 COMMANDS: dict = {}
@@ -100,6 +101,22 @@ def inputs(sh, names, io, tool):
             continue
         try:
             yield name, sh.read(name)
+        except VfsError as exc:
+            io.err.write(f"{tool}: {name}: {exc.message}\n")
+            yield name, None
+
+
+def streams(sh, names, io, tool):
+    """Like inputs, for the commands that go through a program without building it: (name, parts)."""
+    for name in names or ["-"]:
+        sh.meter.charge()
+        if name == "-":
+            parts = io.parts()
+            sh.meter.charge(sum(len(p) for p in parts if isinstance(p, str)))
+            yield name, parts
+            continue
+        try:
+            yield name, [sh.open(name)]
         except VfsError as exc:
             io.err.write(f"{tool}: {name}: {exc.message}\n")
             yield name, None
@@ -321,7 +338,12 @@ def quiet_builtin(sh, argv, io):
     if argv[0] == "alias" and len(argv) == 1:
         io.out.write("alias ls='ls --color=auto'\n")
     if argv[0] == "set" and "--" in argv:
-        sh.args = [sh.args[0], *argv[argv.index("--") + 1 :]]
+        saved, sh.args = sh.args, [sh.args[0], *argv[argv.index("--") + 1 :]]
+        try:
+            sh.hold()
+        except LimitReached:
+            sh.args = saved
+            raise
     if argv[0] == "set" and len(argv) == 1:
         io.out.write(joined(f"{k}={v}" for k, v in sorted(sh.env.items())))
 
@@ -538,7 +560,8 @@ def sudo(sh, argv, io):
     sh.user = target
     sh.env.update(USER=target, LOGNAME=target, HOME=sh.home_of(target))
     sh.env.update(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-    sh.env.update(SUDO_USER=saved_user, SUDO_COMMAND=" ".join(args))
+    sh.meter.charge(sum(map(len, args)) + len(args))
+    sh.env.update(SUDO_USER=saved_user, SUDO_COMMAND=" ".join(args)[:4096])
     try:
         if args[0] in BUILTINS and args[0] not in COMMANDS or args[0] in ("cd", "exit", "source"):
             io.err.write(f"sudo: {args[0]}: command not found\n")
@@ -814,15 +837,24 @@ def cat(sh, argv, io):
         return DELEGATE
     flags, names = parsed
     status, count = 0, 0
+    if "n" not in flags:
+        for _name, parts in streams(sh, names, io, "cat"):
+            status = 1 if parts is None else status
+            for part in parts or ():
+                if isinstance(part, str):
+                    io.out.write(part)
+                elif hasattr(io.out, "blob"):
+                    io.out.blob(part)
+                else:
+                    io.out.write(part.text(MAX_BINARY))
+        return status
     for _name, text in inputs(sh, names, io, "cat"):
         if text is None:
             status = 1
-        elif "n" in flags:
-            for line in lines_of(text):
-                count += 1
-                io.out.write(f"{count:6d}\t{line}\n")
-        else:
-            io.out.write(text)
+            continue
+        for line in lines_of(text):
+            count += 1
+            io.out.write(f"{count:6d}\t{line}\n")
     return status
 
 
@@ -1377,6 +1409,11 @@ def tr(sh, argv, io):
     io.out.write(text)
 
 
+def count_text(text: str) -> tuple[int, int]:
+    """(lines, words)"""
+    return text.count("\n"), len(text.split())
+
+
 @cmd("wc")
 def wc(sh, argv, io):
     parsed = opts(argv, "lwcm")
@@ -1384,11 +1421,26 @@ def wc(sh, argv, io):
         return DELEGATE
     flags, names = parsed
     status, rows = 0, []
-    for name, text in inputs(sh, names, io, "wc"):
-        if text is None:
+    whole = {p: count_text(p) for p in (FILL_TEXT, ZEROS_TEXT)} if set(flags) != {"c"} else {}
+    for name, parts in streams(sh, names, io, "wc"):
+        if parts is None:
             status = 1
             continue
-        data = {"l": text.count("\n"), "w": len(text.split()), "c": len(to_bytes(text)), "m": len(text)}  # fmt: skip
+        data = {"l": 0, "w": 0, "c": 0, "m": 0}
+        inside = False  # a word goes on from the piece before
+        for part in parts:
+            if isinstance(part, Blob):
+                data["c"] += part.size
+                pieces = part.texts() if whole else ()
+            else:
+                data["c"] += len(to_bytes(part))
+                pieces = (part,)
+            for piece in sh.meter.each(pieces):
+                lines, words = whole.get(piece) or count_text(piece) if len(piece) == PIECE else count_text(piece)  # fmt: skip
+                data["l"] += lines
+                data["w"] += words - (inside and bool(piece) and not piece[0].isspace())
+                data["m"] += len(piece)
+                inside = not piece[-1].isspace() if piece else inside
         rows.append(([data[k] for k in "lwmc" if (k in flags if flags else k != "m")], name))
     if len(rows) > 1:
         rows.append(([sum(c) for c in zip(*(r[0] for r in rows), strict=True)], "total"))
@@ -1507,12 +1559,28 @@ def grep(sh, argv, io):
                 if n.kind == "file" and not n.binary and sh.vfs.allowed(n, sh.user, 4):
                     names.append(root.rstrip("/") + p[len(base.rstrip("/")) :])
     hit, many = False, len(names) > 1 or "r" in flags or "H" in flags
-    for name, text in inputs(sh, names, io, "grep"):
-        if text is None:
+    status, known = 0, {}  # programs share their lines: each one is looked at once
+    for name, parts in streams(sh, names, io, "grep"):
+        if parts is None:
+            status = 2
             continue
         tag = f"{name}:" if many and "h" not in flags else ""
-        rows = enumerate(sh.meter.each(lines_of(text)), 1)
-        found = [(n, line) for n, line in rows if bool(regex.search(line)) != ("v" in flags)]
+        binary = "a" not in flags and any(isinstance(p, Blob) or "\0" in p for p in parts)
+        if any(isinstance(p, Blob) for p in parts):
+            found = []
+            for n, line in enumerate(sh.meter.each(lines_of_parts(parts)), 1):
+                fits = known.get(line)
+                if fits is None:
+                    fits = bool(regex.search(line))
+                    if len(known) < 5000:
+                        known[line] = fits
+                if fits != ("v" in flags):
+                    found.append((n, line))
+                    if "q" in flags or "l" in flags or binary and "c" not in flags:
+                        break
+        else:
+            rows = enumerate(sh.meter.each(lines_of("".join(parts))), 1)
+            found = [(n, line) for n, line in rows if bool(regex.search(line)) != ("v" in flags)]
         hit = hit or bool(found)
         if "q" in flags:
             continue
@@ -1521,12 +1589,26 @@ def grep(sh, argv, io):
                 io.out.write(name + "\n")
         elif "c" in flags:
             io.out.write(f"{tag}{len(found)}\n")
+        elif binary:
+            io.out.write(f"grep: {name if name != '-' else '(standard input)'}: binary file matches\n" if found else "")  # fmt: skip
         else:
             for n, line in found:
                 mark = f"{tag}{n}:" if "n" in flags else tag
                 for piece in regex.pieces(line) if "o" in flags else [line]:  # fmt: skip
                     io.out.write(f"{mark}{piece}\n")
-    return 0 if hit else 1
+    return 0 if hit and ("q" in flags or not status) else status or 1
+
+
+def lines_of_parts(parts):
+    """The lines of texts and programs, one at a time."""
+    rest = ""
+    for part in parts:
+        for piece in part.texts() if isinstance(part, Blob) else (part,):
+            rows = (rest + piece if len(rest) < MAX_BINARY else piece).split("\n")
+            rest = rows.pop()
+            yield from rows
+    if rest:
+        yield rest
 
 
 def too_big(argv, pattern: str, io):
@@ -1672,7 +1754,7 @@ def seq(sh, argv, io):
     first, step, last = (1, 1, values[0]) if len(values) == 1 else (values[0], 1, values[1]) if len(values) == 2 else values  # fmt: skip
     if not step:
         return DELEGATE
-    io.out.write(joined(map(str, range(first, last + (1 if step > 0 else -1), step)[:20000])))
+    io.out.write(joined(map(str, range(first, last + (1 if step > 0 else -1), step)[:200_000])))
 
 
 @cmd("yes")
@@ -1712,19 +1794,18 @@ def b64(sh, argv, io):
 
 @cmd("md5sum", "sha1sum", "sha224sum", "sha256sum", "sha512sum")
 def hashes(sh, argv, io):
-    names, status = [a for a in argv[1:] if not a.startswith("-")], 0
+    names, status = [a for a in argv[1:] if not a.startswith("-") or a == "-"], 0
     if len(names) + 1 != len(argv):
         return DELEGATE
-    for name, text in inputs(sh, names, io, argv[0]):
-        if text is None:
+    for name, parts in streams(sh, names, io, argv[0]):
+        if parts is None:
             status = 1
             continue
-        node = sh.vfs.get(sh.path(name)) if name != "-" else None
-        data = text.encode("utf-8", "surrogateescape")
-        if node and node.binary:
-            data = (sh.vfs.resolve(sh.path(name)) + node.origin).encode()
-        digest = hashlib.new(argv[0][:-3], data, usedforsecurity=False).hexdigest()
-        io.out.write(f"{digest}  {name}\n")
+        digest = hashlib.new(argv[0][:-3], usedforsecurity=False)
+        for part in parts:
+            for piece in sh.meter.each(part.raw() if isinstance(part, Blob) else (to_bytes(part),)):
+                digest.update(piece)
+        io.out.write(f"{digest.hexdigest()}  {name}\n")
     return status
 
 
@@ -2289,7 +2370,10 @@ def neighbour(sh, host: str) -> tuple[str, str, list[dict]] | None:
 def absent(sh, host: str) -> bool:
     """An address of the company's own network where nothing answers. The router does not say so: ARP does."""
     net = sh.persona.private_ip.rsplit(".", 1)[0]
-    return bool(sh.persona.world) and re.fullmatch(re.escape(net) + r"\.\d{1,3}", host) is not None
+    return (
+        bool(sh.persona.neighbours())
+        and re.fullmatch(re.escape(net) + r"\.\d{1,3}", host) is not None
+    )
 
 
 REASON = {200: "OK", 403: "Forbidden", 404: "Not Found"}
@@ -2342,7 +2426,7 @@ def wget(sh, argv, io):
             value = args.pop(0)
             target = value if arg in ("-O", "--output-document") else target
             folder = value if arg == "-P" else folder
-        elif re.fullmatch(r"-[a-zA-Z]*O[^ ]*", arg):
+        elif "O" in re.match(r"-?[a-zA-Z]*", arg)[0] and arg[0] == "-" and " " not in arg:
             quiet = quiet or "q" in arg.split("O")[0]
             target = arg.split("O", 1)[1] or (args.pop(0) if args else None)
         elif re.fullmatch(r"-(q|nv)[a-zA-Z]*", arg) or arg in ("--quiet", "--no-verbose"):
@@ -2520,7 +2604,7 @@ def network_client(sh, argv, io):
     if not host:
         return DELEGATE
     sh.emit("url", {"url": f"{argv[0]}://{' '.join(words)[:300]}", "tool": argv[0]})
-    clean = re.sub(r"^.*@|:.*$", "", host)
+    clean = host.rpartition("@")[2].partition(":")[0]
     found = neighbour(sh, clean)
     if found:
         return prepared_client(sh, argv, io, words, host, found)

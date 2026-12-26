@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass
 
 import re2
 
-from ..vfs import Node, Seen
+from ..vfs import Node, Seen, login_print
 from ..world import ADDRESSES, DOMAIN, PEOPLE, World
 from .scene import PLACEHOLDER, SYSTEM_USERS, Scene, Secrets, Stage
 
@@ -324,10 +324,6 @@ def contradictions(stage: Stage, before: Stage | None, base: dict[str, Node], se
                 if key.startswith(where + "/") and account == login_print(db["user"], db["password"]):  # fmt: skip
                     add(key, "these credentials were refused to the visitor earlier")
     return out
-
-
-def login_print(user: str, password: str) -> str:
-    return Node("file", f"{user}\0{password}").print
 
 
 def review(scene: Scene, stage: Stage, before: Stage | None, world: World, secrets: Secrets, base: dict[str, Node], seen: Seen) -> list[Problem]:  # fmt: skip

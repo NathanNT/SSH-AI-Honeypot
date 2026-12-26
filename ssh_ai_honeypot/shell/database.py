@@ -10,6 +10,7 @@ import hashlib
 import re
 from functools import cmp_to_key
 
+from ..vfs import login_print
 from . import globs
 from .commands import cmd, neighbour, resolves
 from .interp import DELEGATE
@@ -380,8 +381,6 @@ def connect(sh, io, o) -> Session | int:
     sh.sleep(0.05)
     mine = {n: d for n, d in there.items() if (d["user"], d["password"]) == (user, password)}
     if not mine:
-        from ..director.checks import login_print
-
         sh.vfs.seen.add("refused", f"{host}|{login_print(user, password or '')}")
         io.err.write(f"{tool} 1045 (28000): Access denied for user '{user}'@'{sh.persona.private_ip}' (using password: {'YES' if password else 'NO'})\n")  # fmt: skip
         return 1

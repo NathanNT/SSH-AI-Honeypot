@@ -35,10 +35,12 @@ Campaign exports also reuse existing libraries: `stix2` (OASIS, BSD-3-Clause) to
 `pySigma` (LGPL-2.1) to check. Event validation uses `jsonschema` (MIT).
 
 For a wide exposure, prefer Cowrie: its code has met many more attackers. This project's shell has been examined
-several times, and each time new ways for one visitor to block or exhaust it were found: five on 25 December 2026, then
-more the next day, among them one short line that took a gigabyte of memory. The known ones are fixed and tested, and
-each line now has a budget of time, memory and output, meant to contain those not yet found. Assume that some remain:
-keep the memory limit of the supplied containers.
+several times on 25 and 26 December 2026, and each time new lines were found that blocked or exhausted it, among them a
+short one that took a gigabyte of memory. Counting inside the program did not hold. The lines now run in separate
+processes whose memory, and on Linux processor, are limited by the system: a line of a kind that nobody has found yet should
+cost its author a `Killed`, not the service. [What is guaranteed, and by whom](architecture.md#what-a-costly-line-can-do),
+differs between Linux and Windows. The SSH layer has no such net: assume that defects remain, and keep the memory limit
+of the supplied containers.
 
 [The director](director.md) relies on the official `mcp` package (MIT) for its tools, and drives the Claude Agent SDK
 (MIT, under Anthropic's commercial terms) or the Codex SDK (Apache-2.0) rather than a loop of its own. The last two bring

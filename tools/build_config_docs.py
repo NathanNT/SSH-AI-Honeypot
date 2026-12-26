@@ -90,6 +90,26 @@ G = [
                 "Connexions simultanées par adresse (par /64 en IPv6)",
             ),
             (
+                "HONEY_SHELL_WORKERS",
+                "Processes that run visitors' commands, all addresses",
+                "Processus qui exécutent les commandes des visiteurs, toutes adresses",
+            ),
+            (
+                "HONEY_SHELL_WORKERS_PER_IP",
+                "Commands of one address that run at the same time; the next ones wait",
+                "Commandes d'une même adresse exécutées en même temps ; les suivantes attendent",
+            ),
+            (
+                "HONEY_SHELL_WORKER_MB",
+                "Memory of one of these processes, in MB; the system refuses more",
+                "Mémoire d'un de ces processus, en Mo ; le système refuse au-delà",
+            ),
+            (
+                "HONEY_SHELL_TOTAL_MB",
+                "Memory of all of them, in MB; past it, the largest one is ended",
+                "Mémoire de l'ensemble, en Mo ; au-delà, le plus gros est arrêté",
+            ),
+            (
                 "HONEY_IDLE_TIMEOUT_SEC",
                 "Seconds without input before logout",
                 "Secondes sans saisie avant la déconnexion",

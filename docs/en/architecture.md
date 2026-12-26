@@ -3,8 +3,8 @@
 ```mermaid
 flowchart LR
   V[Visitor] -->|SSH| S[server.py]
-  S --> L[Local shell<br/>shell/, vfs.py, persona.py]
-  L -->|installed program<br/>not emulated| E[Answer engine<br/>ai/engine.py]
+  S <-->|one line,<br/>bounded messages| L[Local shell<br/>one process per visitor at work<br/>killed when it takes too much]
+  S -->|installed program<br/>not emulated| E[Answer engine<br/>ai/engine.py]
   E --> C[(Cache)]
   E --> M[Models]
   E -.->|the model asks| P[Fixed policy<br/>sandbox/policy.py]
@@ -25,6 +25,8 @@ flowchart LR
 | `limits.py` | attempts, command rate, bans, simultaneous connections |
 | `persona.py`, `vfs.py` | the invented machine: facts and files |
 | `shell/` | grammar, interpreter, local commands |
+| `workers.py`, `shell/worker.py` | the processes where visitors' lines run: places, watchdog, exchange |
+| `wire.py`, `confine.py` | the format of that exchange, and the limits set by the system |
 | `ai/providers.py` | four streaming protocols: OpenAI Responses, Anthropic Messages, Google Interactions, OpenAI-compatible chat |
 | `ai/prompt.py`, `ai/guard.py` | what the model receives, and the filter on what it returns |
 | `ai/budget.py`, `ai/pricing.py` | spending caps and prices |
@@ -42,10 +44,11 @@ flowchart LR
 
 ## The life of a command
 
-1. The line is parsed. A syntax error or an unknown program ends here.
+1. The line goes to a worker, a separate process that knows this visitor's files and nothing else. There it is
+   parsed. A syntax error or an unknown program ends here.
 2. A covered command runs on the in-memory machine. Each visitor has their own changes on top of a shared,
-   read-only base, limited to 2 MB and 2,000 files.
-3. Otherwise the engine looks in the cache. The key covers the command, its input, the user, the directory,
+   read-only base, limited to 4 MB and 2,000 files. The server keeps the only lasting copy.
+3. Otherwise the worker asks the server, whose engine looks in the cache. The key covers the command, its input, the user, the directory,
    the visitor's file changes and the lines typed before: one visitor cannot write another's answers.
 4. Otherwise it reserves the worst possible cost of the call, then queries the first model. If the first
    word does not come in time (2.5 s), the next model gets its turn, within 8 s in total.
@@ -65,11 +68,10 @@ count too: the record errs on the side of "already seen".
 
 ## Resisting the visitor
 
-- **Resources.** Steps, loops, nesting, output, memory, line length, connections and session length are
-  bounded. Patterns typed by visitors run in [RE2](https://github.com/google/re2), whose time is linear.
-  On top of these, `meter.py` gives each line a budget: 1.5 seconds of processor and 4 million characters read,
-  expanded or written, counted before the text is built. Past it, the line ends with `fork: retry: Resource
-  temporarily unavailable`. Each address also has a share of the processor; whoever uses it up waits, alone.
+- **Resources.** Visitors' lines run in other processes: see the next section. Steps, loops, nesting, output, line
+  length, connections and session length are bounded too. Patterns typed by visitors run in
+  [RE2](https://github.com/google/re2), whose time is linear. Each address also has a share of the processor; whoever
+  uses it up waits, alone.
 - **Instructions hidden in a command.** The visitor's text is sent as JSON data, never mixed with the
   instructions. The filter blocks a random marker and any extract of the rules of 32 letters, whatever its case or spacing.
 - **Failing model.** After three failures in a row, a model is set aside for one minute. Refusals do not
@@ -77,6 +79,42 @@ count too: the record errs on the side of "already seen".
   the simultaneous calls.
 - **Defects.** An unexpected error in one command shows an ordinary message and prints a `[defect]` line for
   the operator; the session goes on.
+
+## What a costly line can do
+
+Reviews kept finding lines that got around limits checked by the program itself. The line now runs in a process that
+the server can lose. The server keeps the network, the database, the keys, the models, the VM and the state of every
+visitor. The worker receives one line and the state it needs, over two pipes, as JSON messages of 4 MB at most, each
+field checked. Its environment, its command line and its messages hold no key, no seed and no path of a database; a
+test verifies it. A worker serves a single address, then ends.
+
+| Limit | Linux | Windows |
+|---|---|---|
+| Memory of a worker (128 MB) | **system** (`RLIMIT_AS`) | **system** (job object) |
+| Processor for a line (about 3 s) | **system** (`RLIMIT_CPU`, and 120 s for the whole life of the worker), and watchdog | watchdog; **system** for the whole life of the worker (120 s) |
+| No child process | **system** (`RLIMIT_NPROC`), except for root | **system** (job object) |
+| No new file, no socket | **system** (`RLIMIT_NOFILE`) | not limited: a worker taken over could read files and use the network |
+| Ends with the server | when its pipe closes, at the latest at its processor limit | **system** (job object) |
+| Memory of all workers (512 MB) | watchdog | watchdog |
+| Budget of a line: 1.5 s, 4 million characters | inside the worker | inside the worker |
+
+"System" holds whatever the shell does, including for a defect that nobody has found. The watchdog is a thread of the
+server that looks every 50 ms: best effort, as it can be late on a busy machine. The budget inside the worker is best
+effort as well. It exists so that an excessive line ends properly, with `fork: retry: Resource temporarily
+unavailable`, and because it is cheaper than losing a process.
+
+When a worker is ended, the visitor reads `Killed` with status 137, as on a machine short of memory, and keeps the
+session and the files as they were at the last exchange. The operator gets a `[defect] worker` line with the reason.
+At most 20 workers run together, 4 per address. When all are taken, a new line takes the place of one that only waits,
+such as a long `sleep`, or of the one that has used the most processor.
+
+A worker costs about 10 MB and 40 ms on Linux, 20 MB and 0.3 s on Windows, measured on one computer; two are always
+ready. Copies of a warm process (`fork`) cost less, 3 MB and 4 ms, but exist only on Linux and need one more process to
+make them safely.
+
+What this does not cover: the SSH protocol, line editing and the calls to the models stay in the server, bounded by
+the program alone. The commands that [the director](director.md) tries on a copy of the decor run in its own process,
+without a worker.
 
 ## Data
 

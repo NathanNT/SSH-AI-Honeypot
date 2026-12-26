@@ -3,8 +3,8 @@
 ```mermaid
 flowchart LR
   V[Visiteur] -->|SSH| S[server.py]
-  S --> L[Shell local<br/>shell/, vfs.py, persona.py]
-  L -->|programme installé<br/>non émulé| E[Moteur de réponse<br/>ai/engine.py]
+  S <-->|une ligne,<br/>messages bornés| L[Shell local<br/>un processus par visiteur actif<br/>arrêté quand il prend trop]
+  S -->|programme installé<br/>non émulé| E[Moteur de réponse<br/>ai/engine.py]
   E --> C[(Cache)]
   E --> M[Modèles]
   E -.->|le modèle demande| P[Politique fixe<br/>sandbox/policy.py]
@@ -25,6 +25,8 @@ flowchart LR
 | `limits.py` | essais, débit de commandes, exclusions, connexions simultanées |
 | `persona.py`, `vfs.py` | la machine inventée : ses caractéristiques et ses fichiers |
 | `shell/` | grammaire, interpréteur, commandes locales |
+| `workers.py`, `shell/worker.py` | les processus où s'exécutent les lignes des visiteurs : places, surveillance, échange |
+| `wire.py`, `confine.py` | le format de cet échange, et les limites posées par le système |
 | `ai/providers.py` | quatre protocoles au fil de l'eau : OpenAI Responses, Anthropic Messages, Google Interactions, chat compatible OpenAI |
 | `ai/prompt.py`, `ai/guard.py` | ce que reçoit le modèle, et le filtre sur ce qu'il renvoie |
 | `ai/budget.py`, `ai/pricing.py` | plafonds de dépense et prix |
@@ -42,10 +44,12 @@ flowchart LR
 
 ## La vie d'une commande
 
-1. La ligne est analysée. Une erreur de syntaxe ou un programme inconnu s'arrête ici.
+1. La ligne part vers un exécutant, un processus séparé qui connaît les fichiers de ce visiteur et rien d'autre. Elle
+   y est analysée. Une erreur de syntaxe ou un programme inconnu s'arrête ici.
 2. Une commande couverte agit sur la machine en mémoire. Chaque visiteur a ses propres modifications
-   au-dessus d'une base commune en lecture seule, dans la limite de 2 Mo et 2 000 fichiers.
-3. Sinon, le moteur consulte le cache. La clé couvre la commande, son entrée, l'utilisateur, le dossier, les
+   au-dessus d'une base commune en lecture seule, dans la limite de 4 Mo et 2 000 fichiers. Le serveur garde le seul
+   exemplaire durable.
+3. Sinon, l'exécutant s'adresse au serveur, dont le moteur consulte le cache. La clé couvre la commande, son entrée, l'utilisateur, le dossier, les
    fichiers modifiés et les lignes tapées avant : un visiteur ne peut pas écrire les réponses d'un autre.
 4. Sinon, il réserve le coût maximal de l'appel, puis interroge le premier modèle. Si le premier mot ne
    vient pas à temps (2,5 s), le modèle suivant a sa chance, dans la limite de 8 s en tout.
@@ -65,12 +69,10 @@ comptent aussi : dans le doute, c'est « déjà vu ».
 
 ## Résister au visiteur
 
-- **Ressources.** Étapes, boucles, imbrication, sortie, mémoire, longueur de ligne, connexions et durée de
-  session sont bornées. Les motifs tapés par les visiteurs passent par
-  [RE2](https://github.com/google/re2), dont la durée est linéaire.
-  Par-dessus, `meter.py` donne à chaque ligne un budget : 1,5 seconde de processeur et 4 millions de caractères lus,
-  développés ou écrits, comptés avant que le texte soit construit. Au-delà, la ligne se termine par `fork: retry: Resource
-  temporarily unavailable`. Chaque adresse a aussi une part du processeur ; qui l'épuise attend, seul.
+- **Ressources.** Les lignes des visiteurs s'exécutent dans d'autres processus : voir la section suivante. Étapes,
+  boucles, imbrication, sortie, longueur de ligne, connexions et durée de session sont bornées aussi. Les motifs tapés
+  par les visiteurs passent par [RE2](https://github.com/google/re2), dont la durée est linéaire. Chaque adresse a aussi
+  une part du processeur ; qui l'épuise attend, seul.
 - **Consignes cachées dans une commande.** Le texte du visiteur est envoyé comme donnée JSON, jamais mêlé
   aux consignes. Le filtre bloque une marque aléatoire et tout extrait des règles de 32 lettres, quels que
   soient la casse et les espaces.
@@ -79,6 +81,43 @@ comptent aussi : dans le doute, c'est « déjà vu ».
   un quart des appels simultanés.
 - **Défauts.** Une erreur imprévue dans une commande montre un message ordinaire et affiche une ligne
   `[defect]` pour l'exploitant ; la session continue.
+
+## Ce que peut faire une ligne coûteuse
+
+Les relectures trouvaient sans cesse des lignes qui contournaient des limites vérifiées par le programme lui-même. La
+ligne s'exécute maintenant dans un processus que le serveur peut perdre. Le serveur garde le réseau, la base, les clés,
+les modèles, la VM et l'état de chaque visiteur. L'exécutant reçoit une ligne et l'état dont elle a besoin, par deux
+tubes, en messages JSON de 4 Mo au plus, dont chaque champ est vérifié. Son environnement, sa ligne de commande et ses
+messages ne contiennent ni clé, ni graine, ni chemin de base ; un test le vérifie. Un exécutant ne sert qu'une adresse,
+puis se termine.
+
+| Limite | Linux | Windows |
+|---|---|---|
+| Mémoire d'un exécutant (128 Mo) | **système** (`RLIMIT_AS`) | **système** (job object) |
+| Processeur pour une ligne (environ 3 s) | **système** (`RLIMIT_CPU`, et 120 s pour toute la vie de l'exécutant), et surveillance | surveillance ; **système** pour toute la vie de l'exécutant (120 s) |
+| Aucun processus enfant | **système** (`RLIMIT_NPROC`), sauf pour root | **système** (job object) |
+| Aucun nouveau fichier, aucune connexion | **système** (`RLIMIT_NOFILE`) | sans limite : un exécutant détourné pourrait lire des fichiers et utiliser le réseau |
+| Se termine avec le serveur | à la fermeture de son tube, au plus tard à sa limite de processeur | **système** (job object) |
+| Mémoire de tous les exécutants (512 Mo) | surveillance | surveillance |
+| Budget d'une ligne : 1,5 s, 4 millions de caractères | dans l'exécutant | dans l'exécutant |
+
+« Système » tient quoi que fasse le shell, y compris pour un défaut que personne n'a trouvé. La surveillance est un fil
+du serveur qui regarde toutes les 50 ms : au mieux, car il peut être en retard sur une machine chargée. Le budget dans
+l'exécutant est lui aussi au mieux. Il sert à finir proprement une ligne excessive, avec `fork: retry: Resource
+temporarily unavailable`, et coûte moins cher que la perte d'un processus.
+
+Quand un exécutant est arrêté, le visiteur lit `Killed` avec le code 137, comme sur une machine à court de mémoire, et
+garde sa session et ses fichiers tels qu'au dernier échange. L'exploitant voit une ligne `[defect] worker` avec la raison.
+Au plus 20 exécutants tournent ensemble, 4 par adresse. Quand tous sont pris, une nouvelle ligne prend la place d'une
+autre qui ne fait qu'attendre, comme un long `sleep`, ou de celle qui a utilisé le plus de processeur.
+
+Un exécutant coûte environ 10 Mo et 40 ms sous Linux, 20 Mo et 0,3 s sous Windows, mesurés sur un seul ordinateur ; deux
+sont toujours prêts. Des copies d'un processus déjà lancé (`fork`) coûtent moins, 3 Mo et 4 ms, mais n'existent que sous
+Linux et demandent un processus de plus pour être faites sans danger.
+
+Ce que cela ne couvre pas : le protocole SSH, l'édition de ligne et les appels aux modèles restent dans le serveur,
+bornés par le programme seul. Les commandes que [le directeur](director.md) essaie sur une copie du décor s'exécutent
+dans son propre processus, sans exécutant.
 
 ## Données
 

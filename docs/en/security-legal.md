@@ -23,8 +23,9 @@
 - **Secrets on the machine.** Whoever takes control of it gets the model key and the recorded data.
 
 - **This project's own code.** It was reviewed several times by independent agents, on 25 and 26 December 2026, and
-  their findings fixed (`tests/test_hostile.py`, `tests/test_budget.py`). Each review found something new: expect that
-  more remains. That is not a professional audit.
+  their findings fixed (`tests/test_hostile.py`, `tests/test_budget.py`, `tests/test_workers.py`). Each review found
+  something new: expect that more remains. On Windows, a worker taken over is less confined than on Linux: see
+  [what a costly line can do](architecture.md#what-a-costly-line-can-do). That is not a professional audit.
 
 ## Threat model of the director
 
