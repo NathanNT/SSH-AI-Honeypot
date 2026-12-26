@@ -8,26 +8,38 @@ from __future__ import annotations
 
 import re
 
-from ..analysis import TECHNIQUES, techniques_of
+from ..analysis import DATABASE, techniques_of
 from ..journeys import AGENT
 
-# From the most telling to the least. A command says the first of these that it matches.
+# What a technique says of the visitor, from the most to the least telling. Those left out say too little
+# on their own: the command stays in the chapter it is in.
 PHASES = {
-    "Impact": "impact",
-    "Persistence": "stay",
-    "Credential Access": "secrets",
-    "Lateral Movement": "move",
-    "Command and Control": "tools",
-    "Stealth": "hide",
-    "Defense Impairment": "hide",
-    "Privilege Escalation": "look",
-    "Execution": "run",
-    "Discovery": "look",
-    "Initial Access": "look",
+    "impact": ("T1485", "T1496.001"),
+    "stay": ("T1053.003", "T1098", "T1098.004", "T1136.001", "T1543.002"),
+    "secrets": ("T1003.008", "T1552.001", "T1552.004"),
+    "database": (),
+    "move": ("T1021.004", "T1046", "T1018", "T1572"),
+    "tools": ("T1105",),
+    "hide": ("T1070.003", "T1070.004", "T1685.006"),
+    "disarm": ("T1685", "T1686", "T1489"),
+    "run": ("T1059.004", "T1059.006"),
+    "test": ("T1497.001",),
+    "look": (
+        "T1016",
+        "T1033",
+        "T1049",
+        "T1057",
+        "T1082",
+        "T1083",
+        "T1087.001",
+        "T1518",
+        "T1548.003",
+    ),
 }
-ORDER = ("impact", "stay", "secrets", "database", "move", "tools", "hide", "run", "look")
-DATABASE = re.compile(r"(?:^|[\s;|&(/])(?:mysql|mysqldump|mariadb|psql|pg_dump|redis-cli|mongo|mongosh|sqlite3)\b")  # fmt: skip
-ELSEWHERE = re.compile(r"(?:^|[\s;|&(/])(?:ssh|scp|nc|ncat|telnet|ping|nmap)\s+\S")
+ORDER = tuple(PHASES)
+OF = {technique: phase for phase, found in PHASES.items() for technique in found}
+ELSEWHERE = re.compile(r"(?:^|[\s;|&(/])(?:ssh|scp|nc|ncat|telnet|ping|nmap)\s+(?!(?:-V|--version|--help)\b)\S")  # fmt: skip
+VERSION = re.compile(r"^\s*[\w./+-]{1,60}\s+(?:--version|-version|-V|-v|--help)\s*$")
 MAX_CHAPTERS = 14
 SHOWN = 4  # commands of a chapter, the others are counted
 
@@ -40,8 +52,10 @@ ENDS = {"rate limit": "cut", "session timeout": "time", "too many attempts": "tr
 
 def phase_of(line: str) -> str:
     """The most telling thing that a command does."""
-    found = {PHASES[TECHNIQUES[t][1]] for t in techniques_of(line)}
     head = line[:2000]
+    if VERSION.match(head):
+        return "look"
+    found = {OF[t] for t in techniques_of(line) if t in OF}
     if DATABASE.search(head):
         found.add("database")
     if ELSEWHERE.search(head):
@@ -99,7 +113,8 @@ def chapters(report: dict, runs: list[dict] = (), lures: list[dict] = ()) -> lis
 
     entry = next((a for a in auth if a["accepted"]), None)
     refused = sum(not a["accepted"] for a in auth)
-    out = [chapter("arrival.in" if entry else "arrival.out", start, count=refused, user=entry["username"] if entry else "")]  # fmt: skip
+    web = not auth and s["protocol"] == "http"  # a site has no login: opening it is coming in
+    out = [chapter("arrival.web" if web else "arrival.in" if entry else "arrival.out", start, count=refused, user=entry["username"] if entry else "")]  # fmt: skip
     current = None
     marks = [(c["ts"], 0, "command", c) for c in report["commands"]]
     marks += [(x["ts"], 1, "lure", x) for x in lures if x["action"] == "seen"]

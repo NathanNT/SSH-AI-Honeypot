@@ -6,15 +6,12 @@
 {{ m.visits_tabs(path, t) }}
 <div class="head">
   <div>
-    <h1>{% if r.auth and not s.username and told[0].key == 'arrival.out' %}{{ t('told.bruteforce') }}.{% else %}<strong>{{ t('told.' + who.kind) }}</strong>{% if s.username %}, {{ t('told.as') }} <code class="typed">{{ s.username | visible }}</code>{% endif %}. <strong>{{ t('told.' + r.intent) }}</strong>.{% endif %}</h1>
-    <p class="meta">{{ m.severity(r.severity, t) }}{% if not s.ended %}<span class="now" data-live-state>{{ t('story.still') }}</span>{% endif %}<span>{{ s.started | when }} UTC</span><span data-live-duration>{{ ((s.ended or now) - s.started) | duration }}</span><span>{{ s.ip | visible }}</span>{% if s.country %}<span>{{ m.place(s, t) }}</span>{% endif %}{% if s.demo %}<span>{{ t('demo') }}</span>{% endif %}</p>
+    <h1>{% if r.auth and not entered %}{{ t('told.bruteforce') }}.{% else %}<strong>{{ t('told.' + who.kind) }}</strong>{% if who.kind != 'unknown' %} ({{ num(who.probabilities[who.kind] * 100) }} %){% endif %}{% if s.username and entered %}, {{ t('told.as') }} <code class="typed">{{ s.username | visible }}</code>{% endif %}. <strong>{{ t('told.' + r.intent) }}</strong>.{% endif %}</h1>
+    <p class="meta">{{ m.severity(r.severity, t) }}{% if not s.ended %}<span class="now" data-live-state>{{ t('story.still') if entered else t('story.trying') }}</span>{% endif %}<span>{{ s.started | when }} UTC</span><span data-live-duration>{{ ((s.ended or now) - s.started) | duration }}</span><span>{{ s.ip | visible }}</span>{% if s.country %}<span>{{ m.place(s, t) }}</span>{% endif %}{% if s.demo %}<span>{{ t('demo') }}</span>{% endif %}</p>
   </div>
   <div class="actions">
     <a class="button" href="/sessions/{{ s.id }}/report.md">{{ t('session.md') }}</a>
     <a class="button" href="/sessions/{{ s.id }}/report.json">{{ t('session.json') }}</a>
-    <form method="post" action="/sessions/{{ s.id }}/delete" data-confirm="{{ t('confirm') }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">{{ t('data.erase.submit') }}</button>
-    </form>
   </div>
 </div>
 
@@ -35,15 +32,16 @@
 </ol>
 </section>
 <section class="beside">
-<h2>{{ t('story.terminal') }}{% if not s.ended %} <small class="now">{{ t('story.live') }}</small>{% endif %}</h2>
-{% if frames or not s.ended %}
+<h2>{{ t('story.terminal') }}{% if not s.ended and entered %} <small class="now" data-following>{{ t('story.live') }}</small>{% endif %}</h2>
+{% if frames or (not s.ended and entered) %}
 <div class="player" id="player" data-session="{{ s.id }}" data-play="{{ t('play') }}" data-pause="{{ t('pause') }}" data-loading="{{ t('loading') }}">
   <pre class="screen" tabindex="0" aria-label="{{ t('session.replay') }}">{{ t('loading') }}</pre>
   <div class="controls">
     {{ m.rhythm('', t('col.rhythm')) }}
     <input type="range" min="0" max="1000" value="1000" aria-label="{{ t('position') }}">
     <button type="button" data-toggle>{{ t('play') }}</button>
-    <span class="clock" aria-hidden="true">0:00</span>
+    <span class="clock" aria-hidden="true">0:00</span><span class="dim">{{ t('story.short') }}</span>
+    <button type="button" class="quiet" data-back hidden>{{ t('story.back') }}</button><button type="button" class="quiet narrow" data-return hidden>{{ t('story.return') }}</button>
     <label>{{ t('speed') }} <select data-speed><option value="1">1×</option><option value="2" selected>2×</option><option value="5">5×</option><option value="10">10×</option></select></label>
   </div>
 </div>
@@ -60,14 +58,18 @@
 {% for x in other.path.steps %}<li{% if x.id == s.id %} aria-current="true"{% endif %}>{% if x.id == s.id %}<strong>{{ m.sensor(x.sensor, t) }}</strong> <span class="dim">{{ t('else.here') }}</span>{% else %}<a href="/sessions/{{ x.id }}">{{ m.sensor(x.sensor, t) }}</a>{% endif %}<span class="dim">{{ x.ip | visible }}, {{ (x.started | when)[:16] }}{% for u in x.used %}, {{ t('lure.' + u.lure) }}{% endfor %}</span></li>{% endfor %}
 </ol>
 {% endif %}
-{% if other.same %}
+{% set same = other.same | rejectattr('id', 'in', (other.path.steps | map(attribute='id') | list) if other.path else []) | list %}
+{% if same %}
 <p class="soft">{{ t('else.same') }}</p>
-<ul class="trail">{% for x in other.same %}<li><a href="/sessions/{{ x.id }}">{{ (x.started | when)[:16] }}</a><span class="dim">{{ m.sensor(x.sensor, t) }}</span></li>{% endfor %}</ul>
-{% if other.count > other.same | length %}<p><a href="/sessions?q={{ s.ip | urlencode }}">{{ t('watch.rest.all') }} ({{ num(other.count) }})</a></p>{% endif %}
+<ul class="trail">{% for x in same %}<li><a href="/sessions/{{ x.id }}">{{ (x.started | when)[:16] }}</a><span class="dim">{{ m.sensor(x.sensor, t) }}</span></li>{% endfor %}</ul>
+{% if other.count > 6 %}<p><a href="/sessions?q={{ s.ip | urlencode }}">{{ t('watch.rest.all') }} ({{ num(other.count) }})</a></p>{% endif %}
 {% endif %}
 {% if campaign %}<p class="soft">{{ t('else.campaign') }} <a href="/campaigns/{{ campaign.id }}">{{ t('intent.' + campaign.intent) }}, {{ num(campaign.count) }} {{ t('journeys.visits') }}</a></p>{% endif %}
-{% if not other.path and not other.same and not campaign %}<p class="soft">{{ t('else.none') }}</p>{% endif %}
-<p class="soft">{{ t('session.kept', n=num(left)) }}</p>
+{% if not other.path and not same and not campaign %}<p class="soft">{{ t('else.none') }}</p>{% endif %}
+<div class="keep"><p class="soft">{{ t('session.kept', n=num(left)) }}</p>
+<form method="post" action="/sessions/{{ s.id }}/delete" data-confirm="{{ t('confirm.visit', ip=s.ip | visible, n=num(r.commands | length)) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">{{ t('session.erase') }}</button>
+</form></div>
 </section>
 <section>
 <h2>{{ t('actor.title') }}</h2>
@@ -77,7 +79,7 @@
 {% endfor %}
 </table>
 {% if who.clues %}<ul class="clues">
-{% for c in who.clues[:6] %}<li>{{ t('clue.' + c.key) }}{% if c.value %} ({{ c.value }}){% endif %} <span class="dim">{{ t('actor.points') | lower }} : {{ t('actor.' + c.for) }}</span></li>{% endfor %}
+{% for c in who.clues[:6] %}<li>{{ t('clue.' + c.key) }}{% if c.value %} ({{ c.value }}){% endif %} <span class="dim">{% for k, v in c.points.items() if v > 0 %}{{ t('actor.' + k) }} +{{ num(v, 1) }}{{ ', ' if not loop.last }}{% endfor %}</span></li>{% endfor %}
 </ul>{% else %}<p class="soft">{{ t('actor.none') }}</p>{% endif %}
 <p class="note">{{ t('actor.sub') }}</p>
 </section>

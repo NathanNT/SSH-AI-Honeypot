@@ -4,17 +4,7 @@
 {% block main %}
 {{ m.visits_tabs(path, t) }}
 <h1 class="sr">{{ t('nav.sessions') }}</h1>
-<div class="tools">
-<nav class="choices" aria-label="{{ t('filter.label') }}">
-{% for k, key in [('', 'filter.all'), ('worth', 'filter.worth'), ('live', 'filter.live'), ('shell', 'filter.shell')] %}<a href="{{ link(0, k) }}"{% if only == k %} aria-current="true"{% endif %}>{{ t(key) }}</a>{% endfor %}
-</nav>
-<form class="filter" action="/sessions">
-  <label class="sr" for="q">{{ t('filter.search') }}</label>
-  <input id="q" name="q" type="search" value="{{ search | visible }}" placeholder="{{ t('filter.search') }}" maxlength="200">
-  {% if only %}<input type="hidden" name="only" value="{{ only }}">{% endif %}
-  <button>{{ t('filter.submit') }}</button>
-</form>
-</div>
+{{ m.visit_filters(only, search, link, t) }}
 {% if rows %}
 <p class="note">{{ t('rhythm.sub') }}</p>
 <div class="scroll">{{ m.session_table(rows, t, num) }}</div>

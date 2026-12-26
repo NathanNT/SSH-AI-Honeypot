@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ t('watch.title') }}{% endblock %}
+{% block main %}
+{{ m.visits_tabs(path, t) }}
+<h1 class="sr">{{ t('watch.title') }}</h1>
+{{ m.visit_filters(only, search, link, t) }}
+<p class="note">{{ t('watch.sub') }}{% if watch.unread %}. {{ t('watch.unread', n=num(watch.unread)) }}{% endif %}</p>
+{% if watch.found %}{{ m.found_list(watch.found[:200], t, now) }}{% else %}<p class="empty">{{ t('watch.look.none') }}</p>{% endif %}
+{% endblock %}

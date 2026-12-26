@@ -139,7 +139,7 @@ class Dashboard:
             clock=i18n.clock,
             sentence=lambda text: text[:1].upper() + text[1:],
         )
-        self.env.globals["story_note"] = story_note
+        self.env.globals.update(story_note=story_note, bound_by=bound_by)
         self.land = (HERE / "world.txt").read_text(encoding="utf-8").split("\n")
         routes = [
             Route("/", self.overview),
@@ -192,11 +192,14 @@ class Dashboard:
             return found
 
     def known_campaigns(self) -> list[dict]:
-        """What was found last, at once. The home page never waits: a newer answer is worked out apart."""
-        made, found = self.known
-        if (not made or time.monotonic() - made > 60) and not self.grouping.locked():
-            threading.Thread(target=self.all_campaigns, daemon=True).start()
-        return found
+        """What was found last. A newer answer is worked out apart; only the very first is awaited, a little."""
+        made, _ = self.known
+        if not made or (time.monotonic() - made > 60 and not self.grouping.locked()):
+            worker = threading.Thread(target=self.all_campaigns, daemon=True)
+            worker.start()
+            if not made:
+                worker.join(3)
+        return self.known[1]
 
     def watch(self, fresh: bool = False) -> dict:
         """The last day, read session by session: kept for a few seconds."""
@@ -205,6 +208,7 @@ class Dashboard:
             if fresh or not made or time.monotonic() - made > 15:
                 groups = {s["id"]: c["id"] for c in self.known_campaigns() for s in c["sessions"]}
                 found = data.watch(self.store, groups, self.memory)
+                found["grouped"] = bool(self.known[0])
                 self.watched = (time.monotonic(), found)
             return found
 
@@ -223,6 +227,7 @@ class Dashboard:
             t=t,
             lang=lang,
             path=request.url.path,
+            here=request.url.path + (f"?{request.url.query}" if request.url.query else ""),
             part=part_of(request.url.path),
             theme=self.theme(request),
             health=data.health(self.store, self.settings) if login else [],
@@ -319,11 +324,12 @@ class Dashboard:
         rows = sorted(data.live(self.store), key=lambda s: (-s["score"], -s["started"]))
         for n, s in enumerate(rows):
             s["screen"] = data.tail(self.store, s) if n < LIVE_CARDS else []
-        count = data.inside(self.store)  # exact, even when the list below is cut
+        count, door = data.inside(self.store)  # exact, even when the list below is cut
+        waiting = "" if not door else t("watch.door.one") if door == 1 else t("watch.door.many", n=door)  # fmt: skip
         who = t("watch.nobody") if not count else t("watch.one") if count == 1 else t("watch.many", n=count)  # fmt: skip
         return {
             "who": who,
-            "count": count,
+            "door": waiting,
             "cards": rows[:LIVE_CARDS],
             "others": rows[LIVE_CARDS:][:20],
         }
@@ -338,8 +344,7 @@ class Dashboard:
         return self.page(request, "trends.html", activity=data.activity(self.store), places=places, spots=spots(places), commands=data.top_commands(self.store), land=self.land)  # fmt: skip
 
     def decoy(self, request: Request) -> Response:
-        sensors = self.store.rows("SELECT name,last_seen,received FROM sensors WHERE enabled=1 ORDER BY name")  # fmt: skip
-        return self.page(request, "decoy.html", figures=data.figures(self.store), sources=data.answer_sources(self.store), parts=data.parts(self.store), sensors=sensors)  # fmt: skip
+        return self.page(request, "decoy.html", figures=data.figures(self.store), sources=data.answer_sources(self.store), parts=data.parts(self.store), decoys=data.decoys(self.store))  # fmt: skip
 
     def session_list(self, request: Request) -> Response:
         search = request.query_params.get("q", "")[:200].strip()
@@ -347,8 +352,9 @@ class Dashboard:
         only = only if only in ("worth", "live", "shell") else ""
         raw = request.query_params.get("page", "0")
         page = int(raw) if raw.isascii() and raw.isdigit() and len(raw) < 6 else 0
-        ids = self.watch()["ids"] if only == "worth" else None
-        rows, more = data.sessions(self.store, search, only == "shell", page, ids=ids, live=only == "live")  # fmt: skip
+        if only == "worth":
+            return self.page(request, "worth.html", watch=self.watch(), only=only, search="", link=lambda _n, k: "/sessions?" + urlencode({"only": k} if k else {}))  # fmt: skip
+        rows, more = data.sessions(self.store, search, only == "shell", page, live=only == "live")  # fmt: skip
 
         def link(number: int = 0, choice: str | None = None) -> str:
             query = {"q": search, "only": only if choice is None else choice, "page": number or ""}
@@ -368,8 +374,9 @@ class Dashboard:
             return self.page(request, "message.html", 404, message=t("error.404"))
         s = report["session"]
         frames = self.store.one("SELECT COUNT(*) AS n FROM frames WHERE session_id=?", (sid,))["n"]
+        entered = any(a["accepted"] for a in report["auth"]) or bool(report["commands"]) or s["protocol"] == "http"  # fmt: skip
         left = self.settings.retention_days - int((time.time() - s["started"]) // 86400)
-        return self.page(request, "session.html", r=report, s=s, frames=frames, who=classify(self.store, sid), told=self.tell(sid, report), other=data.elsewhere(self.store, s), campaign=next((c for c in self.known_campaigns() if any(x["id"] == sid for x in c["sessions"])), None), left=max(0, left), decisions=data.decisions(self.store, sid), runs=data.director_runs(self.store, sid))  # fmt: skip
+        return self.page(request, "session.html", r=report, s=s, frames=frames, entered=entered, who=classify(self.store, sid), told=self.tell(sid, report), other=data.elsewhere(self.store, s), campaign=next((c for c in self.known_campaigns() if any(x["id"] == sid for x in c["sessions"])), None), left=max(0, left), decisions=data.decisions(self.store, sid), runs=data.director_runs(self.store, sid))  # fmt: skip
 
     def journeys(self, request: Request) -> Response:
         return self.page(request, "journeys.html", journeys=journeys(self.store)[:40])
@@ -377,22 +384,11 @@ class Dashboard:
     def campaigns(self, request: Request) -> Response:
         found = self.all_campaigns()
         now = time.time()
-        start = min((c["first"] for c in found), default=now - 86400) - 3600
+        start = min((c["first"] for c in found), default=now - 86400)
         span = max(now - start, 3600)
-        days = [
-            {"x": 250 + (d * 86400 - start) / span * 730, "label": time.strftime("%d/%m", time.gmtime(d * 86400))}
-            for d in range(int(start // 86400) + 1, int(now // 86400) + 1)
-        ]  # fmt: skip
-        step = max(1, len(days) // 10)
-        lanes = [
-            {
-                "id": c["id"],
-                "intent": c["intent"],
-                "points": sorted({round(250 + (s["started"] - start) / span * 730, 1) for s in c["sessions"]}),
-            }
-            for c in found[:15]
-        ]  # fmt: skip
-        return self.page(request, "campaigns.html", campaigns=found, lanes=lanes, days=days[::step])
+        for c in found[:15]:
+            c["strokes"] = story.rhythm([s["started"] - start for s in c["sessions"]], span)
+        return self.page(request, "campaigns.html", campaigns=found, start=start)
 
     def campaign(self, request: Request) -> Response:
         wanted = request.path_params["cid"]
@@ -455,10 +451,11 @@ class Dashboard:
         return RedirectResponse(f"/director/{run}" if re.fullmatch(r"[0-9a-f]{1,32}", run) else "/director", 303)  # fmt: skip
 
     def data_page(self, request: Request) -> Response:
+        old = self.store.one("SELECT COUNT(*) AS n FROM sessions WHERE started<?", (time.time() - self.settings.retention_days * 86400,))["n"]  # fmt: skip
         row = self.store.one("SELECT COUNT(*) AS n, MIN(started) AS oldest, COALESCE(SUM(demo),0) AS demo FROM sessions")  # fmt: skip
         done = request.query_params.get("done", "")
         sensors = self.store.rows("SELECT name,last_seen,received,rejected,enabled FROM sensors ORDER BY name")  # fmt: skip
-        return self.page(request, "data.html", sensors=sensors, row=row, done=int(done) if done.isascii() and done.isdigit() and len(done) < 9 else None)  # fmt: skip
+        return self.page(request, "data.html", sensors=sensors, row=row, old=old, done=int(done) if done.isascii() and done.isdigit() and len(done) < 9 else None)  # fmt: skip
 
     async def data_action(self, request: Request) -> Response:
         form = await self.form(request)
@@ -512,10 +509,11 @@ class Dashboard:
                 "level": t("severity." + s["severity"]),
                 "duration": i18n.duration(time.time() - s["started"]),
                 "rhythm": s["rhythm"],
+                "beats": f"{s['commands']} {t('col.commands')}",
                 "screen": [{k: visible(v) for k, v in x.items()} for x in s["screen"]],
             }
 
-        return JSONResponse({"who": live["who"], "count": live["count"], "rows": [brief(s) for s in live["cards"]], "others": [brief(s) for s in live["others"]]})  # fmt: skip
+        return JSONResponse({"who": live["who"], "door": live["door"], "look": len(self.watch()["found"]), "rows": [brief(s) for s in live["cards"]], "others": [brief(s) for s in live["others"]]})  # fmt: skip
 
     def api_story(self, request: Request) -> Response:
         """The story of a session in progress, for the page to add what is new."""
@@ -559,7 +557,7 @@ class Dashboard:
 def story_note(c: dict, t) -> str:
     """The small line under the title of a chapter."""
     n, out = c["count"], []
-    if c["key"] == "arrival.in":
+    if c["key"] == "arrival.in" and c["user"]:
         tries = t(f"story.tries.{n}") if n < 2 else t("story.tries.n", n=n)
         out.append(f"{tries}, {t('told.as')} {visible(c['user'] or '')[:60]}")
     elif c["key"] == "arrival.out" and n:
@@ -573,6 +571,13 @@ def story_note(c: dict, t) -> str:
     if c["link"]:
         out.append(t("story.backstage.see"))
     return ". ".join(out)
+
+
+def bound_by(c: dict) -> str:
+    """What holds a campaign together, to tell it from another with the same intent."""
+    if c["shared"] and c["shared"][0]["sessions"] > 1:
+        return defang(c["shared"][0]["value"])[:120]
+    return visible(story.telling([x["text"] for x in c["commands"]]))[:120]
 
 
 def spots(places: list[dict]) -> list[dict]:
@@ -606,6 +611,7 @@ def run(settings: Settings) -> None:
     check_exposure(settings)
     store = Store(settings)
     dashboard = Dashboard(settings, store)
+    dashboard.known_campaigns()  # so that the first page does not have to wait
     print(f"Dashboard on http://{settings.dash_host}:{settings.dash_port}/ (user: {settings.dash_user})")  # fmt: skip
     if dashboard.generated:
         print(f"One-time password for this run: {dashboard.generated}", flush=True)

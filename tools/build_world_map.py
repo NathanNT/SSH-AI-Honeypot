@@ -1,7 +1,7 @@
-"""Build the dashboard's land outline from Natural Earth data (public domain).
+"""Build the dashboard's map, drawn with characters, from Natural Earth data (public domain).
 
 npm pack world-atlas@2 && tar xzf world-atlas-*.tgz
-python tools/build_world_map.py package/land-110m.json ssh_ai_honeypot/dashboard/templates/_world.svg
+python tools/build_world_map.py package/land-110m.json ssh_ai_honeypot/dashboard/world.txt
 """
 
 import json
@@ -9,6 +9,24 @@ import sys
 from itertools import pairwise
 
 WIDTH, HEIGHT, TOP, BOTTOM = 1000, 420, 80.0, -58.0
+COLUMNS, ROWS, CELL = 104, 26, 413 / 26  # as many characters, and the height of one
+SAMPLES = 5  # by side, in each cell: land when more than a third of them are on it
+
+
+def draw(rings: list[list[tuple[float, float]]]) -> list[str]:
+    """One character per cell, by counting how many borders lie to the left of each sample."""
+    lines = []
+    for row in range(ROWS):
+        hits = [0] * COLUMNS
+        for k in range(SAMPLES):
+            y = (row + (k + 0.5) / SAMPLES) * CELL
+            borders = sorted(a + (y - b) * (c - a) / (d - b) for ring in rings for (a, b), (c, d) in pairwise([*ring, ring[0]]) if (b > y) != (d > y))  # fmt: skip
+            for column in range(COLUMNS):
+                for j in range(SAMPLES):
+                    x = (column + (j + 0.5) / SAMPLES) * WIDTH / COLUMNS
+                    hits[column] += sum(b < x for b in borders) % 2
+        lines.append("".join("•" if h * 3 > SAMPLES**2 else " " for h in hits).rstrip())
+    return lines
 
 
 def main(source: str, target: str) -> None:
@@ -24,7 +42,7 @@ def main(source: str, target: str) -> None:
             x, y = x + dx, y + dy
             points.append((x * sx + tx, y * sy + ty))
         arcs.append(points)
-    paths = []
+    rings = []
     for geometry in topology["objects"]["land"]["geometries"]:
         polygons = geometry["arcs"] if geometry["type"] == "MultiPolygon" else [geometry["arcs"]]
         for polygon in polygons:
@@ -54,9 +72,9 @@ def main(source: str, target: str) -> None:
                         if not flat or (x, y) != flat[-1]:
                             flat.append((x, y))
                     if len(flat) > 4:
-                        paths.append("M" + "L".join(f"{x:g} {y:g}" for x, y in flat) + "Z")
+                        rings.append(flat)
     with open(target, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(f'<path class="land" d="{"".join(paths)}"/>\n')
+        handle.write("\n".join(draw(rings)))
 
 
 if __name__ == "__main__":

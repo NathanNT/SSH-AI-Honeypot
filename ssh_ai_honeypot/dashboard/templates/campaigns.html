@@ -8,16 +8,10 @@
 {% if campaigns %}
 <section>
 <h2>{{ t('campaigns.timeline') }}</h2>
-<div class="scroll">
-<svg class="lanes" viewBox="0 0 1000 {{ lanes | length * 26 + 30 }}" role="img" aria-label="{{ t('campaigns.timeline') }}">
-{% for d in days %}<line x1="{{ d.x }}" x2="{{ d.x }}" y1="0" y2="{{ lanes | length * 26 + 6 }}"/><text x="{{ d.x }}" y="{{ lanes | length * 26 + 24 }}" text-anchor="middle">{{ d.label }}</text>{% endfor %}
-{% for l in lanes %}
-<a href="/campaigns/{{ l.id }}"><text class="name" x="0" y="{{ loop.index0 * 26 + 18 }}">{{ t('intent.' + l.intent) | truncate(29, true, '…') }}</text></a>
-{% set y = loop.index0 * 26 + 14 %}
-{% for x in l.points %}<circle cx="{{ x }}" cy="{{ y }}" r="5"/>{% endfor %}
-{% endfor %}
-</svg>
-</div>
+<ol class="lanes">
+{% for c in campaigns[:15] %}<li><a href="/campaigns/{{ c.id }}">{{ t('intent.' + c.intent) }} <code class="typed">{{ bound_by(c) }}</code></a>{{ m.rhythm(c.strokes, num(c.count) ~ ' ' ~ t('journeys.visits')) }}</li>{% endfor %}
+<li aria-hidden="true"><span></span><span class="ends dim"><span>{{ (start | when)[:10] }}</span><span>{{ (now | when)[:10] }}</span></span></li>
+</ol>
 </section>
 <section>
 <div class="scroll"><table class="rows stack">
@@ -25,7 +19,7 @@
 <tbody>
 {% for c in campaigns %}
 <tr>
-  <td class="main-cell"><a href="/campaigns/{{ c.id }}">{{ t('intent.' + c.intent) }}</a><br><span class="dim">{{ c.id }}</span></td>
+  <td class="main-cell"><a href="/campaigns/{{ c.id }}">{{ t('intent.' + c.intent) }}</a><br><code class="typed quote">{{ bound_by(c) }}</code></td>
   <td class="n" data-label="{{ t('col.sessions') }}">{{ num(c.count) }}</td>
   <td class="n" data-label="{{ t('col.addresses') }}">{{ num(c.addresses) }}</td>
   <td data-label="{{ t('col.sensor') }}">{% for x in c.sensors %}{{ m.sensor(x, t) }}{{ ', ' if not loop.last }}{% endfor %}</td>

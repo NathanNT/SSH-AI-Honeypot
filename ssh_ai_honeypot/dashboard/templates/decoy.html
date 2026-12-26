@@ -26,8 +26,7 @@
 <div class="told">
 <section>
 <h2>{{ t('sensors.title') }}</h2>
-{% if sensors %}<table class="key">{% for x in sensors %}<tr><th scope="row">{{ x.name }}</th><td class="n">{{ t('ago', d=(now - x.last_seen) | duration) if x.last_seen else t('decoy.never') }}</td></tr>{% endfor %}</table>
-{% else %}<p class="soft">{{ t('decoy.nosensor') }}</p>{% endif %}
+<table class="key">{% for x in decoys %}<tr><th scope="row">{{ m.sensor(x.name, t) }}{% if x.stray %} <span class="dim">{{ t('decoy.stray') }}</span>{% endif %}</th><td class="n">{{ t('decoy.lastsign', d=(now - x.last) | duration) if x.last else t('decoy.never') }}</td></tr>{% else %}<tr><th scope="row">{{ t('sensor.local') }}</th><td class="n">{{ t('decoy.never') }}</td></tr>{% endfor %}</table>
 </section>
 <section>
 <h2>{{ t('decoy.parts') }}</h2>

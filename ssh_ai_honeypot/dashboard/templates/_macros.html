@@ -17,6 +17,34 @@
 
 {% macro meter(value) %}<svg class="meter" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="4"/><rect width="{{ [value, 100] | min }}" height="4"/></svg>{% endmacro %}
 
+{% macro found_list(rows, t, now) %}
+<ul class="found">
+{% for s in rows %}
+<li>
+  <span class="dim">{{ t('ago', d=(now - s.started) | duration) }}<br>{{ s.ip | visible }}</span>
+  <div><a href="/sessions/{{ s.id }}">{{ t('intent.' + s.intent) }}</a>
+    <p class="dim">{% set why = s.reasons | reject('in', ['high', 'medium']) | list %}{% if why %}{% for r in why %}{{ t('why.' + r) | sentence if loop.first else t('why.' + r) }}{{ ', ' if not loop.last }}{% endfor %}{% else %}{{ t('told.' + s.actor) }}{% endif %}{% if s.sensor != 'local' %}, {{ s.sensor | visible }}{% endif %}{% if s.alike %}, <a href="/campaigns/{{ s.campaign }}">{{ t('watch.alike.one') if s.alike == 1 else t('watch.alike.many', n=s.alike) }}</a>{% endif %}</p></div>
+  <code class="typed quote">{{ s.telling | visible }}</code>
+  {{ severity(s.severity, t) }}
+</li>
+{% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro visit_filters(only, search, link, t) %}
+<div class="tools">
+<nav class="choices" aria-label="{{ t('filter.label') }}">
+{% for k, key in [('', 'filter.all'), ('worth', 'filter.worth'), ('live', 'filter.live'), ('shell', 'filter.shell')] %}<a href="{{ link(0, k) }}"{% if only == k %} aria-current="true"{% endif %}>{{ t(key) }}</a>{% endfor %}
+</nav>
+<form class="filter" action="/sessions">
+  <label class="sr" for="q">{{ t('filter.search') }}</label>
+  <input id="q" name="q" type="search" value="{{ search | visible }}" placeholder="{{ t('filter.search') }}" maxlength="200">
+  {% if only in ('live', 'shell') %}<input type="hidden" name="only" value="{{ only }}">{% endif %}
+  <button>{{ t('filter.submit') }}</button>
+</form>
+</div>
+{% endmacro %}
+
 {% macro session_table(rows, t, num) %}
 <table class="rows stack visits">
 <thead><tr><th>{{ t('col.time') }}</th><th>{{ t('col.intent') }}</th><th>{{ t('col.actor') }}</th><th>{{ t('col.rhythm') }}</th><th class="n">{{ t('col.commands') }}</th><th>{{ t('col.address') }}</th><th>{{ t('col.sensor') }}</th><th>{{ t('col.severity') }}</th></tr></thead>

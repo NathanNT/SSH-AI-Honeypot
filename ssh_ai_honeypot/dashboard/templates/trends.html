@@ -7,7 +7,7 @@
 <section>
 <h2>{{ t('activity.title') }}</h2>
 <ol class="hours">
-{% for h in activity %}<li><span class="n">{{ num(h.n) if h.n }}</span><svg viewBox="0 0 10 100" preserveAspectRatio="none" aria-hidden="true"><rect y="{{ 100 - h.share * 100 }}" width="10" height="{{ h.share * 100 }}"/></svg><span class="dim">{{ h.hour[:2] }}</span></li>{% endfor %}
+{% for h in activity %}<li{% if h.share == 1 %} class="peak"{% endif %}><span class="n">{{ num(h.n) if h.n }}</span><svg viewBox="0 0 10 100" preserveAspectRatio="none" aria-hidden="true"><rect y="{{ 100 - h.share * 100 }}" width="10" height="{{ h.share * 100 }}"/></svg><span class="dim">{{ h.hour[:2] }}</span></li>{% endfor %}
 </ol>
 </section>
 <section>

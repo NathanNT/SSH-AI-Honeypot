@@ -3,14 +3,17 @@
 {% block title %}{{ t('nav.watch') }}{% endblock %}
 {% set count = watch.found | length %}
 {% block main %}
-<h1 class="lead"><strong class="typed" data-live-who aria-live="polite">{{ live.who }}</strong> {{ t('watch.inside') }}
+<h1 class="lead"><strong data-live-who aria-live="polite">{{ live.who }}</strong> {{ t('watch.inside') }}
 {% if not count %}{{ t('watch.look.none') }}{% else %}<strong>{{ t('watch.look.one') if count == 1 else t('watch.look.many', n=count) }}</strong> {{ t('watch.look.end') }}{% endif %}</h1>
+<p class="soft under" data-live-door{% if not live.door %} hidden{% endif %}>{{ live.door }}</p>
+{% if watch.unread %}<p class="soft under">{{ t('watch.unread', n=num(watch.unread)) }}</p>{% endif %}
+{% if not watch.grouped and count %}<p class="soft under">{{ t('watch.ungrouped') }}</p>{% endif %}
 
-<section id="live"{% if not live.cards %} hidden{% endif %}>
+<section id="live" data-look="{{ count }}"{% if not live.cards %} hidden{% endif %}>
 <h2>{{ t('watch.now') }} <small>{{ t('watch.now.sub') }}</small></h2>
 <ul class="cards" data-live-cards>
 {% for s in live.cards %}
-<li class="card">
+<li class="card" data-id="{{ s.id }}">
   <div class="card-head"><div><a href="/sessions/{{ s.id }}">{{ t('intent.' + s.intent) }}</a><p class="dim">{{ t('actor.' + s.actor) }}, {{ s.ip | visible }}{% if s.country %}, {{ s.country | visible }}{% endif %}</p></div><span>{{ s.length | duration }}</span></div>
   <pre class="screen small" aria-hidden="true">{% for x in s.screen %}<span class="ask">$ </span><span class="typed">{{ x.line | visible }}</span>
 {% if x.output %}{{ x.output | visible }}
@@ -22,26 +25,17 @@
 <p class="others" data-live-others{% if not live.others %} hidden{% endif %}><span class="dim">{{ t('watch.others') }}</span> {% for s in live.others %}<a href="/sessions/{{ s.id }}">{{ s.ip | visible }}</a> {% endfor %}<a class="all" href="/sessions?only=live">{{ t('watch.everyone') }}</a></p>
 </section>
 
+<p class="notice" data-changed hidden>{{ t('watch.changed') }} <a href="/">{{ t('watch.refresh') }}</a></p>
 {% if count %}
 <section>
 <h2>{{ t('watch.title') }} <small>{{ t('watch.sub') }}</small></h2>
-<ul class="found">
-{% for s in watch.found[:found] %}
-<li>
-  <span class="dim">{{ t('ago', d=(now - s.started) | duration) }}</span>
-  <div><a href="/sessions/{{ s.id }}">{{ t('intent.' + s.intent) }}</a>
-    <p class="dim">{% set why = s.reasons | reject('in', ['high', 'medium']) | list %}{% if why %}{% for r in why %}{{ t('why.' + r) | sentence if loop.first else t('why.' + r) }}{{ ', ' if not loop.last }}{% endfor %}{% else %}{{ t('actor.' + s.actor) }}{% endif %}{% if s.alike %}, <a href="/campaigns/{{ s.campaign }}">{{ t('watch.alike.one') if s.alike == 1 else t('watch.alike.many', n=s.alike) }}</a>{% endif %}</p></div>
-  <code class="typed quote">{{ s.telling | visible }}</code>
-  {{ m.severity(s.severity, t) }}
-</li>
-{% endfor %}
-</ul>
+{{ m.found_list(watch.found[:found], t, now) }}
 {% if count > found %}<p><a href="/sessions?only=worth">{{ t('watch.all') }}</a></p>{% endif %}
 </section>
 {% endif %}
 
 <section>
 <h2>{{ t('watch.rest') }}</h2>
-<p class="soft">{% if watch.rest %}{{ t('watch.rest.some', n=num(watch.rest), m=num(watch.silent)) }} {% endif %}{% if watch.unread %}{{ t('watch.unread', n=num(watch.unread)) }} {% endif %}{% if watch.last and not live.cards %}{{ t('watch.last') }} {{ (now - watch.last) | duration }}. {% endif %}<a href="/sessions">{{ t('watch.rest.all') }}</a></p>
+<p class="soft">{% if watch.rest %}{{ t('watch.rest.some', n=num(watch.rest), m=num(watch.silent)) }} {% endif %}{% if watch.last and not live.cards %}{{ t('watch.last') }} {{ (now - watch.last) | duration }}. {% endif %}<a href="/sessions">{{ t('watch.rest.all') }}</a></p>
 </section>
 {% endblock %}

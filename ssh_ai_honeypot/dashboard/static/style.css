@@ -1,5 +1,5 @@
 /* One rule carries the design: amber is the hand of the visitor, whatever they typed. The decoy
-   answers in grey. Nothing else is coloured, except what is serious. */
+   answers in grey. Amber also marks what is selected; red, what is serious. Nothing else is coloured. */
 @font-face { font-family: "Plex Mono"; font-weight: 400; font-display: swap; src: url("/static/fonts/plex-mono-400.woff2") format("woff2"); }
 @font-face { font-family: "Plex Mono"; font-weight: 500; font-display: swap; src: url("/static/fonts/plex-mono-500.woff2") format("woff2"); }
 :root {
@@ -25,11 +25,11 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { background: var(--page); }
+html { background: var(--page); scroll-padding: 24px; }
 body { display: flex; flex-direction: column; min-height: 100vh; margin: 0; background: var(--page); color: var(--ink); font: 14px/20px "Plex Mono", ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace; }
 a { color: inherit; text-decoration-color: var(--edge); text-underline-offset: 4px; }
 a:hover { text-decoration-color: currentColor; }
-:focus-visible { outline: 2px solid var(--typed); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .sr, .skip:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip:focus { position: absolute; z-index: 3; padding: var(--s3) var(--s4); background: var(--raised); }
 strong { font-weight: 500; }
@@ -39,7 +39,7 @@ code, pre { font: inherit; }
 /* frame */
 .top { display: flex; align-items: center; gap: var(--s6); padding: 0 var(--s6); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 500; text-decoration: none; white-space: nowrap; }
-.brand svg { width: 18px; fill: none; stroke: var(--typed); stroke-width: 1.5; }
+.brand svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .menu { display: flex; gap: var(--s5); }
 .menu a { display: flex; align-items: center; justify-content: center; height: 56px; padding: 2px var(--s1) 0; border-bottom: 2px solid transparent; color: var(--soft); text-decoration: none; }
 .menu a:hover { color: var(--ink); }
@@ -66,11 +66,17 @@ h4 { margin: var(--s4) 0 var(--s1); font-weight: 400; }
 section { margin-top: var(--s6); min-width: 0; }
 .typed, .evidence, h1 strong.typed { color: var(--typed); }
 .typed, .evidence { overflow-wrap: anywhere; white-space: pre-wrap; }
+[data-theme="light"] .typed, [data-theme="light"] .evidence { font-weight: 500; }  /* hue alone is too little on paper */
+@media (prefers-color-scheme: light) { [data-theme="auto"] .typed, [data-theme="auto"] .evidence { font-weight: 500; } }
 .soft { color: var(--soft); }
 .dim, .note { color: var(--dim); }
 .note { margin-bottom: var(--s4); max-width: 75ch; font-size: 13px; }
 .intro { max-width: 62ch; font-size: 16px; line-height: 26px; color: var(--soft); }
-.now, h2 small.now { color: var(--typed); }
+.now, h2 small.now { color: var(--ink); white-space: nowrap; }
+.now::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 4px; background: currentColor; }
+.under { margin-top: var(--s3); max-width: 75ch; }
+.keep { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s4); margin-top: var(--s5); }
+.keep p { flex: 1 1 260px; }
 .empty { padding: var(--s5) 0; border-top: 1px solid var(--line); color: var(--soft); }
 .notice { margin: var(--s4) 0; padding: var(--s3) var(--s4); background: var(--raised); border-radius: 4px; }
 .steps { margin: var(--s6) 0 0; padding: 0 0 0 3ch; font-size: 16px; line-height: 32px; color: var(--soft); }
@@ -115,6 +121,7 @@ section { margin-top: var(--s6); min-width: 0; }
 .found { margin: 0; padding: 0; list-style: none; border-bottom: 1px solid var(--line); }
 .found li { display: grid; grid-template-columns: 17ch minmax(0, 5fr) minmax(0, 6fr) 11ch; gap: var(--s1) var(--s5); align-items: center; padding: var(--s4) 0; border-top: 1px solid var(--line); }
 .found a { font-weight: 500; }
+.found div > a, .card-head a, .visits .main-cell a, .others a, .health { display: inline-block; padding: 2px 0; }
 .found p, .found p a { font-size: 13px; font-weight: 400; }
 .quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-size: 13px; }
 .found + p { margin-top: var(--s4); }
@@ -133,7 +140,9 @@ section { margin-top: var(--s6); min-width: 0; }
 .controls .rhythm { flex: 1 0 100%; height: 24px; }
 .controls input { flex: 1 0 100%; height: 24px; margin: 0; padding: 0; border: 0; accent-color: var(--typed); }
 .controls button { min-width: 88px; background: var(--ink); border-color: var(--ink); color: var(--page); font-weight: 500; }
+.controls button.quiet { background: none; border-color: var(--line); color: var(--ink); font-weight: 400; }
 .controls label { margin-left: auto; color: var(--dim); }
+.narrow { display: none; }
 .clock { color: var(--soft); }
 .beside { position: sticky; top: 0; align-self: start; }
 .story { margin: 0; padding: 0; list-style: none; }
@@ -212,11 +221,12 @@ table { border-collapse: collapse; }
 .map text { fill: var(--land); font-size: 16.66px; }
 .map .under { fill: var(--page); }
 .map .spot { fill: var(--ink); font-size: 23px; font-weight: 500; }
-.lanes { display: block; width: 100%; min-width: 720px; height: auto; }
-.lanes line { stroke: var(--line); }
-.lanes text { fill: var(--dim); font-size: 13px; }
-.lanes .name { fill: var(--ink); }
-.lanes circle { fill: var(--fill); stroke: var(--page); stroke-width: 1.5; }
+.lanes { margin: 0; padding: 0; list-style: none; }
+.lanes li { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--s1) var(--s5); align-items: center; padding: 6px 0; }
+.lanes a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lanes .typed { white-space: nowrap; font-size: 13px; }
+.lanes .beat { stroke: var(--soft); }
+.ends { display: flex; justify-content: space-between; font-size: 13px; }
 
 /* evidence, director */
 .fold { border-top: 1px solid var(--line); }
@@ -256,6 +266,9 @@ input::placeholder { color: var(--dim); opacity: 1; }
 .problem { margin-bottom: var(--s4); color: var(--alarm); }
 
 @media (max-width: 1000px) {
+  .top { gap: var(--s5); padding: 0 var(--s5); }
+  .menu { gap: var(--s4); }
+  .narrow:not([hidden]) { display: inline-flex; }
   .told, .where { grid-template-columns: minmax(0, 1fr); }
   .beside { position: static; }
   .player .screen { height: 340px; }
@@ -288,6 +301,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
   .visits td:nth-child(5), .visits td:nth-child(7), .visits .none { display: none; }
 }
 @media (max-width: 760px) {
+  html { scroll-padding: 16px 0 80px; }
   body { padding-bottom: 57px; }
   .top { height: 56px; padding: 0 var(--s4); }
   .menu { position: fixed; z-index: 2; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; background: var(--deep); border-top: 1px solid var(--line); font-size: 13px; }
@@ -314,8 +328,18 @@ input::placeholder { color: var(--dim); opacity: 1; }
   .hours { gap: 2px; }
   .hours li:not(:nth-child(4n + 1)) > .dim { visibility: hidden; }
   .hours svg { height: 110px; }
+  .hours li:not(.peak) > .n { visibility: hidden; }
+  .map .spot, .map .under { display: none; }  /* the list below gives them */
+  .lanes li { grid-template-columns: minmax(0, 1fr); }
+  .tabs, .choices { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); padding-right: 28px; }
   .bars th { width: 58%; }
   .bars.wide th, .bars.wide .n { width: 36%; white-space: normal; }
+}
+@media (max-width: 760px) and (max-height: 500px) {  /* zoomed in: the menu must not cover what is read */
+  body { padding-bottom: 0; }
+  .menu { position: static; order: 3; }
+  .top { flex-wrap: wrap; height: auto; padding: var(--s3) var(--s4) 0; }
+  .menu { width: 100%; }
 }
 @media (prefers-reduced-motion: no-preference) {
   a, button, .button, .stop { transition: color var(--ease), background-color var(--ease), border-color var(--ease); }

@@ -5,53 +5,77 @@ ssh-ai-honeypot demo          # facultatif : sessions inventées
 ssh-ai-honeypot dashboard     # http://127.0.0.1:8787
 ```
 
-## Pages
+## Quatre entrées
 
-| Page | Contenu |
+Chacune répond à une question.
+
+| Entrée | Question | Contenu |
+|---|---|---|
+| Veille | Quelqu'un est-il là ? Que faut-il regarder ? | les visiteurs présents, avec la fin de leur écran ; les visites des dernières 24 heures qui sortent de l'ordinaire, et pourquoi |
+| Visites | Qui était-ce, et que voulait-il ? | toutes les visites, avec leur rythme ; les passages d'un leurre à l'autre ; les campagnes |
+| Tendances | Que voit-on revenir ? | activité, provenance, commandes, identifiants essayés, comparaison de modèles |
+| Leurre | Le leurre va-t-il bien ? | points à voir, dépense, réponses IA, passages en VM, [coulisses](director.md), données et effacement |
+
+Une règle vaut partout : **en ambre, ce que le visiteur a tapé ; en gris, ce que le leurre a répondu.** Le seul autre
+usage de l'ambre signale la page ou l'élément choisi.
+
+## Ce qui mérite un regard
+
+La veille choisit par des règles fixes, sans modèle. Une visite y apparaît dès 2 points :
+
+| Signe | Points |
 |---|---|
-| Vue d'ensemble | sessions en cours, activité sur 24 heures, qui a répondu aux commandes, carte, commandes les plus tapées |
-| Sessions | recherche par adresse, compte ou commande |
-| Une session | relecture, techniques, indicateurs, commandes et leur sortie, connexions tentées, décisions de VM, export |
-| Parcours | visiteurs suivis d'un leurre à l'autre |
-| Campagnes | groupes de sessions semblables, chronologie, exports |
-| Identifiants | mots de passe, comptes et couples les plus essayés |
-| Réponses IA | latence (p50, p95), jetons et coût par modèle, plafonds, derniers échecs |
-| Comparaison | groupes de modèles comparés sur de vrais visiteurs |
-| Passages en VM | chaque décision et son motif |
-| Coulisses | ce que [le directeur](director.md) a préparé, ses actions, les contrôles, retrait d'une version |
-| Données | capteurs, conservation, effacement d'une adresse, suppression de la démonstration |
+| gravité élevée, compte piège utilisé, décor préparé pour elle, consigne pour agents IA suivie | 3 |
+| gravité moyenne, probablement un agent IA | 2 |
+| probablement une personne, plus de dix minutes | 1 |
 
-Une session en cours est suivie en direct. La relecture raccourcit les pauses de plus de deux secondes.
-Le bouton de langue passe du français à l'anglais.
+Les visites d'une même campagne comptent pour une. Une visite absente de cette liste reste dans *Visites* : une attaque
+discrète peut y échapper. Au-delà de 1 000 visites avec commandes en un jour, les plus anciennes ne sont pas examinées, et
+la page le dit.
 
-Les pages *Parcours*, *Campagnes* et *Comparaison*, ainsi que l'estimation « Qui est-ce ? », sont expliquées
-dans [attaquants et comparaisons](attackers.md).
+## Le récit d'une session
+
+La page d'une session raconte la visite : l'arrivée, ce que le visiteur a fait dans l'ordre, ce que le directeur a préparé
+pour lui, puis son départ. Choisissez une commande : l'écran revient à ce moment. Une session en cours s'allonge toute seule.
+
+Les titres du récit viennent de la commande la plus parlante de chaque étape. Ils décrivent ce qu'elle cherche à faire, pas
+si elle a réussi. Les pièces, dessous, donnent chaque commande avec sa sortie.
+
+La relecture raccourcit les pauses de plus de deux secondes. *D'un leurre à l'autre*, *Campagnes*, *Comparaison* et
+l'estimation « Qui est-ce ? » sont expliqués dans [attaquants et comparaisons](attackers.md).
+
+En bas de chaque page : thème sombre, clair ou celui du système, et français ou anglais.
 
 ## Écrans
 
 Captures réelles du tableau de bord, rempli de données de démonstration : les visiteurs sont inventés, et
 les chiffres des modèles aussi.
 
-![Parcours : données de démonstration](../images/journeys-desktop.jpg)
+![La veille : données de démonstration](../images/overview-desktop.jpg)
 
-![Une campagne : données de démonstration](../images/campaign-desktop.jpg)
+![Une session : données de démonstration](../images/session-desktop.jpg)
 
 | Page | Ordinateur | Téléphone |
 |---|---|---|
-| Vue d'ensemble | [ordinateur](../images/overview-desktop.jpg) | [téléphone](../images/overview-mobile.jpg) |
-| Sessions | [ordinateur](../images/sessions-desktop.jpg) | [téléphone](../images/sessions-mobile.jpg) |
+| Veille | [ordinateur](../images/overview-desktop.jpg) | [téléphone](../images/overview-mobile.jpg) |
+| Toutes les visites | [ordinateur](../images/sessions-desktop.jpg) | [téléphone](../images/sessions-mobile.jpg) |
 | Une session | [ordinateur](../images/session-desktop.jpg) | [téléphone](../images/session-mobile.jpg) |
-| Parcours | [ordinateur](../images/journeys-desktop.jpg) | [téléphone](../images/journeys-mobile.jpg) |
+| Une session en cours | [ordinateur](../images/live-desktop.jpg) | [téléphone](../images/live-mobile.jpg) |
+| D'un leurre à l'autre | [ordinateur](../images/journeys-desktop.jpg) | [téléphone](../images/journeys-mobile.jpg) |
 | Campagnes | [ordinateur](../images/campaigns-desktop.jpg) | [téléphone](../images/campaigns-mobile.jpg) |
 | Une campagne | [ordinateur](../images/campaign-desktop.jpg) | [téléphone](../images/campaign-mobile.jpg) |
+| Tendances | [ordinateur](../images/trends-desktop.jpg) | [téléphone](../images/trends-mobile.jpg) |
 | Identifiants | [ordinateur](../images/credentials-desktop.jpg) | [téléphone](../images/credentials-mobile.jpg) |
-| Réponses IA | [ordinateur](../images/answers-desktop.jpg) | [téléphone](../images/answers-mobile.jpg) |
 | Comparaison | [ordinateur](../images/comparison-desktop.jpg) | [téléphone](../images/comparison-mobile.jpg) |
+| État du leurre | [ordinateur](../images/decoy-desktop.jpg) | [téléphone](../images/decoy-mobile.jpg) |
+| Réponses IA | [ordinateur](../images/answers-desktop.jpg) | [téléphone](../images/answers-mobile.jpg) |
 | Passages en VM | [ordinateur](../images/vm-desktop.jpg) | [téléphone](../images/vm-mobile.jpg) |
 | Coulisses | [ordinateur](../images/director-desktop.jpg) | [téléphone](../images/director-mobile.jpg) |
 | Une préparation | [ordinateur](../images/preparation-desktop.jpg) | [téléphone](../images/preparation-mobile.jpg) |
 | Une version arrêtée | [ordinateur](../images/stopped-desktop.jpg) | [téléphone](../images/stopped-mobile.jpg) |
 | Données | [ordinateur](../images/data-desktop.jpg) | [téléphone](../images/data-mobile.jpg) |
+
+Thème clair : [veille](../images/overview-light.jpg), [une session](../images/session-light.jpg).
 
 ## Rapport de session
 

@@ -1,5 +1,6 @@
 """Access control, stored XSS, terminal escapes, reports, retention."""
 
+import html
 import json
 import re
 import time
@@ -179,8 +180,8 @@ class Tags(HTMLParser):
         self.found.append((tag, dict(attrs)))
 
 
-def assert_inert(html: str):
-    tags = Tags(html).found
+def assert_inert(page: str):
+    tags = Tags(page).found
     assert {t for t, _ in tags} <= KNOWN_TAGS, {t for t, _ in tags} - KNOWN_TAGS
     for tag, attrs in tags:
         assert not [a for a in attrs if a.startswith("on") or a in ("style", "srcdoc")], attrs
@@ -191,8 +192,8 @@ def assert_inert(html: str):
             assert not attrs.get(name, "/").startswith("//")
         if tag == "script":
             assert attrs == {"src": "/static/app.js", "defer": None}
-    assert "51317" not in html  # no template injection
-    assert not re.search("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202e]", html)
+    assert "51317" not in page  # no template injection
+    assert not re.search("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202e]", page)
 
 
 @pytest.mark.parametrize("ended", [True, False])
@@ -285,6 +286,12 @@ def report_for(store, *lines, events=()):
         (["rm -rf /"], "destruction", {"T1485", "T1070.004"}),
         (["cat /etc/shadow"], "credentials", {"T1003.008"}),
         (["history -c", "rm -rf /var/log/auth.log"], "takeover", {"T1070.003", "T1685.006"}),
+        (["crontab -l", "cat /etc/crontab", "ls -la /etc/cron* 2>/dev/null"], "recon", {"T1083"}),
+        (["(crontab -l 2>/dev/null; echo '* * * * * x') | crontab -"], "persistence", {"T1053.003"}),
+        (["echo '* * * * * root x' >> /etc/cron.d/x"], "persistence", {"T1053.003"}),
+        (["cp /tmp/x /etc/cron.hourly/x"], "persistence", {"T1053.003"}),
+        (["cat /srv/.env", "mysqldump -h db01 shop"], "database", {"T1552.001"}),
+        (["mysql -e 'select * from users'"], "database", set()),
         (["/bin/busybox ECCHI"], "recon", {"T1497.001"}),
         ([], "access", {"T1078.003"}),
     ],
@@ -419,9 +426,13 @@ def test_home_says_who_is_there_and_what_to_look_at(signed, store, settings):
     page, live = signed.get("/").text, json.loads(signed.get("/api/live").text)
     assert live["rows"] and live["who"] in page and page.count('class="card"') == len(live["rows"])
     assert all(r["screen"] and r["rhythm"].startswith("M") for r in live["rows"])
-    ids = signed.dashboard.watch()["ids"]
-    found = signed.get("/sessions?only=worth").text
-    assert ids and all(f"/sessions/{sid}" in found for sid in ids[:40])
+    found = [s["id"] for s in signed.dashboard.watch()["found"]]
+    listed = signed.get("/sessions?only=worth").text
+    assert found and listed.count("<li>") == len(
+        found
+    )  # the same list as the figure of the home page
+    assert [listed.index(f"/sessions/{sid}") for sid in found] == sorted(listed.index(f"/sessions/{sid}") for sid in found)  # fmt: skip
+    assert f"<strong>{len(found)} visites</strong>" in page
     assert signed.get("/sessions?only=live").text.count("data-label") // 7 == live["rows"].__len__()
 
 
@@ -431,6 +442,38 @@ def test_a_crowd_does_not_fill_the_home_page(signed, store):
     page, live = signed.get("/").text, signed.get("/api/live").json()
     assert live["who"] == "60 visiteurs" and len(live["rows"]) == 4 and len(live["others"]) == 20
     assert page.count('class="card"') == 4
+
+
+def test_people_at_the_door_are_not_inside(signed, store):
+    poison(store, "in", text="id", ended=False)
+    for i in range(3):
+        store.open_session(f"door{i}", "203.0.113.50", 1)
+        store.add_auth(f"door{i}", "password", "root", "x")
+    live, page = signed.get("/api/live").json(), signed.get("/sessions/door1").text
+    assert live["who"] == "1 visiteur" and live["door"].startswith("3 autres")
+    assert "Essaie encore" in page and "Toujours là" not in page and "sous le compte" not in page
+    assert 'id="player"' not in page and "sans entrer" in page
+
+
+def test_changing_language_keeps_the_filter(signed):
+    page = signed.get("/sessions?only=live&q=192").text
+    back = html.unescape(re.search(r'name="back" value="([^"]+)"', page)[1])
+    assert back == "/sessions?only=live&q=192"
+    done = signed.post("/language", data={"csrf": token(signed), "back": back, "lang": "en"})
+    assert done.headers["location"] == back
+
+
+def test_a_question_before_erasing_names_what_goes(signed, store):
+    poison(store)
+    page = html.unescape(signed.get("/sessions/evil01").text)
+    assert "Effacer cette visite de 203.0.113.9 (2 commandes) ? C'est irréversible." in page
+    assert "Effacer les 0 visites" not in html.unescape(signed.get("/data").text)
+
+
+def test_undeclared_decoys_are_shown(signed, store):
+    store.open_session("a", "203.0.113.9", 1, sensor="files01")
+    page = signed.get("/decoy").text
+    assert "files01" in page and "non déclaré ou désactivé" in page
 
 
 def test_the_story_is_served_live(signed, store):

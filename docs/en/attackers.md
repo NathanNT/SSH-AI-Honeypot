@@ -2,7 +2,7 @@
 
 ## Following a visitor
 
-The *Journeys* page links sessions through the decoy accounts. An address changes easily; a password that
+The *From decoy to decoy* page (in *Visits*) links sessions through the decoy accounts. An address changes easily; a password that
 exists in one single file does not lie. Each arrow names the account used, and says whether the address had
 changed.
 

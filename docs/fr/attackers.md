@@ -2,7 +2,7 @@
 
 ## Suivre un visiteur
 
-La page *Parcours* relie les sessions par les comptes pièges. Une adresse se change facilement ; un mot de passe
+La page *D'un leurre à l'autre* (dans *Visites*) relie les sessions par les comptes pièges. Une adresse se change facilement ; un mot de passe
 qui n'existe que dans un seul fichier ne ment pas. Chaque flèche nomme le compte utilisé, et dit si l'adresse
 avait changé.
 

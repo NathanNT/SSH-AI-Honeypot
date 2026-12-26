@@ -5,53 +5,76 @@ ssh-ai-honeypot demo          # optional: invented sessions
 ssh-ai-honeypot dashboard     # http://127.0.0.1:8787
 ```
 
-## Pages
+## Four entries
 
-| Page | Content |
+Each one answers a question.
+
+| Entry | Question | Content |
+|---|---|---|
+| Watch | Is somebody here? What should I look at? | the visitors inside, with the end of their screen; the visits of the last 24 hours that stand out, and why |
+| Visits | Who was it, and what did they want? | every visit, with its rhythm; moves from decoy to decoy; campaigns |
+| Trends | What keeps coming back? | activity, origins, commands, credentials tried, comparison of models |
+| Decoy | Is the decoy well? | things to check, spending, AI answers, VM pass-through, [backstage](director.md), data and erasure |
+
+One rule holds everywhere: **amber is what the visitor typed, grey is what the decoy answered.** The only other use of amber
+marks the current page or item.
+
+## What deserves a look
+
+The watch page chooses by fixed rules, without a model. A visit appears there from 2 points:
+
+| Sign | Points |
 |---|---|
-| Overview | sessions in progress, activity over 24 hours, who answered the commands, map, most typed commands |
-| Sessions | search by address, account or command |
-| A session | replay, techniques, indicators, commands with their output, login attempts, VM decisions, export |
-| Journeys | visitors followed from one decoy to another |
-| Campaigns | groups of similar sessions, timeline, exports |
-| Credentials | most tried passwords, accounts and pairs |
-| AI answers | latency (p50, p95), tokens and cost per model, caps, latest failures |
-| Comparison | model groups compared on real visitors |
-| VM pass-through | every decision and its reason |
-| Backstage | what [the director](director.md) prepared, its actions, the checks, withdrawal of a version |
-| Data | sensors, retention, erasure of an address, deletion of the demo |
+| high severity, planted account used, decor prepared for it, instruction for AI agents obeyed | 3 |
+| medium severity, probably an AI agent | 2 |
+| probably a person, longer than ten minutes | 1 |
 
-A session in progress is followed live. The replay shortens pauses longer than two seconds.
-The language button switches between French and English.
+Visits of one campaign count as one. A visit missing from this list is still in *Visits*: a discreet attack can escape it.
+Beyond 1,000 visits with commands in a day, the oldest are not examined, and the page says so.
 
-The pages *Journeys*, *Campaigns* and *Comparison*, and the "Who is it?" estimate, are explained in
-[attackers and experiments](attackers.md).
+## The story of a session
+
+The page of a session tells the visit: the arrival, what the visitor did in order, what the director prepared for them, then
+the departure. Pick a command: the screen goes back to that moment. A session in progress grows by itself.
+
+The titles of the story come from the most telling command of each step. They describe what it tries to do, not whether it
+worked. The evidence, below, gives every command with its output.
+
+The replay shortens pauses longer than two seconds. *From decoy to decoy*, *Campaigns*, *Comparison* and the "Who is it?"
+estimate are explained in [attackers and experiments](attackers.md).
+
+At the bottom of every page: dark theme, light theme or the one of the system, and French or English.
 
 ## Screens
 
 Real screenshots of the dashboard in French, filled with demo data: the visitors are invented, and so are
 the model figures.
 
-![Journeys: demo data](../images/journeys-desktop.jpg)
+![Watch: demo data](../images/overview-desktop.jpg)
 
-![A campaign: demo data](../images/campaign-desktop.jpg)
+![A session: demo data](../images/session-desktop.jpg)
 
 | Page | Computer | Phone |
 |---|---|---|
-| Overview | [computer](../images/overview-desktop.jpg) | [phone](../images/overview-mobile.jpg) |
-| Sessions | [computer](../images/sessions-desktop.jpg) | [phone](../images/sessions-mobile.jpg) |
+| Watch | [computer](../images/overview-desktop.jpg) | [phone](../images/overview-mobile.jpg) |
+| All visits | [computer](../images/sessions-desktop.jpg) | [phone](../images/sessions-mobile.jpg) |
 | A session | [computer](../images/session-desktop.jpg) | [phone](../images/session-mobile.jpg) |
-| Journeys | [computer](../images/journeys-desktop.jpg) | [phone](../images/journeys-mobile.jpg) |
+| A session in progress | [computer](../images/live-desktop.jpg) | [phone](../images/live-mobile.jpg) |
+| From decoy to decoy | [computer](../images/journeys-desktop.jpg) | [phone](../images/journeys-mobile.jpg) |
 | Campaigns | [computer](../images/campaigns-desktop.jpg) | [phone](../images/campaigns-mobile.jpg) |
 | A campaign | [computer](../images/campaign-desktop.jpg) | [phone](../images/campaign-mobile.jpg) |
+| Trends | [computer](../images/trends-desktop.jpg) | [phone](../images/trends-mobile.jpg) |
 | Credentials | [computer](../images/credentials-desktop.jpg) | [phone](../images/credentials-mobile.jpg) |
-| AI answers | [computer](../images/answers-desktop.jpg) | [phone](../images/answers-mobile.jpg) |
 | Comparison | [computer](../images/comparison-desktop.jpg) | [phone](../images/comparison-mobile.jpg) |
+| Status of the decoy | [computer](../images/decoy-desktop.jpg) | [phone](../images/decoy-mobile.jpg) |
+| AI answers | [computer](../images/answers-desktop.jpg) | [phone](../images/answers-mobile.jpg) |
 | VM pass-through | [computer](../images/vm-desktop.jpg) | [phone](../images/vm-mobile.jpg) |
 | Backstage | [computer](../images/director-desktop.jpg) | [phone](../images/director-mobile.jpg) |
 | A preparation | [computer](../images/preparation-desktop.jpg) | [phone](../images/preparation-mobile.jpg) |
 | A stopped version | [computer](../images/stopped-desktop.jpg) | [phone](../images/stopped-mobile.jpg) |
 | Data | [computer](../images/data-desktop.jpg) | [phone](../images/data-mobile.jpg) |
+
+Light theme: [watch](../images/overview-light.jpg), [a session](../images/session-light.jpg).
 
 ## Session report
 

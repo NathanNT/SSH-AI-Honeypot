@@ -61,12 +61,18 @@ def enrich(store: Store, sessions: list[dict]) -> list[dict]:
     return sessions
 
 
-def inside(store: Store) -> int:
-    return store.one("SELECT COUNT(*) AS n FROM sessions WHERE ended IS NULL")["n"]
+# Inside: past the login, or reading the site, which has none. The others are still at the door.
+ENTERED = "(s.protocol='http' OR EXISTS(SELECT 1 FROM auth a WHERE a.session_id=s.id AND a.accepted=1) OR EXISTS(SELECT 1 FROM commands c WHERE c.session_id=s.id))"  # fmt: skip
+
+
+def inside(store: Store) -> tuple[int, int]:
+    """(in the decoy, at the door)"""
+    row = store.one(f"SELECT COUNT(*) AS n, COALESCE(SUM({ENTERED}),0) AS yes FROM sessions s WHERE s.ended IS NULL")  # fmt: skip  # noqa: S608 - constant
+    return row["yes"], row["n"] - row["yes"]
 
 
 def live(store: Store) -> list[dict]:
-    return enrich(store, store.rows("SELECT * FROM sessions WHERE ended IS NULL ORDER BY started DESC LIMIT 50"))  # fmt: skip
+    return enrich(store, store.rows(f"SELECT * FROM sessions s WHERE s.ended IS NULL AND {ENTERED} ORDER BY s.started DESC LIMIT 50"))  # fmt: skip  # noqa: S608 - constant
 
 
 def watch(store: Store, group_of: dict[str, str], memory: dict[str, tuple[float, dict]] | None = None) -> dict:  # fmt: skip
@@ -89,7 +95,7 @@ def watch(store: Store, group_of: dict[str, str], memory: dict[str, tuple[float,
     chosen = sum(1 + s["alike"] for s in found)
     live = sum(1 for s in rows if not s["ended"])
     last = store.one("SELECT ended FROM sessions WHERE ended IS NOT NULL ORDER BY ended DESC LIMIT 1")  # fmt: skip
-    return {"found": found, "ids": [s["id"] for s in rows if s["score"] >= story.WORTH], "rest": max(0, silent + len(rows) - chosen - live), "silent": silent, "unread": total - silent - len(rows), "total": total, "last": last["ended"] if last else None}  # fmt: skip
+    return {"found": found, "rest": max(0, silent + len(rows) - chosen - live), "silent": silent, "unread": total - silent - len(rows), "total": total, "last": last["ended"] if last else None}  # fmt: skip
 
 
 def tail(store: Store, s: dict, lines: int = 3) -> list[dict]:
@@ -126,13 +132,24 @@ def health(store: Store, settings) -> list[dict]:
     return out
 
 
+def decoys(store: Store) -> list[dict]:
+    """Every decoy that sent something, declared or not, with its last sign of life."""
+    known = {x["name"]: x for x in store.rows("SELECT name, last_seen, enabled FROM sensors")}
+    seen = {x["sensor"]: x["t"] for x in store.rows("SELECT sensor, MAX(started) AS t FROM sessions GROUP BY sensor")}  # fmt: skip
+    out = []
+    for name in sorted({*known, *seen}, key=lambda n: (n != "local", n)):
+        x = known.get(name)
+        out.append({"name": name, "last": (x and x["last_seen"]) or seen.get(name), "stray": name != "local" and not (x and x["enabled"])})  # fmt: skip
+    return out
+
+
 def parts(store: Store) -> list[dict]:
     """The optional parts of the decoy, and when each of them last did something."""
     queries = {"decoy.models": ("SELECT MAX(ts) AS t FROM answers WHERE model IS NOT NULL", "/answers"), "nav.sandbox": ("SELECT MAX(ts) AS t FROM decisions", "/sandbox"), "nav.director": ("SELECT MAX(started) AS t FROM director_runs", "/director")}  # fmt: skip
     return [{"key": k, "last": store.one(q)["t"], "href": href} for k, (q, href) in queries.items()]
 
 
-def sessions(store: Store, search: str = "", only_shell: bool = False, page: int = 0, size: int = 40, ids: list[str] | None = None, live: bool = False):  # fmt: skip
+def sessions(store: Store, search: str = "", only_shell: bool = False, page: int = 0, size: int = 40, live: bool = False):  # fmt: skip
     where, args = ["1=1"], []
     if search:
         like = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -141,9 +158,6 @@ def sessions(store: Store, search: str = "", only_shell: bool = False, page: int
             "SELECT 1 FROM commands c WHERE c.session_id=sessions.id AND c.line LIKE ? ESCAPE '\\'))"
         )
         args += [like, like, search, like]
-    if ids is not None:
-        where.append(f"id IN ({','.join('?' * len(ids[:900])) or 'NULL'})")
-        args += ids[:900]
     if live:
         where.append("ended IS NULL")
     if only_shell:
@@ -161,7 +175,7 @@ def figures(store: Store) -> dict:
     day = time.strftime("%Y-%m-%d", time.gmtime(now))
     row = store.one("SELECT COUNT(*) AS n, COUNT(DISTINCT ip) AS ips FROM sessions WHERE started>?", (since,))  # fmt: skip
     return {
-        "live": inside(store),
+        "live": inside(store)[0],
         "sessions": row["n"],
         "sources": row["ips"],
         "logins": store.one("SELECT COUNT(*) AS n FROM auth WHERE ts>?", (since,))["n"],

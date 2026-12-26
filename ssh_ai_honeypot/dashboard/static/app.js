@@ -67,28 +67,55 @@ function drawScreen(rows) {
 }
 
 function drawCard(row) {
-  const item = node("li", { class: "card" }), head = node("div", { class: "card-head" }), who = node("div"), foot = node("div", { class: "card-foot" });
+  const item = node("li", { class: "card", "data-id": row.id }), head = node("div", { class: "card-head" }), who = node("div"), foot = node("div", { class: "card-foot" });
   who.append(node("a", { href: "/sessions/" + encodeURIComponent(row.id) }, row.intent), node("p", { class: "dim" }, [row.actor, row.ip, row.place].filter(Boolean).join(", ")));
   head.append(who, node("span", {}, row.duration));
-  foot.append(drawRhythm(row.rhythm, row.level), drawSeverity(row.severity, row.level));
+  foot.append(drawRhythm(row.rhythm, row.beats), drawSeverity(row.severity, row.level));
   item.append(head, drawScreen(row.screen), foot);
   return item;
 }
 
 const bottom = () => { for (const pre of document.querySelectorAll(".screen.small")) pre.scrollTop = pre.scrollHeight; };
 
+// Puts `made` in place of what is there, item by item: what did not change is not touched, so that a
+// focus or a selection survives. `known` maps a key to the JSON it was drawn from.
+function patch(list, rows, known, key, draw, light) {
+  const old = new Map([...list.children].map((el) => [el.dataset.id, el]));
+  let next = list.firstElementChild;
+  for (const row of rows) {
+    const id = key(row), text = JSON.stringify(light ? light(row) : row);
+    let el = old.get(id);
+    old.delete(id);
+    if (!el || known.get(id) !== text) {
+      if (el && el.contains(document.activeElement)) { const href = document.activeElement.getAttribute("href"), made = draw(row); el.replaceWith(made); if (next === el) next = made; el = made; if (href) $(`a[href="${CSS.escape(href)}"]`, el)?.focus(); }
+      else { const made = draw(row); if (el) { if (next === el) next = made; el.replaceWith(made); } el = made; }
+      known.set(id, text);
+    }
+    if (el === next) next = next.nextElementSibling; else list.insertBefore(el, next);
+  }
+  for (const [id, el] of old) { el.remove(); known.delete(id); }
+}
+
 function watching(section) {
   const cards = $("[data-live-cards]", section), others = $("[data-live-others]", section), who = $("[data-live-who]");
+  const door = $("[data-live-door]"), changed = $("[data-changed]"), known = new Map();
+  let around = "";
   bottom();
   document.fonts?.ready.then(bottom);
   every(4000, "/api/live", (data) => {
     if (who.textContent !== data.who) who.textContent = data.who;  // read aloud only when it changes
+    door.textContent = data.door;
+    door.hidden = !data.door;
+    changed.hidden = data.look === Number(section.dataset.look);
     section.hidden = !data.rows.length;
-    const at = cards.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
-    cards.replaceChildren(...data.rows.map(drawCard));
-    if (at) $(`a[href="${CSS.escape(at)}"]`, cards)?.focus();
+    patch(cards, data.rows, known, (row) => row.id, drawCard, ({ duration, ...rest }) => rest);
+    for (const row of data.rows) $(`[data-id="${CSS.escape(row.id)}"] .card-head > span`, cards).textContent = row.duration;
     others.hidden = !data.others.length;
-    others.replaceChildren(others.firstElementChild, ...data.others.flatMap((row) => [" ", node("a", { href: "/sessions/" + encodeURIComponent(row.id) }, row.ip)]), " ", others.lastElementChild);
+    const list = JSON.stringify(data.others.map((row) => row.id));
+    if (around !== list && !others.contains(document.activeElement)) {
+      around = list;
+      others.replaceChildren(others.firstElementChild, ...data.others.flatMap((row) => [" ", node("a", { href: "/sessions/" + encodeURIComponent(row.id) }, row.ip)]), " ", others.lastElementChild);
+    }
     bottom();
   });
 }
@@ -127,7 +154,8 @@ function inked(text) {
 function player(root) {
   const pre = $("pre", root), button = $("[data-toggle]", root), slider = $("input", root), beat = $(".beat", root);
   const clock = $(".clock", root), speed = $("[data-speed]", root), url = `/api/sessions/${root.dataset.session}/frames`;
-  const story = $("#story");
+  const story = $("#story"), following = $("[data-following]"), back = $("[data-back]", root), home = $("[data-return]", root);
+  let pinned = null, chosen = null;
   let frames = [], last = 0, time = 0, playing = false, live = false, previous = 0, drawn = -1, shown = null, screen = new Screen();
   const total = () => (frames.length ? frames[frames.length - 1][0] : 0);
   const label = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -143,10 +171,22 @@ function player(root) {
     for (const f of frames) { if (f[2] > real) break; found = f[0]; }
     return found;
   };
+  // When the answer to a command is on screen: the first prompt that comes back after it, before the next one is typed.
+  function answered(at, until) {
+    let text = "", found = null;
+    for (const f of frames) {
+      if (f[2] < at - 0.001) continue;
+      if (f[2] >= until) break;
+      text = (text + f[1]).slice(-400);
+      found = f[0];
+      if (/\n[^\n]{0,300}[#$] $/.test(text)) break;
+    }
+    return found ?? played(until);
+  }
   function mark() {  // which chapter is on screen
     if (!story) return;
-    let current = null;
-    for (const item of story.children) if (played(Number(item.dataset.at)) <= time) current = item;
+    let current = pinned;
+    if (!current) for (const item of story.children) if (played(Number(item.dataset.at)) <= time) current = item;
     for (const item of story.children) item === current ? item.setAttribute("aria-current", "step") : item.removeAttribute("aria-current");
   }
   function strokes() {
@@ -162,10 +202,14 @@ function player(root) {
     const text = screen.toString();
     if (shown !== text) { shown = text; pre.replaceChildren(...inked(text)); pre.scrollTop = pre.scrollHeight; }
     slider.value = total() ? (time / total()) * 1000 : 1000;
+    slider.setAttribute("aria-valuetext", `${label(time)} / ${label(total())}`);
     clock.textContent = `${label(time)} / ${label(total())}`;
+    const late = live && time < total();
+    back.hidden = !late;
+    if (following) following.hidden = !live || late;
     mark();
   }
-  function state(on) { playing = on; button.textContent = on ? root.dataset.pause : root.dataset.play; }
+  function state(on) { playing = on; if (on) pinned = null; button.textContent = on ? root.dataset.pause : root.dataset.play; }
   function tick(now) {
     if (!playing) return;
     time = Math.min(total(), time + ((now - previous) / 1000) * Number(speed.value));
@@ -180,20 +224,25 @@ function player(root) {
     previous = performance.now();
     requestAnimationFrame(tick);
   });
-  slider.addEventListener("input", () => { state(false); time = (slider.value / 1000) * total(); render(); });
+  back.addEventListener("click", () => { state(false); pinned = null; time = total(); render(); button.focus(); });
+  home.addEventListener("click", () => { chosen?.scrollIntoView({ block: "center" }); chosen?.focus({ preventScroll: true }); });
+  slider.addEventListener("input", () => { state(false); pinned = null; time = (slider.value / 1000) * total(); render(); });
   story?.addEventListener("click", (event) => {
     const line = event.target.closest("[data-until]");
     if (!line) return;
     state(false);
-    time = played(Number(line.dataset.until) - 0.001);  // the command and its answer, not the next one
+    chosen = line;
+    pinned = line.closest("li");
+    time = answered(Number(line.dataset.at), Number(line.dataset.until));
     render();
+    home.hidden = false;
     root.scrollIntoView({ block: "nearest" });
   });
   root.addEventListener("told", () => { strokes(); mark(); });
   async function refresh() {
     const data = await load(`${url}?after=${last}`), atEnd = time >= total();
     last = data.last; live = data.live; add(data.frames);
-    if (atEnd && !playing) time = total();
+    if (atEnd && !playing && !pinned) time = total();
     render();
     strokes();
   }
@@ -202,31 +251,40 @@ function player(root) {
   });
 }
 
+function drawLine(x) {
+  return node("button", { class: "line typed", type: "button", "data-at": x.at, "data-until": x.until }, x.text);
+}
+
 function drawChapter(c) {
-  const item = node("li", { "data-at": c.at }), body = node("div");
+  const item = node("li", { "data-at": c.at, "data-id": c.id }), body = node("div");
   body.append(node("h3", {}, c.title));
   if (c.note) {
     const note = node("p", { class: "dim" });
     note.append(c.link ? node("a", { href: c.link }, c.note) : c.note);
     body.append(note);
   }
-  for (const x of c.lines) body.append(node("button", { class: "line typed", type: "button", "data-at": x.at, "data-until": x.until }, x.text));
+  body.append(...c.lines.map(drawLine));
   item.append(node("span", { class: "at" }, c.clock), body);
   return item;
 }
 
-function following(story) {  // a session in progress: chapters are added as they happen
-  const time = $("[data-live-duration]"), state = $("[data-live-state]");
-  let known = "";
+function growing(story) {  // a session in progress: what is new is added, the rest is left alone
+  const time = $("[data-live-duration]"), state = $("[data-live-state]"), known = new Map();
+  [...story.children].forEach((el, i) => { el.dataset.id = String(i); });
   every(4000, `/api/sessions/${story.dataset.live}/story`, (data) => {
     time.textContent = data.duration;
     if (state) state.hidden = !data.live;
-    const fresh = JSON.stringify(data.chapters);
-    if (known !== fresh && !story.contains(document.activeElement)) {
-      known = fresh;
-      story.replaceChildren(...data.chapters.map(drawChapter));
-      $("#player")?.dispatchEvent(new Event("told"));
+    const rows = data.chapters.map((c, i) => ({ ...c, id: String(i) }));
+    for (const c of rows) {  // the chapter being read only gets its new lines
+      const el = story.children[c.id];
+      if (!el || !el.contains(document.activeElement)) continue;
+      const have = el.querySelectorAll(".line");
+      el.lastElementChild.append(...c.lines.slice(have.length).map(drawLine));
+      c.lines.forEach((x, i) => { if (have[i]) have[i].dataset.until = x.until; });
+      known.set(c.id, JSON.stringify(c));
     }
+    patch(story, rows, known, (c) => c.id, drawChapter);
+    $("#player")?.dispatchEvent(new Event("told"));
     return data.live;
   });
 }
@@ -237,4 +295,4 @@ document.addEventListener("submit", (event) => {
 });
 if ($("#live")) watching($("#live"));
 if ($("#player")) player($("#player"));
-if ($("#story")?.dataset.live) following($("#story"));
+if ($("#story")?.dataset.live) growing($("#story"));

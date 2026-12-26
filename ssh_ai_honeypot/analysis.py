@@ -70,7 +70,8 @@ def command(names: str) -> str:
 PATTERNS = [(t, re.compile(p, re.I)) for t, p in (
     ("T1059.004", command("sh|bash|dash|ash") + r"|\|\s*(?:ba|da|a)?sh\b|(?:^|[;&|]\s*)\./\S+"),
     ("T1059.006", command(r"python[23]?(?:\.\d+)?")),
-    ("T1053.003", r"\bcrontab\b(?!\s+-l\b)|/etc/cron|/var/spool/cron"),
+    # Writing a schedule, not reading one: `crontab file`, `| crontab -`, `> /etc/cron.d/x`, `cp x /etc/cron.d`.
+    ("T1053.003", r"\bcrontab\s+(?:-(?=\s|$|[;&|)])|-[eri]|-u\s*\S{1,40}\s+(?!-l)|[^-\s;&|<>)0-9])|(?:>|\btee(?:\s+-a)?|\b(?:cp|mv|ln|install|rm|sed\s+-i|vi|vim|nano|chmod)\s[^;&|\n]{0,160}?)\s*[\"']?/(?:etc/cron|var/spool/cron)"),
     ("T1098", command("passwd|chpasswd|usermod")),
     ("T1098.004", r"authorized_keys"),
     ("T1136.001", command("useradd|adduser")),
@@ -194,6 +195,11 @@ def indicators(session: dict, commands: list[dict], events: list[dict]) -> list[
     return [{"kind": k, "value": v, "note": n} for (k, v), n in found.items()]
 
 
+# Opening a database, or copying one. The client alone can be a look: a query or a dump is not.
+DATABASE = re.compile(r"(?:^|[\s;|&(/])(?:mysql|mysqldump|mariadb|mariadb-dump|psql|pg_dump|pg_dumpall|redis-cli|mongo|mongosh|mongodump|sqlite3)\b(?!\s+(?:--version|-V)\b)")  # fmt: skip
+DUMP = re.compile(r"\b(?:mysqldump|mariadb-dump|pg_dump|pg_dumpall|mongodump)\b(?!\s+(?:--version|-V)\b)|\bselect\b.{1,200}\bfrom\b", re.I)  # fmt: skip
+
+
 def intent_of(seen: set[str], commands: list[dict], events: list[dict], accepted: bool) -> tuple[str, str]:  # fmt: skip
     """(intent, severity). First match wins, from the most to the least damaging."""
     kinds = {e["kind"] for e in events}
@@ -208,6 +214,9 @@ def intent_of(seen: set[str], commands: list[dict], events: list[dict], accepted
         return "persistence", "high"
     if "tunnel" in kinds:
         return "proxy", "medium"
+    lines = [c["line"][:2000] for c in commands]
+    if any(DATABASE.search(x) for x in lines) and any(DUMP.search(x) for x in lines):
+        return "database", "medium"
     if seen & {"T1003.008", "T1552.001", "T1552.004"}:
         return "credentials", "medium"
     if seen & {"T1046", "T1021.004"}:
