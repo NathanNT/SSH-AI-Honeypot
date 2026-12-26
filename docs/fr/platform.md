@@ -70,6 +70,7 @@ ajoutez-le au service dans `deploy/docker-compose.yml`.
 | `HONEY_WORLD_AGENT_MARKER` | `web01-ssh`, `director` | `files01` le reçoit par `world render` |
 | `HONEY_AI_MODELS`, `HONEY_EXPERIMENT`, `HONEY_BUDGET_GLOBAL_USD_PER_DAY`, `HONEY_BUDGET_GLOBAL_USD_PER_MONTH`, `HONEY_BUDGET_IP_USD_PER_DAY` | `web01-ssh`, `models` | les modèles qui répondent, et leurs plafonds |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY` | `models` | clés de ces modèles, à démarrer avec `--profile models` |
+| `HONEY_MODELS_CALLS_PER_HOUR` | `models` | demandes par heure, tous visiteurs réunis |
 | `HONEY_MODELS_SECRET` | `web01-ssh`, `models` | mot de passe entre les deux |
 | `HONEY_CAPTURE_FILES` | `web01-ssh`, `dashboard` | [fichiers envoyés par les visiteurs](captures.md) ; le tableau de bord dit quand ils sont refusés |
 | `HONEY_CAPTURE_MAX_FILE_MB`, `HONEY_CAPTURE_MAX_TOTAL_MB` | `web01-ssh` | leurs limites ; les autres gardent leur valeur par défaut |

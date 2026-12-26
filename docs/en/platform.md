@@ -70,6 +70,7 @@ service in `deploy/docker-compose.yml`.
 | `HONEY_WORLD_AGENT_MARKER` | `web01-ssh`, `director` | `files01` receives it through `world render` |
 | `HONEY_AI_MODELS`, `HONEY_EXPERIMENT`, `HONEY_BUDGET_GLOBAL_USD_PER_DAY`, `HONEY_BUDGET_GLOBAL_USD_PER_MONTH`, `HONEY_BUDGET_IP_USD_PER_DAY` | `web01-ssh`, `models` | the models that answer, and their caps |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY` | `models` | keys of these models, start them with `--profile models` |
+| `HONEY_MODELS_CALLS_PER_HOUR` | `models` | calls per hour, for all visitors |
 | `HONEY_MODELS_SECRET` | `web01-ssh`, `models` | password between the two |
 | `HONEY_CAPTURE_FILES` | `web01-ssh`, `dashboard` | [files that visitors send](captures.md); the dashboard says when they are refused |
 | `HONEY_CAPTURE_MAX_FILE_MB`, `HONEY_CAPTURE_MAX_TOTAL_MB` | `web01-ssh` | their limits; the others keep their default |
