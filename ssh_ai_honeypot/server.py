@@ -27,7 +27,7 @@ from .director.actor import Wings
 from .geo import GeoLookup
 from .limits import AuthGate, BanList, ConnectionSlots, CpuShare, RateLimiter, Table, ip_unit
 from .persona import Persona
-from .quarantine import Gate, Intake, Quarantine, Tally
+from .quarantine import Gate, Intake, Quarantine, Tally, in_use
 from .sandbox.manager import Sandbox
 from .shell import IO, ExitShell, Incomplete, Interrupted, Shell
 from .store import Store
@@ -283,7 +283,7 @@ class HoneypotServer:
             if self.persona.hostname in lure.works_on:
                 self.gate.grant(lure.username, lure.password)
         # Kept when the captures are turned off, as long as it holds something: files still expire.
-        there = settings.capture_files or Path(settings.quarantine_dir).is_dir()
+        there = settings.capture_files or in_use(settings.quarantine_dir)
         self.quarantine = Quarantine(settings, self.store) if there else None
         self.wings = Wings(settings, self.store, self.persona) if settings.director and self.world else None  # fmt: skip
         self.rate = RateLimiter(settings.rate_max_commands, settings.rate_window)

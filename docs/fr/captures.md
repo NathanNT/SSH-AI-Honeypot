@@ -103,6 +103,8 @@ message. Les visites n'en souffrent pas.
 
 ## Non vérifié
 
+- Cette partie a des tests automatiques, mais aucune relecture indépendante pour l'instant.
 - Aucun message n'a été envoyé aux vrais Discord ou Telegram : les tests utilisent un serveur local qui joue leur rôle.
 - Aucun vrai programme malveillant n'a été reçu : tous les fichiers des tests sont inoffensifs, et fabriqués par eux.
+- Les conteneurs n'ont pas été lancés avec le nouveau volume et le service `alerts`.
 - `scp` et `sftp` ont été essayés avec OpenSSH 10.5 sous Windows, l'OpenSSH d'Ubuntu 24.04 et paramiko. Aucun autre client.

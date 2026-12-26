@@ -100,6 +100,8 @@ are not affected.
 
 ## Not verified
 
+- This part has automated tests, but no independent review yet.
 - No message was ever sent to the real Discord or Telegram: the tests use a local server that plays them.
 - No real malware was received: all the files of the tests are harmless, and made by the tests.
+- The containers were not started with the new volume and the `alerts` service.
 - `scp` and `sftp` were tried with OpenSSH 10.5 on Windows, the OpenSSH of Ubuntu 24.04, and paramiko. No other client.

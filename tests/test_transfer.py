@@ -882,6 +882,27 @@ def test_the_command_line(settings, store, tmp_path, monkeypatch, capsys):
     assert not list(quarantine.folder.glob("*.quarantine"))
 
 
+def test_erasing_where_nothing_was_ever_sent(settings, store, tmp_path, monkeypatch):
+    """On a console, the folder of the image is there, empty, and cannot be written."""
+    monkeypatch.setenv("HONEY_DB_PATH", settings.db_path)
+    monkeypatch.setenv("HONEY_QUARANTINE_DIR", str(tmp_path / "image"))
+    (tmp_path / "image").mkdir()
+    store.open_session("s1", "192.0.2.1", 1)
+    assert main(["forget", "192.0.2.1"]) == 0 and main(["purge"]) == 0
+    assert not list((tmp_path / "image").iterdir())
+
+
+def test_files_still_expire_when_captures_are_turned_off(start, settings, store):
+    quarantine = Quarantine(settings, store)
+    store.open_session("s1", "192.0.2.1", 1)
+    intake = Intake(quarantine, "s1", "192.0.2.1", Tally())
+    intake.finish(intake.begin("/x", "sftp"))
+    server = start(capture_files=False)
+    assert len(left(server)) == 1
+    server.store.delete_session("s1")
+    assert server.quarantine.sweep() == 1 and not left(server)
+
+
 def test_a_damaged_file_is_not_extracted(settings, store, tmp_path):
     quarantine = Quarantine(settings, store)
     sealed = quarantine.path("ab" * 32)

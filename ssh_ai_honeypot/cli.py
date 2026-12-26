@@ -225,9 +225,9 @@ def run(args) -> int:
 
 def sweep(settings: Settings, store) -> None:
     """The sealed files of the sessions that were just erased, when they are on this machine."""
-    if Path(settings.quarantine_dir).is_dir():
-        from .quarantine import Quarantine
+    from .quarantine import Quarantine, in_use
 
+    if in_use(settings.quarantine_dir):
         gone = Quarantine(settings, store).removed
         if gone:
             print(f"{gone} files erased from the quarantine")

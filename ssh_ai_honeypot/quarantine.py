@@ -52,6 +52,11 @@ class Refused(Exception):
         self.why = why
 
 
+def in_use(folder: str) -> bool:
+    """Whether something is kept there. The console has the setting too, and no such folder to write in."""
+    return any(Path(folder).glob("*" + SUFFIX))
+
+
 def stream(key: bytes, counter: bytes, at: int, data: bytes) -> bytes:
     """Encode or decode a piece that starts at any place of the file (AES-256, counter mode)."""
     start = (int.from_bytes(counter, "big") + at // 16) % 2**128
