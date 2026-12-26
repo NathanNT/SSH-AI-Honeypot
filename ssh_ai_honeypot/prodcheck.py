@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .ai.providers import PROVIDERS, disagreements, http_client
 from .config import Settings, environment, words
-from .confine import LOOPBACK, status_of
+from .confine import LOOPBACK, status_of, unfiltered
 from .director import box
 
 PARAMIKO = (5, 1)  # the oldest version this program was tested with
@@ -97,8 +97,9 @@ def filtered(p: Place) -> str:
     states = p.workers(p.settings)
     if len(states) < min(2, p.settings.shell_workers):
         return "the workers did not start"
-    good = all((s.get("Seccomp"), s.get("NoNewPrivs")) == ("2", "1") for s in states)
-    return "" if good else "a worker runs without its filter"
+    server = {k: v.strip() for k, v in p.status().items()}
+    wrong = {why for s in states if (why := unfiltered(s, server))}
+    return f"a worker: {', '.join(sorted(wrong))}" if wrong else ""
 
 
 def disk(p: Place) -> str:

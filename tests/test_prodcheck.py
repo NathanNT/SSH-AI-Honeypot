@@ -7,7 +7,7 @@ import pytest
 from ssh_ai_honeypot import prodcheck
 from ssh_ai_honeypot.config import ConfigError, Settings
 
-STATUS = "Name:\tx\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n"  # fmt: skip
+STATUS = "Name:\tx\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1\n"  # fmt: skip
 MOUNTS = """1 0 0:30 / / ro,relatime - overlay overlay rw
 2 1 0:31 / /proc rw - proc proc rw
 3 1 0:32 / /dev rw - tmpfs tmpfs rw
@@ -22,7 +22,7 @@ SIX = "00000000000000000000000000000000 00 00000000000000000000000000000000 00 {
 TRIE = "     |-- 127.0.0.1\n        /32 host LOCAL\n     |-- 172.17.0.2\n        /32 host LOCAL\n     |-- 172.17.255.255\n        /32 link BROADCAST\n"  # fmt: skip
 LIMITS = "Limit                     Soft Limit           Hard Limit           Units\nMax open files            {}              1048576              files\n"  # fmt: skip
 ENV = {"HONEY_STORE_PASSWORDS": "hash", "HONEY_RETENTION_DAYS": "30", "HONEY_HOSTNAME": "mail3", "HONEY_DOMAIN": "corp.example", "HONEY_FAKE_PRIVATE_IP": "10.9.8.7", "HONEY_DB_PATH": "/data/x.db", "HONEY_HOSTKEY_DIR": "/data/keys", "HONEY_QUARANTINE_DIR": "/data/q", "GPG_KEY": "of the image", "HONEY_AI_MAX_OUTPUT_TOKENS": "700"}  # fmt: skip
-GOOD = {"Seccomp": "2", "NoNewPrivs": "1"}
+GOOD = {"Seccomp": "2", "NoNewPrivs": "1", "Seccomp_filters": "2"}
 
 
 @pytest.fixture
@@ -77,6 +77,8 @@ def broken_library():
         ("account", {"files": {"proc/self/status": STATUS.replace("CapEff:\t0000000000000000", "CapEff:\t0000000000000400")}}),
         ("account", {"files": {"proc/self/status": STATUS.replace("NoNewPrivs:\t1", "NoNewPrivs:\t0")}}),
         ("workers", {"workers": lambda s: [GOOD, {"Seccomp": "0", "NoNewPrivs": "1"}]}),
+        ("workers", {"workers": lambda s: [GOOD, GOOD | {"Seccomp_filters": "1"}]}),
+        ("workers", {"workers": lambda s: [GOOD, GOOD | {"NoNewPrivs": "0"}]}),
         ("workers", {"workers": lambda s: [GOOD]}),
         ("disk", {"files": {"proc/self/mountinfo": MOUNTS.replace("/ / ro,", "/ / rw,")}}),
         ("disk", {"files": {"proc/self/mountinfo": MOUNTS + "7 1 8:1 /home /srv rw - ext4 /dev/sda1 rw\n"}, "writable": lambda p: p in ("/data", "/srv")}),
