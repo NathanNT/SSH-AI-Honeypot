@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import shlex
-import struct
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -17,14 +15,17 @@ from ..vfs import Vfs, VfsError
 from . import globs
 from . import parser as P
 from .arith import Arith
+from .blobs import Blob, blob_of
 
-MAX_STEPS = 3000
-MAX_OUTPUT = 256 * 1024
+MAX_STEPS = 30_000
+MAX_OUTPUT = 2 * 1024 * 1024  # in a pipe or $(...); a file has its own limit
+MAX_BINARY = 512 * 1024  # of a program, for a command that wants all of it at once
 MAX_CALL_DEPTH = 12
-MAX_LOOP = 500
+MAX_NESTED = 100  # programs that start one another: sudo sudo sudo...
+MAX_LOOP = 4000
 MAX_VAR = 32 * 1024
 MAX_VARS = 1000
-MAX_ENV = 256 * 1024
+MAX_ENV = 256 * 1024  # names, values and arguments kept from one line to the next, all shells
 MAX_WORD = 128 * 1024  # as Linux: one argument cannot be longer
 MAX_ARGV = 512 * 1024
 MAX_ARGS = 16384
@@ -50,18 +51,6 @@ class LoopControl(P.Control):
 DELEGATE = object()  # a local command returns this when it cannot answer faithfully
 
 
-def binary_content(path: str, node) -> str:
-    """Bytes of a program we do not have: a real ELF header, then a stable filler of its size."""
-    size = min(node.length, 512 * 1024)
-    seed = node.target or node.origin or path
-    if not node.origin and not node.mode & 0o111 and not node.target:
-        return "\0" * size  # wtmp, kernel images: no ELF header
-    entry = 0x1000 + int.from_bytes(hashlib.sha256(seed.encode()).digest()[:2], "big")
-    head = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 3, 62, 1, entry, 64, max(0, node.length - 1984), 0, 64, 56, 13, 64, 31, 30)  # fmt: skip
-    body = head + hashlib.shake_256(seed.encode()).digest(max(0, size - len(head)))
-    return body[:size].decode("utf-8", "surrogateescape")
-
-
 class Buffer:
     def __init__(self, limit: int = MAX_OUTPUT, meter: Meter | None = None):
         self.parts: list[str] = []
@@ -77,8 +66,30 @@ class Buffer:
             self.parts.append(text[:room])
             self.size += len(text)
 
+    def blob(self, blob: Blob) -> None:
+        """A program goes through a pipe without being built: see Stdin."""
+        if self.meter:
+            self.meter.charge(16)
+        if self.limit:
+            self.parts.append(blob)
+
     def value(self) -> str:
-        return "".join(self.parts)
+        return joined(self.parts)
+
+    def content(self):
+        """For the next command of the pipe."""
+        return self.parts if any(isinstance(p, Blob) for p in self.parts) else "".join(self.parts)
+
+
+def joined(parts: list) -> str:
+    """At once, cut when programs are part of it."""
+    out, size = [], 0
+    for part in parts:
+        if isinstance(part, Blob):
+            part = part.text(max(0, 2 * MAX_BINARY - size))
+        out.append(part)
+        size += len(part)
+    return "".join(out)
 
 
 def replace(value: str, old: str, new: str, every: bool) -> str:
@@ -117,12 +128,20 @@ class Stdin:
     def _open(self) -> None:
         if self.source is not None:
             text = self.source() if callable(self.source) else self.source
+            text = joined(text) if isinstance(text, list) else text
             self.text, self.source = text or "", None
 
     def take(self) -> str:
         self._open()
         text, self.text = self.text, ""
         return text
+
+    def parts(self) -> list:
+        """Like take, in pieces: texts, and programs that are not built (Blob)."""
+        if isinstance(self.source, list):
+            parts, self.source = self.source, None
+            return parts
+        return [self.take()]
 
     def line(self) -> str | None:
         self._open()
@@ -133,7 +152,10 @@ class Stdin:
 
     def known(self) -> str | None:
         """What is already there, without waiting for the visitor."""
-        return None if callable(self.source) else self.source or self.text
+        if callable(self.source):
+            return None
+        self._open()
+        return self.text
 
 
 class IO:
@@ -153,6 +175,12 @@ class IO:
             self.taken = self.source.take()
         return self.taken
 
+    def parts(self) -> list:
+        """All of the input, for the commands that read it piece by piece."""
+        if self.taken is None and self.source is not None:
+            return self.source.parts()
+        return [self.taken or ""]
+
     @stdin.setter
     def stdin(self, value: str | None) -> None:
         self.taken, self.source = None, None if value is None else Stdin(value)
@@ -169,6 +197,7 @@ class External:
     simple: bool  # a lone command: no pipe, redirection, assignment or expansion trick
     user: str
     cwd: str
+    whole: str = ""  # fingerprint of the input, when only its beginning is above
 
 
 @dataclass
@@ -200,6 +229,7 @@ class Shell:
     captured: int | None = None  # status of the last $(...) of a command
     halted: bool = False  # the machine restarts: nothing survives this line
     forks: int = 0  # subshells around the current command
+    nested: int = 0  # programs around the current one
     loops: int = 0  # around the current command, in the same process
     stack: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
     args: list[str] = field(default_factory=lambda: ["-bash"])
@@ -279,6 +309,11 @@ class Shell:
         if len(self.stack) >= MAX_CALL_DEPTH:
             raise LimitReached
         self.stack.append((self.user, self.cwd, dict(self.env)))
+        try:
+            self.hold()
+        except LimitReached:
+            self.stack.pop()
+            raise
         if user != self.user or login:
             keep = self.cwd
             self.user = user
@@ -294,9 +329,18 @@ class Shell:
     def assign(self, values: dict[str, str]) -> None:
         """Set variables, within a total size: they stay in memory for the whole session."""
         self.env.update({k: v[:MAX_VAR] for k, v in values.items()})
-        if len(self.env) > MAX_VARS or sum(map(len, self.env.values())) > MAX_ENV:
+        try:
+            self.hold()
+        except LimitReached:
             for name in values:
                 self.env.pop(name, None)
+            raise
+
+    def hold(self) -> None:
+        """What the session keeps, names included, for this shell and those around it."""
+        levels = [self.env, *(env for _user, _cwd, env in self.stack)]
+        size = sum(len(k) + len(v) for env in levels for k, v in env.items())
+        if len(self.env) > MAX_VARS or size + sum(map(len, self.args)) > MAX_ENV:
             raise LimitReached
 
     # --- files
@@ -304,9 +348,17 @@ class Shell:
         return self.vfs.norm(name, self.cwd)
 
     def read(self, name: str) -> str:
+        content = self.open(name)
+        if isinstance(content, Blob):
+            self.meter.charge(min(content.size, MAX_BINARY))
+            return content.text(MAX_BINARY)
+        return content
+
+    def open(self, name: str) -> str | Blob:
+        """The content of a file. A program is not built: the command goes through it piece by piece."""
         path = self.vfs.resolve(self.path(name))
         node = self.vfs.read(path, self.user)
-        self.meter.charge(min(node.length, 512 * 1024) if node.binary else len(node.content))
+        self.meter.charge(0 if node.binary else len(node.content))
         dynamic = self.persona.dynamic_file(path)
         if dynamic is not None:
             return dynamic
@@ -315,7 +367,7 @@ class Shell:
         if path == "/dev/zero":
             return "\0" * 65536
         if node.binary:
-            return binary_content(path, node)
+            return blob_of(path, node)
         return node.content
 
     def which(self, name: str) -> str | None:
@@ -449,7 +501,7 @@ class Shell:
             finally:
                 self.forks -= 1
                 self.cwd, self.env, self.user, self.loops = saved
-            stdin = buffer.value()
+            stdin = buffer.content()
         return int(not status) if node.negated else status
 
     # --- redirections
@@ -607,6 +659,15 @@ class Shell:
                     self.env[key] = old
 
     def execute(self, argv: list[str], io: IO, line: str = "", simple: bool = False) -> int:
+        self.nested += 1
+        try:
+            if self.nested > MAX_NESTED:
+                raise LimitReached
+            return self.start(argv, io, line, simple)
+        finally:
+            self.nested -= 1
+
+    def start(self, argv: list[str], io: IO, line: str, simple: bool) -> int:
         from . import database  # noqa: F401 - registers its commands
         from .commands import BUILTINS, COMMANDS
 
@@ -915,7 +976,7 @@ class Shell:
         out = []
         for item in items:
             out.extend(Shell.braces(text[: m.start()] + item + text[m.end() :]))
-            if len(out) > 1024:
+            if len(out) > 4096:
                 break
         return out
 

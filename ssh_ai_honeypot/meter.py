@@ -11,6 +11,7 @@ import time
 
 MAX_BUILT = 4 * 1024 * 1024  # characters read, written and expanded by one line
 MAX_CPU = 1.5  # seconds
+MAX_SHOWN = 32 * 1024 * 1024  # characters of programs shown on a screen, which are not built
 STEPS = 2_000_000  # of an expression on a text, between two looks at the clock: some milliseconds
 
 
@@ -51,7 +52,7 @@ class Meter:
         """Start a new line. Returns the processor time of the former one."""
         now = time.thread_time()
         used = now - getattr(self, "began", now)
-        self.began, self.built, self.over = now, 0, False
+        self.began, self.built, self.shown, self.over = now, 0, 0, False
         return used
 
     def charge(self, size: int = 0) -> None:
@@ -65,12 +66,16 @@ class Meter:
             self.over = True
             raise LimitReached
 
+    def look(self) -> None:
+        """Look at the clock now, whatever the number of calls."""
+        self.calls |= 31
+        self.charge()
+
     def each(self, items):
         """Go through a long list with an eye on the clock."""
         for n, item in enumerate(items):
             if not n & 255:
-                self.charge()
-                self.calls |= 31  # the next call looks at the clock
+                self.look()
             yield item
 
 
@@ -83,3 +88,12 @@ class Metered:
     def write(self, text: str) -> None:
         self.meter.charge(len(text))
         self.target.write(text)
+
+    def blob(self, blob) -> None:
+        """A program on the screen."""
+        for piece in blob.texts():
+            self.meter.shown += len(piece)
+            if self.meter.shown > MAX_SHOWN:
+                raise LimitReached
+            self.meter.look()
+            self.target.write(piece)

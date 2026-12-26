@@ -67,6 +67,10 @@ class Settings:
     max_connections_per_ip: int = _env("HONEY_MAX_CONNECTIONS_PER_IP", 8, int)
     idle_timeout: int = _env("HONEY_IDLE_TIMEOUT_SEC", 300, int)
     session_timeout: int = _env("HONEY_SESSION_TIMEOUT_SEC", 3600, int)
+    shell_workers: int = _env("HONEY_SHELL_WORKERS", 24, int)
+    shell_workers_per_ip: int = _env("HONEY_SHELL_WORKERS_PER_IP", 4, int)
+    shell_worker_mb: int = _env("HONEY_SHELL_WORKER_MB", 128, int)
+    shell_total_mb: int = _env("HONEY_SHELL_TOTAL_MB", 384, int)
     max_sleep: float = _env("HONEY_MAX_SLEEP_SEC", 30.0, float)
     state_ttl: int = _env("HONEY_STATE_TTL_SEC", 3600, int)
 
@@ -221,6 +225,8 @@ class Settings:
             "HONEY_STORE_PASSWORDS must be clear, hash or none",
         )
         need(self.retention_days >= 1, "HONEY_RETENTION_DAYS must be at least 1")
+        need(self.shell_workers >= 1 and self.shell_workers_per_ip >= 1, "HONEY_SHELL_WORKERS and HONEY_SHELL_WORKERS_PER_IP must be at least 1")  # fmt: skip
+        need(64 <= self.shell_worker_mb <= self.shell_total_mb, "HONEY_SHELL_WORKER_MB: at least 64, and not above HONEY_SHELL_TOTAL_MB")  # fmt: skip
         need(self.dash_lang in {"fr", "en"}, "HONEY_DASH_LANG must be fr or en")
         need(
             0 < self.ai_first_token_timeout <= self.ai_total_timeout,

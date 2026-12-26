@@ -101,6 +101,7 @@ class Persona:
     world: object | None = None  # a World, when the decoys share a fictional company
     boot_time: float = 0.0
     base: dict[str, Node] = field(default_factory=dict)
+    near: dict[str, str] | None = None  # the neighbours, for a persona rebuilt without its world
 
     def __post_init__(self) -> None:
         self.hostname = self.settings.hostname
@@ -140,11 +141,25 @@ class Persona:
 
     def neighbours(self) -> dict[str, str]:
         """The other machines of the fictional company, by name."""
+        if self.near is not None:
+            return self.near
         if not self.world:
             return {}
         from .world import ADDRESSES
 
         return ADDRESSES
+
+    # --- the same machine in a worker, which must not know the seed of the company nor any key
+    def facts(self) -> dict:
+        s = self.settings
+        return {"hostname": self.hostname, "domain": self.domain, "private_ip": self.private_ip, "boot_time": self.boot_time, "near": self.neighbours(), "public_ip": s.public_ip, "prompt": s.prompt, "max_sleep": s.max_sleep}  # fmt: skip
+
+    @classmethod
+    def rebuilt(cls, facts: dict, base: dict[str, Node]) -> Persona:
+        names = ("hostname", "domain", "private_ip", "public_ip", "prompt", "max_sleep")
+        made = cls(Settings(**{n: facts[n] for n in names}), None, facts["boot_time"])
+        made.base, made.near = base, facts["near"]
+        return made
 
     # --- identity strings
     @property
@@ -201,14 +216,17 @@ class Persona:
             home = f"/home/{username}"
             stamp = self.boot_time - 40 * DAY
             vfs.overlay[home] = Node("dir", "", 0o755, username, username, stamp)
+            vfs.mark(home)
             for name in (".bashrc", ".profile", ".bash_logout"):
                 src = self.base[f"/etc/skel/{name}"]
                 vfs.overlay[f"{home}/{name}"] = Node(
                     "file", src.content, 0o644, username, username, stamp
                 )
+                vfs.mark(f"{home}/{name}")
             uid = 1001 + passwd.count("\n") - len(BASE_USERS)
             line = f"{username}:x:{uid}:{uid}:,,,:{home}:/bin/bash\n"
             vfs.overlay["/etc/passwd"] = Node("file", passwd + line, 0o644, "root", "root", stamp)
+            vfs.mark("/etc/passwd")
 
     def cpuinfo(self) -> str:
         flags = (

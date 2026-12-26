@@ -248,11 +248,8 @@ def test_a_heavy_visitor_waits_and_the_others_do_not(start):  # noqa: F811
     t.channel.close()
 
 
-def test_lines_at_the_same_time_are_limited(start, monkeypatch):  # noqa: F811
-    from ssh_ai_honeypot import server as module
-
-    monkeypatch.setattr(module, "MAX_LINES", 2)
-    server = start()
+def test_lines_at_the_same_time_are_limited(start):  # noqa: F811
+    server = start(shell_workers_per_ip=2)
     client = login(server)
     channels = [client.get_transport().open_session() for _ in range(4)]
     most = []
@@ -307,7 +304,7 @@ def test_break_outside_a_loop(shell):
 
 
 def test_tab_on_a_hostile_line_is_cheap(shell):
-    from ssh_ai_honeypot.server import complete
+    from ssh_ai_honeypot.shell.complete import complete
 
     began = time.process_time()
     for text in ("; " * 4000, "a" * 8000, "ls /" + "a/" * 4000, "|" * 8000 + "un", " " * 8000):
@@ -410,7 +407,7 @@ def test_enter_during_cat_is_linear_and_counted(start):  # noqa: F811
 
 
 def test_tab_in_a_deep_folder_is_cheap(shell):
-    from ssh_ai_honeypot.server import complete
+    from ssh_ai_honeypot.shell.complete import complete
 
     run(shell, "mkdir -p /tmp" + "/d" * 400 + "; cd /tmp" + "/d" * 400 + "; for i in {1..400}; do echo > f$i; done")  # fmt: skip
     began = time.process_time()
@@ -543,22 +540,21 @@ def test_a_burst_of_lines_waits_too(start):  # noqa: F811
     server = start()
     server.share.burst, server.share.rate = 0.2, 0.0001  # what is used never comes back
     ran = []
-    real = Shell.run_line
 
-    def costly(self, text, io):
+    def costly(unit, shell, text, io):
         ran.append(text)
         time.sleep(1)
-        server.share.spend("127.0.0.1", 1)
-        return real(self, "true", io)
+        server.share.spend(unit, 1)
+        return 0
 
     client = login(server)
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(Shell, "run_line", costly)
+        patch.setattr(server.workers, "run", costly)
         channels = [client.get_transport().open_session() for _ in range(9)]
         for channel in channels:  # kept: a channel nobody holds is closed
             channel.exec_command("x")
         time.sleep(2.5)
-        assert 1 <= len(ran) <= 6  # MAX_LINES at the same time, then nobody
+        assert 1 <= len(ran) <= 4  # those that run at the same time, then nobody
         client.close()
 
 

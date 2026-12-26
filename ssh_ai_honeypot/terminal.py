@@ -13,7 +13,7 @@ MAX_LINE = 8192
 WRITE_TIMEOUT = 10
 MAX_UPLOAD = 64 * 1024 * 1024
 MAX_PENDING = 256 * 1024
-MAX_STDIN = 1024 * 1024
+MAX_STDIN = 256 * 1024
 WORK_SHARE = 0.1  # seconds of editing between two reports
 
 

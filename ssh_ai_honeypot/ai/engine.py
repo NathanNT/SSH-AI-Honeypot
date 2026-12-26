@@ -268,7 +268,7 @@ class Engine:
             self.settings.extra_system_prompt,
             ",".join(m.name for m in models),
             request.line,
-            request.stdin or "",
+            request.whole or request.stdin or "",
             request.user,
             request.cwd,
             str(request.io.piped),

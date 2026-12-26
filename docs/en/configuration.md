@@ -36,6 +36,10 @@ message; run `ssh-ai-honeypot check-config` to check.
 | `HONEY_BAN_DURATION_SEC` | `300` | Seconds during which an address over the limit is refused |
 | `HONEY_MAX_CONNECTIONS` | `100` | Simultaneous connections, all addresses |
 | `HONEY_MAX_CONNECTIONS_PER_IP` | `8` | Simultaneous connections per address (per /64 in IPv6) |
+| `HONEY_SHELL_WORKERS` | `24` | Processes that run visitors' commands, all addresses |
+| `HONEY_SHELL_WORKERS_PER_IP` | `4` | Commands of one address that run at the same time; the next ones wait |
+| `HONEY_SHELL_WORKER_MB` | `128` | Memory of one of these processes, in MB; the system refuses more |
+| `HONEY_SHELL_TOTAL_MB` | `384` | Memory of all of them, in MB; past it, the largest one is ended |
 | `HONEY_IDLE_TIMEOUT_SEC` | `300` | Seconds without input before logout |
 | `HONEY_SESSION_TIMEOUT_SEC` | `3600` | Longest session, in seconds |
 | `HONEY_MAX_SLEEP_SEC` | `30` | Longest real wait for `sleep` and the like |

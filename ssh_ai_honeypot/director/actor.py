@@ -65,6 +65,7 @@ class Wings:
             gone = tuple(f"{login}:x:10" for login in vfs.stage.scene.users)
             kept = [x for x in mine.content.splitlines() if not (gone and x.startswith(gone))]
             mine.content = "\n".join(kept) + "\n"
+            vfs.mark("/etc/passwd")
 
     @classmethod
     def install(cls, vfs: Vfs, stage: Stage) -> None:
@@ -75,6 +76,7 @@ class Wings:
         if mine and ours and mine.origin != "attacker":
             known = {line.split(":")[0] for line in mine.content.splitlines()}
             mine.content += "".join(line + "\n" for line in ours.content.splitlines() if line.split(":")[0] not in known)  # fmt: skip
+            vfs.mark("/etc/passwd")
 
     def report(self, sid: str, vfs: Vfs, ip: str) -> None:
         """After each command: tell the director what can no longer change."""

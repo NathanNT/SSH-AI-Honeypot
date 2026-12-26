@@ -26,13 +26,13 @@ from .config import ConfigError, Settings
 from .director.actor import Wings
 from .geo import GeoLookup
 from .limits import AuthGate, BanList, ConnectionSlots, CpuShare, RateLimiter, Table, ip_unit
-from .meter import LimitReached, Meter, active
 from .persona import Persona
 from .sandbox.manager import Sandbox
 from .shell import IO, ExitShell, Incomplete, Interrupted, Shell
 from .store import Store
 from .terminal import Disconnected, IdleTimeout, Recorder, Terminal
 from .vfs import Vfs
+from .workers import Workers
 from .world import from_settings as world_from_settings
 
 # Scanners send garbage all day long: paramiko would print a traceback for each one.
@@ -49,8 +49,7 @@ MAX_COMMAND = 128 * 1024  # as Linux: one argument cannot be longer
 MAX_SUBSYSTEMS = 10
 MAX_HISTORY = 200_000  # characters, for one visitor
 MESSAGE_WORK = 0.05  # seconds of processor for reading messages, between two accounts
-TAB_CPU = 0.1  # seconds to look for the end of a name
-MAX_LINES = 6  # running at the same time for one visitor
+MAX_STATES = 256 * 1024 * 1024  # bytes of files kept for the visitors who may come back
 USERNAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 KEX = ("curve25519-sha256@libssh.org", "ecdh-sha2-nistp256", "ecdh-sha2-nistp384", "ecdh-sha2-nistp521", "diffie-hellman-group16-sha512", "diffie-hellman-group14-sha256")  # fmt: skip
 CIPHERS = ("aes128-ctr", "aes192-ctr", "aes256-ctr", "aes128-gcm@openssh.com", "aes256-gcm@openssh.com")  # fmt: skip
@@ -277,7 +276,8 @@ class HoneypotServer:
         self.rate = RateLimiter(settings.rate_max_commands, settings.rate_window)
         self.bans = BanList()
         self.share = CpuShare()
-        self.lines = ConnectionSlots(1 << 30, MAX_LINES)
+        self.lines = ConnectionSlots(1 << 30, settings.shell_workers_per_ip)
+        self.workers = Workers(settings, self.persona)
         self.slots = ConnectionSlots(settings.max_connections, settings.max_connections_per_ip)
         self.geo = GeoLookup(settings.geoip_db)
         self.states: Table = Table()
@@ -295,6 +295,7 @@ class HoneypotServer:
         sock.bind((self.settings.host, self.settings.port))
         sock.listen(100)
         sock.settimeout(0.5)
+        self.workers.start()  # nobody is served without confinement
         self.socket, self.port = sock, sock.getsockname()[1]
         return self.port
 
@@ -323,6 +324,7 @@ class HoneypotServer:
                 self.slots.leave(unit)
                 client.close()
         self.socket.close()
+        self.workers.close()
 
     def stop(self) -> None:
         self.stopping.set()
@@ -441,8 +443,9 @@ class HoneypotServer:
             state.vfs.seen.on = self.wings is not None
             self.states.pop(unit, None)
             self.states[unit] = state
-            while len(self.states) > 500:
-                self.states.popitem(last=False)
+            kept = sum(s.vfs.used for s in self.states.values())
+            while len(self.states) > 500 or kept > MAX_STATES and len(self.states) > 1:
+                kept -= self.states.popitem(last=False)[1].vfs.used
         return state
 
     # --- one shell or command
@@ -522,7 +525,7 @@ class HoneypotServer:
         while count < MAX_COMMANDS:
             prompt = ("> " if text else shell.prompt()) if pty else ""
             try:
-                line = term.read_line(prompt, history=shell.history, complete=lambda s: complete(shell, s))  # fmt: skip
+                line = term.read_line(prompt, history=shell.history, complete=lambda s: self.workers.complete(ip_unit(visitor.ip), shell, s))  # fmt: skip
             except Interrupted:
                 text, shell.status = "", 130
                 continue
@@ -593,7 +596,7 @@ class HoneypotServer:
             term.sleep(0.1)
         io = IO(term.read_all, term, term.err, piped=not term.pty, tty_in=term.pty)
         try:
-            status = shell.run_line(text, io)
+            status = self.workers.run(unit, shell, text, io)
             return status
         except Incomplete as exc:
             if mode == "shell":
@@ -644,51 +647,6 @@ def remember(history: list[str], line: str) -> None:
         size -= len(history.pop(0))
 
 
-def complete(shell: Shell, text: str) -> str:
-    """Tab: finish a command name or a path when there is a single candidate."""
-    before, active.meter = getattr(active, "meter", None), Meter(TAB_CPU)
-    try:
-        return candidates(shell, text)
-    except LimitReached:
-        return ""
-    finally:
-        active.meter = before
-
-
-def candidates(shell: Shell, text: str) -> str:
-    word = re.split(r"[\s;|&<>]", text)[-1]
-    first = len(re.split(r"[;|&]", text)[-1].split()) == (1 if word else 0)
-    try:
-        if first and "/" not in word:
-            if not word:
-                return ""
-            names = {n for d in ("/usr/bin", "/usr/sbin") for n in shell.vfs.listdir(d)}
-            found = [n + " " for n in names if n.startswith(word)]
-            stem = word
-        else:
-            folder, _, stem = word.rpartition("/")
-            home = shell.env.get("HOME", "/")
-            base = shell.path((folder or ("/" if "/" in word else ".")).replace("~", home, 1))
-            node = shell.vfs.get(base)
-            if not node or not shell.vfs.allowed(node, shell.user, 4):
-                return ""
-            base = shell.vfs.resolve(base)
-            names = [
-                n
-                for n in shell.vfs.listdir(base)
-                if n.startswith(stem) and (stem.startswith(".") or not n.startswith("."))
-            ]
-            if len(names) > 1:
-                return os.path.commonprefix(names)[len(stem) :]
-            found = [n + ("/" if shell.vfs.is_dir(shell.vfs.norm(n, base)) else " ") for n in names]
-    except OSError:
-        return ""
-    if not found:
-        return ""
-    common = os.path.commonprefix(found) if len(found) > 1 else found[0]
-    return common[len(stem) :]
-
-
 def serve(settings: Settings) -> None:
     if settings.director and not settings.world_seed:
         raise ConfigError("HONEY_DIRECTOR needs HONEY_WORLD_SEED: the decor belongs to the fictional company")  # fmt: skip
@@ -704,6 +662,7 @@ def serve(settings: Settings) -> None:
         print(f"  model {note}")
     names = ", ".join(m.name for m in engine.models)
     print(f"  models: {names or 'none (local emulation and fallback errors only)'}")
+    print(f"  shell: {settings.shell_workers} processes at most, {settings.shell_workers_per_ip} per address, {settings.shell_worker_mb} MB each")  # fmt: skip
     print(f"  sandbox: {sandbox.backend.name if sandbox else 'off'}")
     print(f"  retention: {settings.retention_days} days, database {store.path}")
     for name in ("SIGINT", "SIGTERM"):
