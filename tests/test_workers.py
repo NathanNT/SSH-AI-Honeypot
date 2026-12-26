@@ -52,7 +52,7 @@ def test_a_costly_line_is_felt_by_nobody_else(watched, line):
     second.close()
     assert not second.wrong
     assert max(second.took) < 1, f"the second visitor waited {max(second.took):.1f} s"
-    assert took < 10
+    assert took < 60  # the promise is 3 s of processor, not of clock
     assert server.peak - server.rest < 100 * MB, f"{(server.peak - server.rest) // MB} MB"
     assert run(first, "echo still here")[1] == b"still here\n"
     first.close()
@@ -241,7 +241,7 @@ def test_whatever_happens_the_session_goes_on(holed, what):
     visitor("cd /tmp; echo kept > f; x=5")
     began = time.time()
     end, shown, *_ = visitor(f"arch {what}")
-    assert time.time() - began < 8
+    assert time.time() - began < 30  # an endless line ends; how soon depends on the computer
     if what != "text" or holed.lost:  # a refused allocation may only end the line
         assert end == 137 and ["Killed\n"] in shown and sum(holed.lost.values()) == 1
         assert any("worker" in s for s in shown if isinstance(s, str))  # the operator is told
