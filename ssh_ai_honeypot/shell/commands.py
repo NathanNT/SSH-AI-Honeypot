@@ -869,6 +869,22 @@ def cat(sh, argv, io):
     return status
 
 
+@cmd("less", "more")
+def pager(sh, argv, io):
+    """The whole text at once, as when the output is not a screen."""
+    names = [a for a in argv[1:] if not a.startswith(("-", "+")) or a == "-"]
+    if any(a in ("--help", "-?", "--version", "-V") for a in argv[1:]):
+        return DELEGATE
+    if not names and io.tty_in:
+        io.err.write('Missing filename ("less --help" for help)\n' if argv[0] == "less" else "more: bad usage\nTry 'more --help' for more information.\n")  # fmt: skip
+        return 1
+    status = 0
+    for _name, text in inputs(sh, names, io, argv[0]):
+        status = 1 if text is None else status
+        io.out.write(text or "")
+    return status
+
+
 @cmd("head", "tail")
 def head_tail(sh, argv, io):
     argv = [re.sub(r"^-(\d+)$", r"-n\1", a) for a in argv]

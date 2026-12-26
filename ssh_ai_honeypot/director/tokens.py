@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
+import secrets
 import time
 
 DOORS = ("tools", "relay")
+FRESH = 60  # seconds during which a sealed request is accepted
 
 
 def _sign(secret: str, body: str) -> str:
@@ -35,3 +37,21 @@ def bearer(headers) -> str:
     """The token of a request, from either header that the two agent programs use."""
     value = (headers or {}).get("authorization", "")
     return value[7:].strip() if value.lower().startswith("bearer ") else (headers or {}).get("x-api-key", "")  # fmt: skip
+
+
+def _mac(secret: str, head: str, data: bytes) -> str:
+    return hmac.new(secret.encode(), f"honeypot-models\0{head}\0".encode() + data, hashlib.sha256).hexdigest()  # fmt: skip
+
+
+def seal(secret: str, data: bytes) -> str:
+    """Proves who wrote a request to the model broker, and that nothing in it was changed."""
+    head = f"{int(time.time())}.{secrets.token_hex(16)}"
+    return f"{head}.{_mac(secret, head, data)}"
+
+
+def opened(secret: str, value: str, data: bytes, now: float) -> str | None:
+    """The number used once, for the caller to remember. None for every kind of failure."""
+    match = re.fullmatch(r"((\d{1,12})\.([0-9a-f]{32}))\.([0-9a-f]{64})", value or "", re.A)
+    if len(secret) < 24 or not match or abs(now - int(match[2])) > FRESH:
+        return None
+    return match[3] if hmac.compare_digest(_mac(secret, match[1], data), match[4]) else None

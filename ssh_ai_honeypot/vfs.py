@@ -128,6 +128,9 @@ class Vfs:
     mixing: bool = False
     # This visitor displayed a file they had sent: no model sees the session again.
     private: bool = False
+    # This visitor spoke to the model, or tried several times: none answers them any more.
+    muted: bool = False
+    doubts: int = 0
 
     # --- paths
     @staticmethod

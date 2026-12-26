@@ -6,6 +6,7 @@ import json
 import time
 
 from ..actors import classify
+from ..ai.intent import HELD, KEPT
 from ..analysis import intent_of, sent, techniques_in, techniques_of_file
 from ..journeys import AGENT, journeys
 from ..store import Store
@@ -126,7 +127,7 @@ def health(store: Store, settings) -> list[dict]:
     ):
         if cap and spent >= cap * 0.9:
             out.append({"key": f"health.cap.{scope}", "value": "", "href": "/answers"})
-    calls = store.one("SELECT COUNT(*) AS n, COALESCE(SUM(error IS NOT NULL OR source='fallback'),0) AS bad FROM (SELECT error, source FROM answers WHERE ts>? AND source IN ('model','fallback') ORDER BY id DESC LIMIT 50)", (now - 3600,))  # fmt: skip
+    calls = store.one("SELECT COUNT(*) AS n, COALESCE(SUM(error IS NOT NULL OR source='fallback'),0) AS bad FROM (SELECT error, source FROM answers WHERE ts>? AND source IN ('model','fallback') AND COALESCE(error,'') NOT LIKE ? AND COALESCE(error,'') NOT LIKE ? ORDER BY id DESC LIMIT 50)", (now - 3600, KEPT + "%", HELD + "%"))  # fmt: skip
     if calls["n"] >= 5 and calls["bad"] * 2 >= calls["n"]:
         out.append({"key": "health.models", "value": "", "href": "/answers"})
     for x in store.rows("SELECT name, last_seen, rejected FROM sensors WHERE enabled=1 ORDER BY name"):  # fmt: skip
@@ -195,6 +196,9 @@ def figures(store: Store) -> dict:
         "sessions": row["n"],
         "sources": row["ips"],
         "logins": store.one("SELECT COUNT(*) AS n FROM auth WHERE ts>?", (since,))["n"],
+        "spoke": store.one(
+            "SELECT COUNT(DISTINCT session_id) AS n FROM answers WHERE error LIKE ?", (KEPT + "%",)
+        )["n"],
         "cost": store.spent("global", day),
         "cost_month": store.spent("global", day[:7]),
     }

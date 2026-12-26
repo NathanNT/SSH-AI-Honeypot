@@ -13,6 +13,8 @@ le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérif
 | `HONEY_HOSTKEY_DIR` | `data/hostkeys` | Dossier des clés d'hôte, créées au premier démarrage. Gardez-le : un serveur dont la clé change est suspect |
 | `HONEY_SSH_VERSION` | `SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7` | Version annoncée aux clients |
 | `HONEY_DEBUG` | `0` | 1 affiche les erreurs de session |
+| `HONEY_ALLOW_ROOT` | `0` | 1 laisse le serveur tourner en root ; sinon, il refuse |
+| `HONEY_CHECK_TARGET` | – | `check-prod` essaie de se connecter à ces `hôte:port`, séparés par des virgules, et échoue si l'un répond. Donnez un témoin à vous, qui répond depuis ailleurs |
 
 ## La machine montrée aux visiteurs
 
@@ -78,7 +80,7 @@ le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérif
 | `HONEY_ALERTS_DISCORD_WEBHOOK` | – | Adresse d'un webhook Discord. Un secret. Lue par `alerts run` seulement, voir [alertes](captures.md#alertes) |
 | `HONEY_ALERTS_TELEGRAM_TOKEN` | – | Jeton d'un bot Telegram. Un secret |
 | `HONEY_ALERTS_TELEGRAM_CHAT` | – | Conversation où écrit le bot : un numéro, ou `@canal` |
-| `HONEY_ALERTS_ON` | `file,person,lure,long` | Ce qui mérite un message : `file` (fichier), `person` (vraie personne), `lure` (compte piège), `long` (visite longue) |
+| `HONEY_ALERTS_ON` | `file,person,lure,long` | Ce qui mérite un message : `file` (fichier), `person` (vraie personne), `lure` (compte piège), `long` (visite longue), `model` (a parlé au modèle) |
 | `HONEY_ALERTS_LONG_MINUTES` | `10` | Minutes au bout desquelles une visite est longue |
 | `HONEY_ALERTS_PER_HOUR` | `6` | Messages par heure au plus ; le reste est regroupé |
 | `HONEY_ALERTS_LANG` | `fr` | `fr` ou `en` |
@@ -105,6 +107,17 @@ le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérif
 | `HONEY_BUDGET_GLOBAL_USD_PER_MONTH` | `10` | Toutes adresses, par mois |
 | `HONEY_BUDGET_IP_USD_PER_DAY` | `0.05` | Par adresse et par jour |
 | `HONEY_AI_CALLS_PER_IP_PER_HOUR` | `60` | Appels par adresse et par heure, même gratuits |
+
+## Le courtier des modèles
+
+| Variable | Défaut | Effet |
+|---|---|---|
+| `HONEY_MODELS_URL` | – | Où le leurre trouve le courtier (`ssh-ai-honeypot models`). Avec lui, `serve` refuse de démarrer s'il connaît une clé de fournisseur. Vide : le leurre appelle lui-même les fournisseurs, pour un essai local. Hors de votre réseau, HTTPS seulement |
+| `HONEY_MODELS_SECRET` | – | Partagé par le leurre et le courtier, pour signer les demandes : 24 caractères au moins. Il ne donne aucun accès aux fournisseurs |
+| `HONEY_MODELS_HOST` | `127.0.0.1` | Adresse d'écoute du courtier |
+| `HONEY_MODELS_PORT` | `8792` | Port d'écoute du courtier |
+| `HONEY_MODELS_ALLOW_REMOTE` | `0` | 1 autorise une autre adresse que localhost, dans un réseau privé |
+| `HONEY_MODELS_CALLS_PER_HOUR` | `600` | Appels par heure que le courtier accepte, tous visiteurs confondus |
 
 ## Passage vers une VM
 

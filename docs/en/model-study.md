@@ -107,7 +107,8 @@ python -m bench.run --budget-usd 0.50 --repeat 5   # real calls, on the keys in 
 
 Results go to `bench/results/`. A run with `--simulate` calls nothing and is labelled as simulated.
 
-**Results measured so far: none.**
+**Results measured so far: none.** The barriers against injections have their own bench, which needs no model:
+see [speaking to the model](architecture.md#speaking-to-the-model).
 
 ## Not verified
 

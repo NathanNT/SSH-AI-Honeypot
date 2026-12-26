@@ -13,6 +13,8 @@ message; run `ssh-ai-honeypot check-config` to check.
 | `HONEY_HOSTKEY_DIR` | `data/hostkeys` | Folder of the host keys, created at first start. Keep it: a server whose key changes is suspicious |
 | `HONEY_SSH_VERSION` | `SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7` | Version string sent to clients |
 | `HONEY_DEBUG` | `0` | 1 prints session errors |
+| `HONEY_ALLOW_ROOT` | `0` | 1 lets the server run as root; without it, it refuses |
+| `HONEY_CHECK_TARGET` | – | `check-prod` tries to connect to these `host:port`, separated by commas, and fails if one answers. Give a witness of your own that answers from elsewhere |
 
 ## The machine visitors see
 
@@ -78,7 +80,7 @@ message; run `ssh-ai-honeypot check-config` to check.
 | `HONEY_ALERTS_DISCORD_WEBHOOK` | – | Address of a Discord webhook. A secret. Read by `alerts run` only, see [alerts](captures.md#alerts) |
 | `HONEY_ALERTS_TELEGRAM_TOKEN` | – | Token of a Telegram bot. A secret |
 | `HONEY_ALERTS_TELEGRAM_CHAT` | – | Conversation where the bot writes: a number, or `@channel` |
-| `HONEY_ALERTS_ON` | `file,person,lure,long` | What deserves a message: `file`, `person`, `lure`, `long` |
+| `HONEY_ALERTS_ON` | `file,person,lure,long` | What deserves a message: `file`, `person`, `lure`, `long`, `model` |
 | `HONEY_ALERTS_LONG_MINUTES` | `10` | Minutes after which a visit is long |
 | `HONEY_ALERTS_PER_HOUR` | `6` | Most messages in an hour; the rest is grouped |
 | `HONEY_ALERTS_LANG` | `fr` | `fr` or `en` |
@@ -105,6 +107,17 @@ message; run `ssh-ai-honeypot check-config` to check.
 | `HONEY_BUDGET_GLOBAL_USD_PER_MONTH` | `10` | All addresses, per month |
 | `HONEY_BUDGET_IP_USD_PER_DAY` | `0.05` | Per address, per day |
 | `HONEY_AI_CALLS_PER_IP_PER_HOUR` | `60` | Calls per address and per hour, even free ones |
+
+## The model broker
+
+| Variable | Default | Effect |
+|---|---|---|
+| `HONEY_MODELS_URL` | – | Where the honeypot finds the broker (`ssh-ai-honeypot models`). With it, `serve` refuses to start if it knows a provider key. Empty: the honeypot calls the providers itself, for a local trial. Outside your own network, HTTPS only |
+| `HONEY_MODELS_SECRET` | – | Shared by the honeypot and the broker, to sign requests: 24 characters or more. It gives no access to the providers |
+| `HONEY_MODELS_HOST` | `127.0.0.1` | Listening address of the broker |
+| `HONEY_MODELS_PORT` | `8792` | Listening port of the broker |
+| `HONEY_MODELS_ALLOW_REMOTE` | `0` | 1 allows an address other than localhost, inside a private network |
+| `HONEY_MODELS_CALLS_PER_HOUR` | `600` | Calls per hour that the broker accepts, for all visitors |
 
 ## Pass-through to a VM
 

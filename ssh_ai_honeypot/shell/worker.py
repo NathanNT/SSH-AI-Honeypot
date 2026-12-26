@@ -292,7 +292,11 @@ def main() -> None:
         pass  # the server is gone, or does not want this worker any more
     except Exception as exc:  # the server shows it to the operator, and starts another one
         try:
-            link.send("broken", kind=type(exc).__name__)
+            link.send(
+                "broken",
+                kind=type(exc).__name__,
+                detail=str(exc)[:200] if isinstance(exc, OSError) else "",
+            )
         except Exception:
             os._exit(1)
     os._exit(0)

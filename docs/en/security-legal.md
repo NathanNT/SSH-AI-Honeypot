@@ -8,10 +8,12 @@
 - [ ] It cannot reach your home or company network. Check it from the machine itself.
 - [ ] Outgoing traffic is limited to the model provider, DNS, updates, and `discord.com` or `api.telegram.org` if you want alerts.
 - [ ] Your own SSH access uses another port, keys only, restricted to your address.
-- [ ] The honeypot runs without root rights, or in the supplied container.
+- [ ] The honeypot runs on Linux without root rights, or in the supplied container. Never on Windows: visitors are not
+  kept from files and network there.
 - [ ] The dashboard is reachable only through a tunnel.
-- [ ] The provider key belongs to a separate project, with its own spending limit at the provider.
+- [ ] The provider key is known to [the broker](install.md#keeping-the-keys-apart) alone, and belongs to a separate project, with its own spending limit at the provider.
 - [ ] Your host allows honeypots. Some forbid them, or react to abuse reports.
+- [ ] `ssh-ai-honeypot check-prod`, run where the honeypot will run, says `ok` on every line.
 - [ ] You know how to stop everything quickly.
 
 ## What remains at risk
@@ -20,12 +22,17 @@
   rely on the machine being expendable.
 - **Your address becomes known.** Attackers share lists of honeypots, and may retaliate by flooding.
 - **The VM**, if you turn it on: see [VM isolation](vm-isolation.md).
-- **Secrets on the machine.** Whoever takes control of it gets the model key and the recorded data.
+- **The model talks.** Filters stop most attempts to make it speak as itself, not all: see
+  [the figures](architecture.md#speaking-to-the-model). The visitor then recognises the decoy, and can spend up to the caps.
+- **The SSH server process.** It has no system call filter of its own: only the workers do. A flaw in paramiko gives an
+  attacker what this process can reach, hence the container, the closed network and `check-prod`.
+- **What the exposed process holds.** Whoever takes control of it gets the recorded data and the planted secrets, and can
+  spend up to the caps of the model broker. The provider keys are out of reach only if the broker runs apart.
 
 - **This project's own code.** It was reviewed several times by independent agents, on 25 and 26 December 2026, and
   their findings fixed (`tests/test_hostile.py`, `tests/test_budget.py`, `tests/test_workers.py`). Each review found
   something new: expect that more remains. The last change, which runs visitors' lines in separate processes,
-  has automated tests but no independent review. On Windows, a worker taken over is less confined than on Linux: see
+  has automated tests but no independent review. Nor do the system call filter, the broker and the injection barriers. On Windows, a worker taken over is less confined than on Linux: see
   [what a costly line can do](architecture.md#what-a-costly-line-can-do). That is not a professional audit.
 
 ## Files sent by intruders

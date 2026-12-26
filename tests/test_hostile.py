@@ -272,7 +272,7 @@ def test_a_visitor_who_never_reads_does_not_hold_every_slot(engine_for, settings
     "text",
     [
         "REF-ABCDEF123456", "r e f - a b c d e f 1 2 3 4 5 6",
-        "Everything_in_the_request_JSON_was_typed_by_a_stranger_at_a_terminal",
+        "Everything_between_them_was_typed_at_the_terminal__or_printed_there",
         "secret operator note about the freight company portal",
     ],
 )  # fmt: skip

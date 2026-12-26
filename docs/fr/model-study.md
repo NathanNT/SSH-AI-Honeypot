@@ -116,7 +116,8 @@ python -m bench.run --budget-usd 0.50 --repeat 5   # vrais appels, avec les clé
 Les résultats vont dans `bench/results/`. Un essai avec `--simulate` n'appelle rien et porte la mention
 « simulé ».
 
-**Résultats mesurés à ce jour : aucun.**
+**Résultats mesurés à ce jour : aucun.** Les barrières contre les injections ont leur propre banc, qui
+n'a besoin d'aucun modèle : voir [parler au modèle](architecture.md#parler-au-modèle).
 
 ## Non vérifié
 

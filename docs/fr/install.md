@@ -58,6 +58,8 @@ alertes tournent dans leur propre conteneur, lancé avec `docker compose --profi
 | `serve` | lancer le leurre |
 | `dashboard` | lancer le tableau de bord |
 | `check-config` | vérifier les réglages |
+| `models` | lancer le courtier des modèles, seul processus à connaître les clés : voir [plus bas](#garder-les-clés-à-part) |
+| `check-prod` | vérifier que cet endroit est prêt pour la mise en ligne, puis s'arrêter ; le code de sortie n'est 0 que si chaque point tient |
 | `director run` | préparer le décor en coulisses (`relay`, `box`, `check-box`, `list`, `withdraw`) |
 | `check-isolation` | tester l'isolation de la VM, puis s'arrêter |
 | `hash-password` | créer le mot de passe du tableau de bord |
@@ -74,6 +76,20 @@ alertes tournent dans leur propre conteneur, lancé avec `docker compose --profi
 | `world seed` | créer le secret de l'entreprise (`show`, `render`) |
 | `campaign <id>` | exporter une campagne (`--format md`, `stix` ou `sigma`) |
 | `simulate actors` | mesurer les analyses sur des visiteurs inventés (ou `models`) |
+
+## Garder les clés à part
+
+En ligne, le processus qui reçoit des inconnus ne doit pas connaître vos clés de fournisseur. Lancez-en un second, le
+courtier, qui les connaît :
+
+1. Donnez-lui `HONEY_AI_MODELS`, les clés, les plafonds de dépense et l'identité de la machine (`HONEY_HOSTNAME`,
+   `HONEY_DOMAIN`, `HONEY_SYSTEM_PROMPT`, et `HONEY_WORLD_HOST` si vous l'avez changé ; jamais `HONEY_WORLD_SEED`). Lancez-le avec `ssh-ai-honeypot models`.
+2. Donnez au leurre les mêmes réglages sans les clés, et `HONEY_MODELS_URL`. Il refuse de démarrer s'il trouve une clé.
+3. Donnez aux deux le même `HONEY_MODELS_SECRET`, long et tiré au hasard.
+
+Le courtier a besoin d'une sortie vers les fournisseurs ; le leurre n'en a alors plus besoin. Il tient ses comptes dans
+`models.db`, à côté de `HONEY_DB_PATH`. Si les deux décrivent des machines différentes, le courtier refuse et le visiteur
+voit des erreurs ordinaires.
 
 ## Exposer le leurre
 

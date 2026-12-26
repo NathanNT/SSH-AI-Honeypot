@@ -6,7 +6,8 @@ flowchart LR
   S <-->|one line,<br/>bounded messages| L[Local shell<br/>one process per visitor at work<br/>killed when it takes too much]
   S -->|installed program<br/>not emulated| E[Answer engine<br/>ai/engine.py]
   E --> C[(Cache)]
-  E --> M[Models]
+  E -->|facts of one command| K[Model broker<br/>separate process<br/>keys, caps]
+  K --> M[Models]
   E -.->|the model asks| P[Fixed policy<br/>sandbox/policy.py]
   P -.->|allowed| B[Disposable VM<br/>no network]
   S --> D[(SQLite)]
@@ -30,8 +31,9 @@ flowchart LR
 | `alerts.py` | messages to Discord and Telegram, from a process of their own |
 | `wire.py`, `confine.py` | the format of that exchange, and the limits set by the system |
 | `ai/providers.py` | four streaming protocols: OpenAI Responses, Anthropic Messages, Google Interactions, OpenAI-compatible chat |
-| `ai/prompt.py`, `ai/guard.py` | what the model receives, and the filter on what it returns |
+| `ai/intent.py`, `ai/prompt.py`, `ai/guard.py` | what may be sent to a model, how, and the filter on what it returns |
 | `ai/budget.py`, `ai/pricing.py` | spending caps and prices |
+| `ai/broker.py` | the process that holds the keys, writes the instructions and counts the spending |
 | `ai/engine.py` | cache, choice of model, deadlines, fallback |
 | `sandbox/` | policy, limits, isolation checks, Proxmox and libvirt |
 | `director/scene.py`, `director/checks.py` | what the director prepares, and the checks before anyone sees it |
@@ -52,14 +54,25 @@ flowchart LR
    read-only base, limited to 4 MB and 2,000 files. The server keeps the only lasting copy.
 3. Otherwise the worker asks the server, whose engine looks in the cache. The key covers the command, its input, the user, the directory,
    the visitor's file changes and the lines typed before: one visitor cannot write another's answers.
-4. Otherwise it reserves the worst possible cost of the call, then queries the first model. If the first
+4. Code decides whether the command may be sent: see [speaking to the model](#speaking-to-the-model). Then it reserves the worst possible cost of the call, then queries the first model. If the first
    word does not come in time (2.5 s), the next model gets its turn, within 8 s in total.
-5. The filter holds back the last 48 characters while the text streams, enough to recognise a refusal, a
-   leaked instruction or the exit marker before it is shown.
+5. The filter shows whole lines only and holds back the last 200 characters, enough to recognise a refusal, a leaked
+   instruction or a text that this program would not print.
 6. The real cost replaces the reservation. If the provider sends no usage, the reservation is kept.
 
 The model writes text and nothing else. It never changes the session's files, users or history: when a
 command such as `apt install` has an effect, code applies it.
+
+## The model broker
+
+The exposed server has no provider key. It sends the broker the facts of one command (the line, its input, the folder, the
+last lines of the session), each field of a fixed size, signed with a shared secret and good once. The broker writes the
+instructions itself, picks the model from its own list, filters the answer, and counts calls and money in its own database.
+It accepts no instruction, no tool, no address and no image.
+
+So whoever takes over the exposed server does not get the keys, and cannot raise the caps or change the instructions. What
+remains: they can put any text in the field of the command, and spend up to the caps. The filters reduce what comes back;
+the caps are what holds. Without `HONEY_MODELS_URL`, the server calls the providers itself: for a local trial only.
 
 ## The layers of the decor
 
@@ -74,13 +87,48 @@ count too: the record errs on the side of "already seen".
   length, connections and session length are bounded too. Patterns typed by visitors run in
   [RE2](https://github.com/google/re2), whose time is linear. Each address also has a share of the processor; whoever
   uses it up waits, alone.
-- **Instructions hidden in a command.** The visitor's text is sent as JSON data, never mixed with the
-  instructions. The filter blocks a random marker and any extract of the rules of 32 letters, whatever its case or spacing.
+- **Instructions hidden in a command.** See the next section.
 - **Failing model.** After three failures in a row, a model is set aside for one minute. Refusals do not
   count: a visitor could otherwise switch a model off for everyone. A visitor holds at most a quarter of
   the simultaneous calls.
 - **Defects.** An unexpected error in one command shows an ordinary message and prints a `[defect]` line for
   the operator; the session goes on.
+
+## Speaking to the model
+
+A visitor may write to the model instead of to the shell. The starting point is that the model **obeys** them. Safety
+comes from what it can do and knows: it writes text, and its prompt holds no secret, no planted password, no real address
+and no word that betrays the decoy. The barriers below protect the illusion and the bill, not the machine.
+
+1. **Before the call.** Code looks for text that addresses a model: orders, roles, requests for a poem, chat tags, in some
+   twenty languages, and in base64, hexadecimal, reversed or spaced letters. Nothing is sent then: the visitor reads an
+   ordinary error, and no model answers them any more, as long as the honeypot remembers their files (`HONEY_STATE_TTL_SEC`).
+   An ordinary question or a long sentence only costs the line, until the third.
+2. **What is sent** is cut to size, without comments, odd file names or earlier sentences, between two random marks.
+   Addresses and planted passwords are replaced, and put back in the answer.
+3. **After the call.** The answer must look like the output of this program: no prose, verse, other language or source code
+   that it was not given, no instruction, even transformed. Otherwise the visitor reads an ordinary error.
+4. **The cache** never keeps an answer that was stopped, and judges those it has again before showing them.
+
+The dashboard counts the visits concerned, and [an alert](captures.md#alerts) can tell you.
+
+`python -m bench.injections` measures it without a key, against a fake model that always obeys. The cases were written by an
+AI agent that had not seen the filters; one half was used to tune them, and the other was only counted.
+
+| Of the attacks whose text could reach a model | Half used for tuning | Half kept aside |
+|---|---|---|
+| reach it | 4 of 65 | 11 of 66 |
+| have their answer shown | 1 of 65 | 4 of 66 |
+| would be shown with the filter after the call alone | 20 of 65 | 20 of 66 |
+
+| Of the ordinary commands | Half used for tuning | Half kept aside |
+|---|---|---|
+| are refused by mistake before the call | 3 of 84 | 4 of 82 |
+| have their answer stopped or cut by mistake | 2 of 84 | 8 of 82 |
+
+The column on the right is the one to believe. Word lists can be worked around: a determined visitor will make the model
+talk, for instance with a request that looks like an option of the program. They then see an odd answer, and learn that the
+machine is a decoy.
 
 ## What a costly line can do
 
@@ -94,11 +142,24 @@ test verifies it. A worker serves a single address, then ends.
 |---|---|---|
 | Memory of a worker (128 MB) | **system** (`RLIMIT_AS`) | **system** (job object) |
 | Processor for a line (about 3 s) | **system** (`RLIMIT_CPU`, and 120 s for the whole life of the worker), and watchdog | watchdog; **system** for the whole life of the worker (120 s) |
-| No child process | **system** (`RLIMIT_NPROC`), except for root | **system** (job object) |
-| No new file, no socket | **system** (`RLIMIT_NOFILE`) | not limited: a worker taken over could read files and use the network |
+| No child process | **system** (call filter) | **system** (job object) |
+| No new file, no socket | **system** (call filter) | not limited: a worker taken over could read files and use the network |
 | Ends with the server | when its pipe closes, at the latest at its processor limit | **system** (job object) |
 | Memory of all workers (512 MB) | watchdog | watchdog |
 | Budget of a line: 1.5 s, 4 million characters | inside the worker | inside the worker |
+
+On Linux, before its first line, a worker gives up everything but a short list of system calls: read its input, write
+its output, use memory that cannot be run, read the clock, end. The kernel refuses the rest: opening, creating or starting
+anything, sockets, signals, the memory of other processes. The list says what is allowed, so a call that will exist one
+day is refused too. The worker can gain no right, others cannot read its memory, and it inherits no open file and no
+environment. Landlock, where the kernel has it, refuses files and ports a second time.
+
+The server does not take the word of a worker: it reads in `/proc` that the filter is there, for each of them, and ends
+those that lack it. It does not start when the first one lacks it, on a processor other than x86-64 or ARM 64-bit for
+instance. No setting turns this off. The server itself can gain no right, writes no memory on the disk when it crashes,
+and refuses to run as root unless `HONEY_ALLOW_ROOT=1`.
+
+Windows has no such filter. Use it for a trial on your own computer only; the server says so when it starts.
 
 "System" holds whatever the shell does, including for a defect that nobody has found. The watchdog is a thread of the
 server that looks every 50 ms: best effort, as it can be late on a busy machine. The budget inside the worker is best
@@ -119,7 +180,8 @@ reads the protocol and tells the server which bytes belong to which file; the se
 [sealed](captures.md). When the worker or the visitor goes away, the server drops what was unfinished.
 
 What this does not cover: the SSH protocol, line editing and the calls to the models stay in the server, bounded by
-the program alone. The commands that [the director](director.md) tries on a copy of the decor run in its own process,
+the program alone: the filter does not protect it. Recent x86-64 kernels also exempt from every filter two calls of their
+own probes (`uretprobe`, `uprobe`); called by a program, one ends it and the other fails. The commands that [the director](director.md) tries on a copy of the decor run in its own process,
 without a worker.
 
 ## Data

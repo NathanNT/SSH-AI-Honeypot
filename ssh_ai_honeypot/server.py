@@ -23,6 +23,7 @@ from paramiko.packet import Packetizer
 
 from .ai.engine import Engine, Visitor
 from .config import ConfigError, Settings
+from .confine import LOOPBACK, harden
 from .director.actor import Wings
 from .geo import GeoLookup
 from .limits import AuthGate, BanList, ConnectionSlots, CpuShare, RateLimiter, Table, ip_unit
@@ -651,7 +652,7 @@ class HoneypotServer:
                 if mode == "shell":
                     remember(shell.history, text)
                 if visitor.source == "local":
-                    shell.transcript.append((text[:500], output[:1000]))
+                    shell.transcript.append((text[:500], ""))  # a model needs no file that was read
                     del shell.transcript[:-20]
                 if self.world:
                     self.world.on_text(self.store, visitor.sid, None, text, output)
@@ -723,6 +724,13 @@ def remember(history: list[str], line: str) -> None:
 
 
 def serve(settings: Settings) -> None:
+    notes = harden(settings.allow_root)
+    if settings.models_url:
+        known = sorted(k for k in settings.secrets if k.endswith("_API_KEY"))
+        if known:
+            raise ConfigError(f"HONEY_MODELS_URL is set, so this process must not know {', '.join(known)}: give it to `models` only")  # fmt: skip
+        if len(settings.models_secret) < 24:
+            raise ConfigError("HONEY_MODELS_SECRET: 24 characters or more, the same for the server and the broker")  # fmt: skip
     if settings.director and not settings.world_seed:
         raise ConfigError("HONEY_DIRECTOR needs HONEY_WORLD_SEED: the decor belongs to the fictional company")  # fmt: skip
     store = Store(settings)
@@ -733,9 +741,18 @@ def serve(settings: Settings) -> None:
     port = server.bind()
     sys.setswitchinterval(0.001)  # a busy visitor gives way to the others five times sooner
     print(f"SSH honeypot on {settings.host}:{port} as {persona.hostname}")
+    if sys.platform != "linux" and settings.host not in LOOPBACK:
+        print(
+            "  WARNING: reachable from other machines, on a system where visitors are poorly confined"
+        )
+    for note in notes:
+        print(f"  note: {note}")
+    print(f"  confinement of visitors: {', '.join(server.workers.limits)}")
     for note in engine.notes:
         print(f"  model {note}")
     names = ", ".join(m.name for m in engine.models)
+    if settings.models_url:
+        print(f"  models behind {settings.models_url}: no key here")
     print(f"  models: {names or 'none (local emulation and fallback errors only)'}")
     print(f"  shell: {settings.shell_workers} processes at most, {settings.shell_workers_per_ip} per address, {settings.shell_worker_mb} MB each")  # fmt: skip
     print(f"  files sent by visitors: {f'kept in {settings.quarantine_dir}' if settings.capture_files else 'refused'}")  # fmt: skip

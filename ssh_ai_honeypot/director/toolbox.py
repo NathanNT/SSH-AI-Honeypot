@@ -12,6 +12,7 @@ import re
 import threading
 import time
 
+from ..ai.intent import KEPT, ORDER, judge
 from ..config import Settings
 from ..persona import Persona
 from ..shell import IO, Buffer, ExitShell, Incomplete, Shell
@@ -113,10 +114,15 @@ class Toolbox:
         sid = self.run["session_id"]
         if self.store.one("SELECT 1 AS x FROM sessions WHERE id=? AND private=1", (sid,)):
             raise Refused("this session can no longer be read")  # it shows a file that was sent
+        if self.store.one("SELECT 1 AS x FROM answers WHERE session_id=? AND error LIKE ?", (sid, KEPT + "%")):  # fmt: skip
+            raise Refused("this session can no longer be read")  # it speaks to the model
         rows = self.store.rows("SELECT line,output,status FROM (SELECT * FROM commands WHERE session_id=? ORDER BY id DESC LIMIT 40) ORDER BY id", (sid,))  # fmt: skip
         session = (
             self.store.one("SELECT ip,username,started FROM sessions WHERE id=?", (sid,)) or {}
         )
+        whole = [r["line"] for r in rows] + [r["output"] or "" for r in rows]
+        if any(judge(text)[0] == ORDER for text in [*whole, "\n".join(whole[: len(rows)])]):
+            raise Refused("this session can no longer be read")
         ip = session.get("ip") or "-"
         data = []
         for r in rows:

@@ -20,6 +20,9 @@
 | Fichiers reçus : codés sur le disque, jamais ouverts | Un échantillon ne peut pas être lancé par erreur, et un antivirus ne le retire pas. |
 | Une quarantaine pleine refuse les nouveaux fichiers | Supprimer les plus anciens laisserait un intrus effacer ce que d'autres ont laissé. |
 | Des alertes envoyées par un processus à part | Le serveur exposé ne détient aucun de vos secrets pour elles, et n'attend jamais. |
+| Une liste d'appels système permis, pas d'appels interdits | Ce à quoi personne n'a pensé est refusé aussi. Sans le filtre, le serveur ne démarre pas. |
+| Les clés des fournisseurs chez un courtier à part | Le processus qui reçoit des inconnus ne peut pas livrer ce qu'il ignore. Le courtier reçoit des faits, jamais des consignes. |
+| Du code, pas un second modèle, décide de ce qui parle à un modèle | Un modèle qui juge se laisse convaincre aussi, coûte du temps et de l'argent, et ne se teste pas ligne par ligne. |
 | Aucun lien vers un antivirus en ligne dans le tableau de bord | Aucune page ne mène dehors. L'empreinte se copie. |
 | SQLite, deux processus | Suffisant pour ce trafic ; le tableau de bord n'est pas dans le processus exposé. |
 | Aucun service de localisation en ligne | Les adresses des visiteurs restent chez vous. |
@@ -75,3 +78,9 @@ attendent quelques secondes et des lignes finissent par `Killed`.
 - Le directeur avec un vrai agent, sa boîte et son relais : voir [le directeur](director.md#non-vérifié).
 - Les fichiers de conteneurs dans leur ensemble : la plateforme a tourné une fois à la main le 25 décembre 2026, sans le
   directeur et avant l'ajout des réglages de données personnelles et du service `clean`.
+- L'enfermement des exécutants a été essayé sur x86-64 avec un seul noyau (6.18) et Python 3.12. ARM 64 bits, Landlock et
+  les autres versions de Python sous Linux ne l'ont pas été.
+- `check-prod` n'a jamais tourné dans un conteneur où chaque point tient : seulement dans des tests, et sur une machine qui
+  ne convient pas.
+- Les chiffres sur les injections viennent d'un faux modèle et de 297 cas inventés, pas de vrais visiteurs ni d'un vrai
+  modèle.

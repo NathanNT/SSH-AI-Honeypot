@@ -6,13 +6,15 @@ cannot alter the behaviour of another one.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+from urllib.parse import urlsplit
 
-ALERTS = ("file", "person", "lure", "long")
+ALERTS = ("file", "person", "lure", "long", "model")
 DISCORD = re.compile(r"https://discord\.com/api/webhooks/(\d{5,25})/([\w-]{20,200})", re.A)
 TELEGRAM = re.compile(r"\d{5,20}:[\w-]{20,100}", re.A)
 CHAT = re.compile(r"-?\d{1,20}|@\w{3,64}", re.A)
@@ -42,6 +44,24 @@ def read_dotenv(path: Path) -> dict[str, str]:
     return values
 
 
+def environment(dotenv: Path | None = None) -> dict[str, str]:
+    """The .env file, under the variables of the process."""
+    return {**read_dotenv(dotenv or Path(".env")), **os.environ}
+
+
+def inside(url: str) -> bool:
+    """HTTPS, or a host that is on this machine or on a private network: nothing readable goes further."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if parts.scheme == "https":
+        return bool(host)
+    try:
+        near = ipaddress.ip_address(host).is_private
+    except ValueError:
+        near = bool(host) and "." not in host  # the name of a service
+    return parts.scheme == "http" and near
+
+
 def words(text: str) -> list[str]:
     """A list written with commas."""
     return [x.strip() for x in text.split(",") if x.strip()]
@@ -59,6 +79,8 @@ class Settings:
     hostkey_dir: str = _env("HONEY_HOSTKEY_DIR", "data/hostkeys")
     ssh_version: str = _env("HONEY_SSH_VERSION", "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7")
     debug: bool = _env("HONEY_DEBUG", False, bool)
+    allow_root: bool = _env("HONEY_ALLOW_ROOT", False, bool)
+    check_target: str = _env("HONEY_CHECK_TARGET", "")
 
     # --- Persona
     hostname: str = _env("HONEY_HOSTNAME", "web01")
@@ -132,6 +154,16 @@ class Settings:
     budget_global_month: float = _env("HONEY_BUDGET_GLOBAL_USD_PER_MONTH", 10.0, float)
     budget_ip_day: float = _env("HONEY_BUDGET_IP_USD_PER_DAY", 0.05, float)
     ai_calls_ip_hour: int = _env("HONEY_AI_CALLS_PER_IP_PER_HOUR", 60, int)
+
+    # --- The model broker: a process of its own that holds the keys (`models`)
+    models_host: str = _env("HONEY_MODELS_HOST", "127.0.0.1")
+    models_port: int = _env("HONEY_MODELS_PORT", 8792, int)
+    models_allow_remote: bool = _env("HONEY_MODELS_ALLOW_REMOTE", False, bool)
+    models_url: str = _env("HONEY_MODELS_URL", "")
+    models_secret: str = field(
+        default="", repr=False, metadata={"env": "HONEY_MODELS_SECRET", "kind": str}
+    )
+    models_calls_hour: int = _env("HONEY_MODELS_CALLS_PER_HOUR", 600, int)
 
     # --- Sandbox pass-through (off by default)
     sandbox_enabled: bool = _env("HONEY_SANDBOX_ENABLED", False, bool)
@@ -218,9 +250,7 @@ class Settings:
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None, dotenv: Path | None = None) -> Settings:
         if env is None:
-            merged = read_dotenv(dotenv or Path(".env"))
-            merged.update(os.environ)
-            env = merged
+            env = environment(dotenv)
         kwargs = {}
         for f in fields(cls):
             name = f.metadata.get("env")
@@ -255,6 +285,7 @@ class Settings:
                 raise ConfigError(message)
 
         need(0 <= self.port <= 65535, "HONEY_PORT must be between 0 and 65535")
+        need(all(re.fullmatch(r"[\w.\-\[\]:]+:\d{1,5}", x) for x in words(self.check_target)), "HONEY_CHECK_TARGET must look like host:port")  # fmt: skip
         need(self.ssh_version.startswith("SSH-2.0-"), "HONEY_SSH_VERSION must start with SSH-2.0-")
         need(
             self.store_passwords in {"clear", "hash", "none"},
@@ -279,6 +310,8 @@ class Settings:
             0 < self.ai_first_token_timeout <= self.ai_total_timeout,
             "AI timeouts: first token must be positive and not above the total",
         )
+        need(not self.models_url or inside(self.models_url), "HONEY_MODELS_URL must be https://, or http:// to a machine of your own network")  # fmt: skip
+        need(self.models_calls_hour >= 0, "HONEY_MODELS_CALLS_PER_HOUR must not be negative")
         for name in ("budget_global_day", "budget_global_month", "budget_ip_day"):
             need(getattr(self, name) >= 0, f"{name} must not be negative")
         need(self.director in {"", "fake", "claude", "codex"}, "HONEY_DIRECTOR must be fake, claude or codex")  # fmt: skip

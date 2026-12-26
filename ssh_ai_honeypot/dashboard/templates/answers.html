@@ -23,6 +23,10 @@
 {{ cap(t('answers.day'), figures.cost, settings.budget_global_day) }}
 {{ cap(t('answers.month'), figures.cost_month, settings.budget_global_month) }}
 </table></section>
+<section><h2>{{ t('answers.spoke') }}</h2>
+{% if figures.spoke %}<p>{{ t('answers.spoke.1') if figures.spoke == 1 else t('answers.spoke.n', n=num(figures.spoke)) }}</p>
+{% else %}<p class="empty">{{ t('answers.spoke.0') }}</p>{% endif %}
+</section>
 <section><h2>{{ t('answers.failures') }}</h2>
 {% if failures %}
 <div class="scroll"><table class="rows stack">

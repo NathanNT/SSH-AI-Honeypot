@@ -185,7 +185,7 @@ def test_answer_then_cache(engine_for, settings, api, store, make_shell):
 
 def test_output_is_streamed(engine_for, settings, api, make_shell):
     engine = engine_for(configured(settings, api, "groq"))
-    lines = [f"line number {i} of a long listing\n" for i in range(12)]
+    lines = [f"line number {i} of a long listing\n" for i in range(24)]
     api.reply = (200, [("message", {"choices": [{"delta": {"content": t}}]}) for t in lines])
     api.pause = 0.05
     runner, arrivals = make_shell(), []

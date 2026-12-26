@@ -266,8 +266,8 @@ def test_what_a_worker_may_still_do(holed, tmp_path):
     left = set(shown[0][0].split())
     if os.name == "nt":
         assert "process" not in left
-    else:  # the system sets no such limit on root: see docs/en/architecture.md
-        assert left <= ({"thread"} if os.geteuid() == 0 else set())
+    else:
+        assert left == set()
 
 
 def test_no_place_is_held_for_ever(monkeypatch):
@@ -300,6 +300,43 @@ def test_no_place_is_held_for_ever(monkeypatch):
         assert sorted(results) == [0, 0, 137] and pool.lost == {"place needed": 1}
     finally:
         waiting.set()
+        pool.close()
+
+
+def test_one_place_costs_one_line(monkeypatch):
+    """The watchdog may be the one that starts the next worker. While it is being born, nobody else is ended."""
+    import threading
+
+    from ssh_ai_honeypot import workers
+    from ssh_ai_honeypot.config import Settings
+
+    class Slow(workers.Worker):
+        def __init__(self, *args):
+            time.sleep(0.5)
+            super().__init__(*args)
+
+    monkeypatch.setattr(workers, "RESTING", 0.0)
+    holders = []
+    pool = workers.Workers(Settings(shell_workers=3), Both().persona)
+    try:
+        for n in range(3):
+            worker = pool.grow()
+            assert worker.ready.wait(20)
+            pool.take(worker, f"holder{n}", object()).asking = True
+            holders.append(worker)
+        assert pool.grow() is None  # never more than the setting says
+        monkeypatch.setattr(workers, "Worker", Slow)
+        real = pool.wait
+
+        def wait(*args):  # as soon as somebody waits, the watchdog looks all the time
+            threading.Thread(target=lambda: [pool.look() for _ in range(200)], daemon=True).start()
+            return real(*args)
+
+        monkeypatch.setattr(pool, "wait", wait)
+        assert pool.lease("new", object(), lambda: None).unit == "new"
+        ended = [w for w in holders if w.fate]
+        assert len(ended) == 1
+    finally:
         pool.close()
 
 

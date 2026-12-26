@@ -57,6 +57,8 @@ of their own, started with `docker compose --profile alerts up -d`.
 | `serve` | run the honeypot |
 | `dashboard` | run the dashboard |
 | `check-config` | validate the settings |
+| `models` | run the model broker, the only process with the provider keys: see [below](#keeping-the-keys-apart) |
+| `check-prod` | check that this place is fit to go online, then stop; the exit status is 0 only if every point holds |
 | `director run` | prepare the decor behind the scenes (`relay`, `box`, `check-box`, `list`, `withdraw`) |
 | `check-isolation` | test the isolation of the VM, then stop |
 | `hash-password` | create the dashboard password |
@@ -73,6 +75,18 @@ of their own, started with `docker compose --profile alerts up -d`.
 | `world seed` | create the company's secret (`show`, `render`) |
 | `campaign <id>` | export a campaign (`--format md`, `stix` or `sigma`) |
 | `simulate actors` | measure the analyses on invented visitors (or `models`) |
+
+## Keeping the keys apart
+
+Online, the process that receives strangers must not know your provider keys. Run a second one, the broker, that does:
+
+1. Give it `HONEY_AI_MODELS`, the keys, the spending caps and the identity of the machine (`HONEY_HOSTNAME`,
+   `HONEY_DOMAIN`, `HONEY_SYSTEM_PROMPT`, and `HONEY_WORLD_HOST` if you changed it; never `HONEY_WORLD_SEED`). Start it with `ssh-ai-honeypot models`.
+2. Give the honeypot the same settings without the keys, plus `HONEY_MODELS_URL`. It refuses to start if it finds a key.
+3. Give both the same `HONEY_MODELS_SECRET`, long and random.
+
+The broker needs a way out to the providers; the honeypot then needs none. It keeps its accounts in `models.db`, beside
+`HONEY_DB_PATH`. If the two describe different machines, the broker refuses and the visitor sees ordinary errors.
 
 ## Exposing the honeypot
 
