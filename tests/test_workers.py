@@ -213,9 +213,8 @@ def hole(sh, argv, io):
         while True: sh.emit("url", {"url": "x" * 1000, "tool": "x"})
     if what == "silent": time.sleep(60)
     if what == "rights":
-        import socket, subprocess
         out = []
-        for name, act in {"open": lambda: open(__import__("ssh_ai_honeypot").__file__).close(), "write": lambda: open(argv[2], "w").close(), "socket": lambda: socket.socket().close(), "process": lambda: subprocess.run([sys.executable, "-c", ""], check=True), "thread": lambda: __import__("threading").Thread(target=int).start()}.items():
+        for name, act in {"open": lambda: open(__import__("ssh_ai_honeypot").__file__).close(), "write": lambda: open(argv[2], "w").close(), "socket": lambda: __import__("socket").socket().close(), "process": lambda: __import__("subprocess").run([sys.executable, "-c", ""], check=True), "thread": lambda: __import__("threading").Thread(target=int).start()}.items():
             try: act(); out.append(name)
             except Exception: pass
         io.out.write(" ".join(out) + "\\n")

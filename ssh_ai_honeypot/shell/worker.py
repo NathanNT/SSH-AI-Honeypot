@@ -103,6 +103,7 @@ class Worker:
         self.vfs: Vfs | None = None
         self.sent = 0  # the changes of files up to this one are known to the server
         self.nodes: dict = {}
+        self.cpu = 3.0  # seconds for a line, told by the server
 
     def loop(self) -> None:
         while True:
@@ -139,7 +140,8 @@ class Worker:
         self.link.send("completed", text=found)
 
     def on_run(self, m: dict) -> None:
-        confine.allow(m["cpu"])
+        self.cpu = m["cpu"]
+        confine.allow(self.cpu)
         shell, link = self.shell(m), self.link
         io = IO(lambda: link.ask("stdin")["text"], Screen(link, "out"), Screen(link, "err"), m["piped"], m["tty_in"])  # fmt: skip
         end, wanted = "done", ""
@@ -151,6 +153,11 @@ class Worker:
             end, status = "exit", exc.status
         except Interrupted:
             end, status = "interrupted", 130
+        except BrokenPipeError:
+            raise
+        except OSError as exc:  # a library that wants a file: refused by the system
+            self.defect("line", exc)
+            status = shell.status = 1
         link.flush()
         self.sync()
         link.send("end", how=end, status=int(status), wanted=wanted, state=wire.pack_state(shell))
@@ -167,7 +174,7 @@ class Worker:
             external=self.external,
             emit=self.emit,
             sleep=lambda seconds: link.ask("sleep", seconds=float(seconds)),
-            defect=lambda where, exc: link.send("defect", where=str(where)[:100], kind=type(exc).__name__[:100], what=str(exc)[:200]),
+            defect=self.defect,
             ask=lambda prompt: link.ask("ask", prompt=prompt[:1000])["text"],
             readline=lambda prompt: link.ask("readline", prompt=prompt[:1000])["text"],
             pace=self.pace,
@@ -186,12 +193,13 @@ class Worker:
         self.link.flush()  # in the order of what happened
         self.link.send("event", kind=kind, data=data)
 
+    def defect(self, where: str, exc: Exception) -> None:
+        self.link.send("defect", where=str(where)[:100], kind=type(exc).__name__[:100], what=str(exc)[:200])  # fmt: skip
+
     def pace(self, seconds: float, wait: bool) -> None:
         if wait:  # the end of a statement in a client: a new budget here too
             self.link.ask("pace")
             confine.allow(self.cpu)
-
-    cpu = 3.0
 
     def sync(self) -> None:
         """The changes of files, and what the visitor was shown, before the server needs them."""
