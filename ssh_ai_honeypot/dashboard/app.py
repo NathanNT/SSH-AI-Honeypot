@@ -179,6 +179,7 @@ class Dashboard:
         self.known: tuple[float, list[dict]] = (0.0, [])
         self.watching = threading.Lock()
         self.watched: tuple[float, dict] = (0.0, {})
+        self.memory: dict[str, tuple[float, dict]] = {}
 
     # --- helpers
     def all_campaigns(self) -> list[dict]:
@@ -190,15 +191,20 @@ class Dashboard:
                 self.known = (time.monotonic(), found)
             return found
 
-    def campaign_of(self) -> dict[str, str]:
-        return {s["id"]: c["id"] for c in self.all_campaigns() for s in c["sessions"]}
+    def known_campaigns(self) -> list[dict]:
+        """What was found last, at once. The home page never waits: a newer answer is worked out apart."""
+        made, found = self.known
+        if (not made or time.monotonic() - made > 60) and not self.grouping.locked():
+            threading.Thread(target=self.all_campaigns, daemon=True).start()
+        return found
 
     def watch(self, fresh: bool = False) -> dict:
         """The last day, read session by session: kept for a few seconds."""
         with self.watching:
             made, found = self.watched
             if fresh or not made or time.monotonic() - made > 15:
-                found = data.watch(self.store, self.campaign_of())
+                groups = {s["id"]: c["id"] for c in self.known_campaigns() for s in c["sessions"]}
+                found = data.watch(self.store, groups, self.memory)
                 self.watched = (time.monotonic(), found)
             return found
 
@@ -315,7 +321,12 @@ class Dashboard:
             s["screen"] = data.tail(self.store, s) if n < LIVE_CARDS else []
         count = data.inside(self.store)  # exact, even when the list below is cut
         who = t("watch.nobody") if not count else t("watch.one") if count == 1 else t("watch.many", n=count)  # fmt: skip
-        return {"who": who, "cards": rows[:LIVE_CARDS], "others": rows[LIVE_CARDS:][:20]}
+        return {
+            "who": who,
+            "count": count,
+            "cards": rows[:LIVE_CARDS],
+            "others": rows[LIVE_CARDS:][:20],
+        }
 
     def overview(self, request: Request) -> Response:
         if not self.store.one("SELECT 1 AS x FROM sessions LIMIT 1"):
@@ -358,7 +369,7 @@ class Dashboard:
         s = report["session"]
         frames = self.store.one("SELECT COUNT(*) AS n FROM frames WHERE session_id=?", (sid,))["n"]
         left = self.settings.retention_days - int((time.time() - s["started"]) // 86400)
-        return self.page(request, "session.html", r=report, s=s, frames=frames, who=classify(self.store, sid), told=self.tell(sid, report), other=data.elsewhere(self.store, s), campaign=next((c for c in self.all_campaigns() if any(x["id"] == sid for x in c["sessions"])), None), left=max(0, left), decisions=data.decisions(self.store, sid), runs=data.director_runs(self.store, sid))  # fmt: skip
+        return self.page(request, "session.html", r=report, s=s, frames=frames, who=classify(self.store, sid), told=self.tell(sid, report), other=data.elsewhere(self.store, s), campaign=next((c for c in self.known_campaigns() if any(x["id"] == sid for x in c["sessions"])), None), left=max(0, left), decisions=data.decisions(self.store, sid), runs=data.director_runs(self.store, sid))  # fmt: skip
 
     def journeys(self, request: Request) -> Response:
         return self.page(request, "journeys.html", journeys=journeys(self.store)[:40])
@@ -504,7 +515,7 @@ class Dashboard:
                 "screen": [{k: visible(v) for k, v in x.items()} for x in s["screen"]],
             }
 
-        return JSONResponse({"who": live["who"], "rows": [brief(s) for s in live["cards"]], "others": [brief(s) for s in live["others"]]})  # fmt: skip
+        return JSONResponse({"who": live["who"], "count": live["count"], "rows": [brief(s) for s in live["cards"]], "others": [brief(s) for s in live["others"]]})  # fmt: skip
 
     def api_story(self, request: Request) -> Response:
         """The story of a session in progress, for the page to add what is new."""

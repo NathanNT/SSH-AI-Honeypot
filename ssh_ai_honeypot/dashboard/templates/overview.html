@@ -19,7 +19,7 @@
 </li>
 {% endfor %}
 </ul>
-<p class="others" data-live-others{% if not live.others %} hidden{% endif %}><span class="dim">{{ t('watch.others') }}</span> {% for s in live.others %}<a href="/sessions/{{ s.id }}">{{ s.ip | visible }}</a> {% endfor %}</p>
+<p class="others" data-live-others{% if not live.others %} hidden{% endif %}><span class="dim">{{ t('watch.others') }}</span> {% for s in live.others %}<a href="/sessions/{{ s.id }}">{{ s.ip | visible }}</a> {% endfor %}<a class="all" href="/sessions?only=live">{{ t('watch.everyone') }}</a></p>
 </section>
 
 {% if count %}
@@ -36,12 +36,12 @@
 </li>
 {% endfor %}
 </ul>
-{% if count > found %}<p><a href="/sessions?only=worth">{{ t('watch.all', n=watch.ids | length) }}</a></p>{% endif %}
+{% if count > found %}<p><a href="/sessions?only=worth">{{ t('watch.all') }}</a></p>{% endif %}
 </section>
 {% endif %}
 
 <section>
 <h2>{{ t('watch.rest') }}</h2>
-<p class="soft">{% if watch.rest %}{{ t('watch.rest.some', n=num(watch.rest), m=num(watch.silent)) }} {% endif %}{% if watch.last and not live.cards %}{{ t('watch.last') }} {{ (now - watch.last) | duration }}. {% endif %}<a href="/sessions">{{ t('watch.rest.all') }}</a></p>
+<p class="soft">{% if watch.rest %}{{ t('watch.rest.some', n=num(watch.rest), m=num(watch.silent)) }} {% endif %}{% if watch.unread %}{{ t('watch.unread', n=num(watch.unread)) }} {% endif %}{% if watch.last and not live.cards %}{{ t('watch.last') }} {{ (now - watch.last) | duration }}. {% endif %}<a href="/sessions">{{ t('watch.rest.all') }}</a></p>
 </section>
 {% endblock %}

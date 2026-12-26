@@ -18,6 +18,12 @@ async function load(url) {
   return response.json();
 }
 
+// Tabs scroll sideways on a phone: bring the current one into view.
+for (const here of document.querySelectorAll(".tabs [aria-current], .choices [aria-current]")) {
+  const bar = here.parentElement;
+  if (here.offsetLeft + here.offsetWidth > bar.offsetLeft + bar.clientWidth) bar.scrollLeft = here.offsetLeft - bar.offsetLeft - 24;
+}
+
 // The page keeps what it shows when the dashboard stops answering, and says so.
 const offline = $("#offline");
 function every(delay, url, draw) {
@@ -82,7 +88,7 @@ function watching(section) {
     cards.replaceChildren(...data.rows.map(drawCard));
     if (at) $(`a[href="${CSS.escape(at)}"]`, cards)?.focus();
     others.hidden = !data.others.length;
-    others.replaceChildren(others.firstElementChild, ...data.others.flatMap((row) => [" ", node("a", { href: "/sessions/" + encodeURIComponent(row.id) }, row.ip)]));
+    others.replaceChildren(others.firstElementChild, ...data.others.flatMap((row) => [" ", node("a", { href: "/sessions/" + encodeURIComponent(row.id) }, row.ip)]), " ", others.lastElementChild);
     bottom();
   });
 }

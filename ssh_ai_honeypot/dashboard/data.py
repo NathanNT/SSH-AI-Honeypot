@@ -14,7 +14,8 @@ from . import story
 DAY = 86400
 SCALE = 180  # seconds that a rhythm shows: the same for all, so that rows compare
 QUIET = 86400  # seconds without news from a decoy before we say so
-MAX_WATCHED = 400  # sessions of a day that are read one by one
+MAX_WATCHED = 1000  # sessions of a day that are read one by one
+REMEMBERED = 900  # seconds during which a finished session is not read again
 SOURCES = ("local", "cache", "model", "sandbox", "fallback")
 
 
@@ -68,16 +69,27 @@ def live(store: Store) -> list[dict]:
     return enrich(store, store.rows("SELECT * FROM sessions WHERE ended IS NULL ORDER BY started DESC LIMIT 50"))  # fmt: skip
 
 
-def watch(store: Store, group_of: dict[str, str]) -> dict:
-    """The last day: what deserves a look, and what the rest is made of."""
-    since = time.time() - DAY
-    rows = enrich(store, store.rows("SELECT * FROM sessions WHERE started>? AND EXISTS(SELECT 1 FROM commands c WHERE c.session_id=sessions.id) ORDER BY started DESC LIMIT ?", (since, MAX_WATCHED)))  # fmt: skip
+def watch(store: Store, group_of: dict[str, str], memory: dict[str, tuple[float, dict]] | None = None) -> dict:  # fmt: skip
+    """The last day: what deserves a look, and what the rest is made of.
+
+    `memory` keeps the finished sessions that were read before: on a busy day, only the new ones cost.
+    """
+    since, memory = time.time() - DAY, {} if memory is None else memory
+    rows = store.rows("SELECT * FROM sessions WHERE started>? AND EXISTS(SELECT 1 FROM commands c WHERE c.session_id=sessions.id) ORDER BY started DESC LIMIT ?", (since, MAX_WATCHED))  # fmt: skip
+    limit = time.time() - REMEMBERED
+    for sid in [k for k, (made, _) in memory.items() if made < limit]:
+        del memory[sid]
+    fresh = enrich(store, [s for s in rows if s["id"] not in memory])
+    memory |= {s["id"]: (time.time(), s) for s in fresh if s["ended"]}
+    read = {s["id"]: s for s in fresh}
+    rows = [read.get(s["id"]) or memory[s["id"]][1] for s in rows]
     total = store.one("SELECT COUNT(*) AS n FROM sessions WHERE started>?", (since,))["n"]
+    silent = store.one("SELECT COUNT(*) AS n FROM sessions WHERE started>? AND NOT EXISTS(SELECT 1 FROM commands c WHERE c.session_id=sessions.id)", (since,))["n"]  # fmt: skip
     found = story.worth([s for s in rows if s["ended"]], group_of)
     chosen = sum(1 + s["alike"] for s in found)
     live = sum(1 for s in rows if not s["ended"])
     last = store.one("SELECT ended FROM sessions WHERE ended IS NOT NULL ORDER BY ended DESC LIMIT 1")  # fmt: skip
-    return {"found": found, "ids": [s["id"] for s in rows if s["score"] >= story.WORTH], "rest": max(0, total - chosen - live), "silent": total - len(rows), "total": total, "last": last["ended"] if last else None}  # fmt: skip
+    return {"found": found, "ids": [s["id"] for s in rows if s["score"] >= story.WORTH], "rest": max(0, silent + len(rows) - chosen - live), "silent": silent, "unread": total - silent - len(rows), "total": total, "last": last["ended"] if last else None}  # fmt: skip
 
 
 def tail(store: Store, s: dict, lines: int = 3) -> list[dict]:

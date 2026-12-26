@@ -31,9 +31,9 @@ ELSEWHERE = re.compile(r"(?:^|[\s;|&(/])(?:ssh|scp|nc|ncat|telnet|ping|nmap)\s+\
 MAX_CHAPTERS = 14
 SHOWN = 4  # commands of a chapter, the others are counted
 
-# What makes a session worth a look, with its weight. From 3 points on, it is on the home page.
+# What makes a session worth a look, with its weight. From 2 points on, it is on the home page.
 REASONS = {"high": 3, "lure": 3, "prepared": 3, "marker": 3, "medium": 2, "agent": 2, "human": 1, "long": 1}  # fmt: skip
-WORTH = 3
+WORTH = 2
 LONG = 600  # seconds
 ENDS = {"rate limit": "cut", "session timeout": "time", "too many attempts": "tries", "login timeout": "tries", "interrupted": "lost"}  # fmt: skip
 

@@ -28,7 +28,7 @@
   <td class="dim" data-label="{{ t('col.time') }}">{{ (s.started | when)[11:] }}</td>
   <td class="main-cell"><a href="/sessions/{{ s.id }}">{{ t('intent.' + s.intent) }}</a>{% if s.invented %} <span class="dim">{{ t('demo') }}</span>{% endif %}{% if not s.ended %} <span class="now">{{ t('live') }}</span>{% endif %}</td>
   <td data-label="{{ t('col.actor') }}"{% if s.actor == 'unknown' %} class="dim"{% endif %}>{{ t('actor.' + s.actor) }}</td>
-  <td data-label="{{ t('col.rhythm') }}" class="beat-cell">{% if s.commands %}{{ rhythm(s.rhythm, num(s.commands) ~ ' ' ~ t('col.commands')) }}{% else %}<span class="dim">–</span>{% endif %}</td>
+  <td data-label="{{ t('col.rhythm') }}" class="beat-cell{{ ' none' if not s.commands }}">{% if s.commands %}{{ rhythm(s.rhythm, num(s.commands) ~ ' ' ~ t('col.commands')) }}{% else %}<span class="dim">–</span>{% endif %}</td>
   <td data-label="{{ t('col.commands') }}" class="n">{{ num(s.commands) }}</td>
   <td data-label="{{ t('col.address') }}">{{ s.ip | visible }}{% if s.country %} <span class="dim clip">{{ s.country | visible }}</span>{% endif %}</td>
   <td data-label="{{ t('col.sensor') }}" class="dim">{{ sensor(s.sensor, t) }}</td>

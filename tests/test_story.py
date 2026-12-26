@@ -61,8 +61,8 @@ def test_what_deserves_a_look(store):
     visit(store, "now", "cat /etc/shadow", ago=30, ended=False)
     store.open_session("scan", "203.0.113.10", 1, started=time.time() - 50)
     seen = data.watch(store, {"miner1": "C1", "miner2": "C1"})
-    assert [(s["id"], s["alike"]) for s in seen["found"]] == [("miner1", 1)]
-    assert seen["total"] == 6 and seen["rest"] == 3 and seen["silent"] == 1
+    assert [(s["id"], s["alike"]) for s in seen["found"]] == [("miner1", 1), ("thief", 0)]
+    assert seen["total"] == 6 and seen["rest"] == 2 and seen["silent"] == 1
     assert "miner2" in seen["ids"] and "noise" not in seen["ids"]
 
 
@@ -82,3 +82,25 @@ def test_a_quiet_decoy_is_reported(store, settings):
     assert data.health(store, settings) == []
     store.db.execute("INSERT INTO sensors(name,secret,created,last_seen) VALUES('files01','x',0,?)", (time.time() - 2 * 86400,))  # fmt: skip
     assert [(h["key"], h["value"]) for h in data.health(store, settings)] == [("health.silent", "files01")]  # fmt: skip
+
+
+def test_what_was_not_read_is_not_called_ordinary(store, monkeypatch):
+    monkeypatch.setattr(data, "MAX_WATCHED", 3)
+    for i in range(5):
+        visit(store, f"s{i}", "uname -a", ago=600 + i)
+    store.open_session("scan", "203.0.113.10", 1, started=time.time() - 50)
+    seen = data.watch(store, {})
+    assert (seen["unread"], seen["rest"], seen["silent"], seen["total"]) == (2, 4, 1, 6)
+
+
+def test_a_finished_visit_is_read_once(store, monkeypatch):
+    visit(store, "done", "cat /etc/shadow", ago=600)
+    visit(store, "now", "cat /etc/shadow", ago=60, ended=False)
+    read, real = [], data.enrich
+    monkeypatch.setattr(data, "enrich", lambda st, rows: read.append([s["id"] for s in rows]) or real(st, rows))  # fmt: skip
+    memory: dict = {}
+    first = data.watch(store, {}, memory)
+    assert [s["id"] for s in data.watch(store, {}, memory)["found"]] == [s["id"] for s in first["found"]] == ["done"]  # fmt: skip
+    assert read == [["now", "done"], ["now"]]
+    store.delete_session("done")
+    assert not data.watch(store, {}, memory)["found"]
