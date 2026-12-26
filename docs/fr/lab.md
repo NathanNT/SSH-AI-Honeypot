@@ -13,12 +13,13 @@ Linux, root, Docker 28 ou plus récent avec Compose, et OpenSSH. Sous Windows, t
 ```bash
 sudo python3 lab/lab.py up       # construit, démarre, pose le pare-feu
 sudo python3 lab/lab.py check    # tous les contrôles, en une minute environ
+sudo python3 lab/lab.py stay     # le garder allumé, pour l'essayer vous-même
 sudo python3 lab/lab.py down     # retire tout, données comprises
 ```
 
 Sous Windows, depuis le dossier du projet : `wsl -u root -- python3 lab/lab.py up`.
 
-Essayez ensuite vous-même : `ssh -p 2222 root@localhost`, avec n'importe quel mot de passe, et le tableau de bord sur
+Sous Windows, `stay` compte : WSL s'arrête avec sa dernière fenêtre. Essayez ensuite vous-même : `ssh -p 2222 root@localhost`, avec n'importe quel mot de passe, et le tableau de bord sur
 `http://localhost:8787`. `up` dit où se trouve son mot de passe.
 
 ## Ce qu'il contient

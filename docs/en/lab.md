@@ -13,12 +13,13 @@ Linux, root, Docker 28 or later with Compose, and OpenSSH. On Windows, all of it
 ```bash
 sudo python3 lab/lab.py up       # build, start, lay the firewall
 sudo python3 lab/lab.py check    # every check, in about a minute
+sudo python3 lab/lab.py stay     # keep it running, to try it yourself
 sudo python3 lab/lab.py down     # remove everything, data included
 ```
 
 On Windows, from the folder of the project: `wsl -u root -- python3 lab/lab.py up`.
 
-Then try it yourself: `ssh -p 2222 root@localhost`, with any password, and the dashboard on `http://localhost:8787`.
+On Windows, `stay` matters: WSL stops with its last window. Then try it yourself: `ssh -p 2222 root@localhost`, with any password, and the dashboard on `http://localhost:8787`.
 `up` says where its password is.
 
 ## What is inside

@@ -2,6 +2,7 @@
 
     python3 lab/lab.py up       build, start, and lay the firewall
     python3 lab/lab.py check    every check, one line each; the exit code says whether all of them passed
+    python3 lab/lab.py stay     keep it running until Ctrl-C, to try it yourself (Windows stops WSL otherwise)
     python3 lab/lab.py down     remove everything the lab made, its data included
 
 On Windows, from the folder of the project, with Docker inside WSL:
@@ -160,6 +161,27 @@ def up() -> None:
     print(f"ready.\n  ssh -p {PORT} root@localhost          any password\n  http://localhost:{WEB}              user admin, password in {HOME / 'dashboard-password'}")  # fmt: skip
 
 
+def awake() -> None:
+    """A restart of the machine, or of WSL, takes the lab's Internet away, and the address of the honeypot with it."""
+    if not (HOME / "lab.env").exists():
+        sys.exit("no lab here: python3 lab/lab.py up")
+    if WORLD not in ip("netns", "list").stdout or not greeting((HERE, PORT)):
+        print("waking the lab up...", flush=True)
+        make_world()
+        run("sh", ROOT / "deploy" / "firewall.sh", "on")
+        compose("up", "-d", "--no-build", seconds=120)
+        wait(lambda: greeting((HERE, PORT)), 60, "the honeypot does not answer")
+
+
+def stay() -> None:
+    awake()
+    print(f"ssh -p {PORT} root@localhost   and   http://localhost:{WEB}   (admin, {(HOME / 'dashboard-password').read_text().strip()})\nCtrl-C to stop.", flush=True)  # fmt: skip
+    with contextlib.suppress(KeyboardInterrupt):
+        while True:
+            time.sleep(3600)
+    compose("stop", "--timeout", "5")
+
+
 HASH = "import sys; from ssh_ai_honeypot.dashboard.auth import hash_password; print(hash_password(sys.argv[1]))"
 
 
@@ -242,6 +264,7 @@ def rows(sql: str) -> list:
 
 
 def checks() -> int:
+    awake()
     ask = HOME / "ask"
     ask.write_text(f"#!/bin/sh\necho {PASSWORD}\n", encoding="utf-8")
     ask.chmod(0o700)
@@ -346,7 +369,7 @@ def visit() -> None:
         here in there and "harmless" not in there,
         there,
     )
-    kept = rows(f"SELECT f.state, s.ip FROM files f JOIN sessions s ON s.id=f.session_id WHERE sha256='{here}'")  # noqa: S608  # fmt: skip
+    kept = rows(f"SELECT f.state, s.ip FROM files f JOIN sessions s ON s.id=f.session_id WHERE sha256='{here}'")  # fmt: skip
     check(
         "the file is recorded, with the true address of the visitor",
         kept == [["kept", VISITORS[0]]],
@@ -490,7 +513,9 @@ def preflight() -> None:
 
 
 if __name__ == "__main__":
-    what = {"up": up, "check": checks, "down": down}.get(sys.argv[1] if len(sys.argv) > 1 else "")
+    what = {"up": up, "check": checks, "stay": stay, "down": down}.get(
+        sys.argv[1] if len(sys.argv) > 1 else ""
+    )
     if what is None:
         sys.exit(__doc__)
     sys.exit(what())
