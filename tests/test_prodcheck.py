@@ -41,7 +41,7 @@ def place(tmp_path, monkeypatch):
                 path = tmp_path / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, "utf-8")
-        options = {"root": tmp_path, "env": given, "platform": "linux", "uid": 1000, "settings": Settings.from_env(given), "connect": lambda h, p: False, "resolve": lambda name: False, "answers": lambda h, p: "", "workers": lambda s: [GOOD, GOOD], "writable": lambda p: p == "/data", "library": lambda: "5.1.0"}  # fmt: skip
+        options = {"root": tmp_path, "env": given, "platform": "linux", "uid": 1000, "settings": Settings.from_env(given), "connect": lambda h, p: False, "resolve": lambda name: False, "answers": lambda h, p: "", "workers": lambda s: [GOOD, GOOD], "broker": lambda s: [], "writable": lambda p: p == "/data", "library": lambda: "5.1.0"}  # fmt: skip
         return prodcheck.Place(**{**options, **changes})
 
     return make
@@ -106,6 +106,7 @@ def broken_library():
         ("limits", {"files": {"proc/self/limits": LIMITS.format(256)}}),
         ("paramiko", {"library": lambda: "4.0.0"}),
         ("broker", {"env": {"HONEY_AI_MODELS": "local:x"}}),
+        ("broker", {"env": {"HONEY_MODELS_URL": "http://models:8792"}, "broker": lambda s: ["it describes another machine"]}),
         ("trials", {"env": {"HONEY_DEBUG": "1"}}),
         ("trials", {"env": {"HONEY_SANDBOX_ENABLED": "1", "HONEY_SANDBOX_BACKEND": "fake"}}),
     ],

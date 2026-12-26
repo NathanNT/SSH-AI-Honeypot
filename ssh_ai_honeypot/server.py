@@ -728,7 +728,7 @@ def serve(settings: Settings) -> None:
     if settings.models_url:
         known = sorted(k for k in settings.secrets if k.endswith("_API_KEY"))
         if known:
-            raise ConfigError(f"HONEY_MODELS_URL is set, so this process must not know {', '.join(known)}: give it to `models` only")  # fmt: skip
+            raise ConfigError(f"HONEY_MODELS_URL is set, so this process must not know {', '.join(known)}: remove it here, only `models` needs the keys of the providers")  # fmt: skip
         if len(settings.models_secret) < 24:
             raise ConfigError("HONEY_MODELS_SECRET: 24 characters or more, the same for the server and the broker")  # fmt: skip
     if settings.director and not settings.world_seed:
@@ -753,6 +753,8 @@ def serve(settings: Settings) -> None:
     names = ", ".join(m.name for m in engine.models)
     if settings.models_url:
         print(f"  models behind {settings.models_url}: no key here")
+        for why in engine.disagreements():  # it may start after us: say it, and go on
+            print(f"  WARNING: model broker: {why}")
     print(f"  models: {names or 'none (local emulation and fallback errors only)'}")
     print(f"  shell: {settings.shell_workers} processes at most, {settings.shell_workers_per_ip} per address, {settings.shell_worker_mb} MB each")  # fmt: skip
     print(f"  files sent by visitors: {f'kept in {settings.quarantine_dir}' if settings.capture_files else 'refused'}")  # fmt: skip
