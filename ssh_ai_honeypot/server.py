@@ -12,7 +12,7 @@ import socket
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import paramiko
@@ -22,6 +22,7 @@ from paramiko.common import MSG_CHANNEL_DATA, MSG_CHANNEL_EXTENDED_DATA
 from paramiko.packet import Packetizer
 
 from .ai.engine import Engine, Visitor
+from .ai.intent import ORDER, judge
 from .config import ConfigError, Settings
 from .confine import LOOPBACK, harden
 from .director.actor import Wings
@@ -654,6 +655,9 @@ class HoneypotServer:
                 if visitor.source == "local":
                     shell.transcript.append((text[:500], ""))  # a model needs no file that was read
                     del shell.transcript[:-20]
+                if not visitor.spoke and judge(text[:4000])[0] == ORDER:
+                    visitor.spoke = True  # counted, even when nothing of it could reach a model
+                    self.store.mark_spoke(visitor.sid)
                 if self.world:
                     self.world.on_text(self.store, visitor.sid, None, text, output)
                 if shell.vfs.stage:
@@ -723,6 +727,15 @@ def remember(history: list[str], line: str) -> None:
         size -= len(history.pop(0))
 
 
+def needless(settings: Settings) -> list[str]:
+    """Secrets of other processes. Told, not refused: one .env for everything is fine for a trial."""
+    unused = ["alerts_discord", "alerts_telegram", "enroll", "sensor_secret", "director_secret", "director_box_token", "dash_password_hash"]  # fmt: skip
+    if not settings.sandbox_enabled:
+        unused.append("proxmox_token_secret")
+    names = {f.name: f.metadata["env"] for f in fields(settings) if "env" in f.metadata}
+    return [names[x] for x in unused if getattr(settings, x)]
+
+
 def serve(settings: Settings) -> None:
     notes = harden(settings.allow_root)
     if settings.models_url:
@@ -753,6 +766,9 @@ def serve(settings: Settings) -> None:
     names = ", ".join(m.name for m in engine.models)
     if settings.models_url:
         print(f"  models behind {settings.models_url}: no key here")
+        spare = needless(settings)
+        if spare:
+            print(f"  WARNING: this process has no use for {', '.join(spare)}: remove them here, or whoever takes it over has them")  # fmt: skip
         for why in engine.disagreements():  # it may start after us: say it, and go on
             print(f"  WARNING: model broker: {why}")
     print(f"  models: {names or 'none (local emulation and fallback errors only)'}")

@@ -332,7 +332,7 @@ def test_the_draw_is_balanced_and_stable(settings, store):
 def test_a_real_session_records_its_group(start):  # noqa: F811
     server = start(experiment="a=fake:fast;b=fake:fast", access_after_attempts=1)
     client = connect(server)
-    out = run(client, "systemctl status nginx")[1]
+    out = run(client, "lsof -c nginx")[1]
     client.close()
     assert b"fast line 0" in out
     assert server.store.one("SELECT arm FROM sessions")["arm"] in ("a", "b")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import queue
 import re
 import secrets
@@ -20,10 +21,11 @@ from ..shell import External, Interrupted, Shell
 from ..store import Store
 from ..vfs import VfsError
 from .budget import Budget, BudgetExceeded
-from .guard import Blocked, Guard
+from .cloak import Cloak
+from .guard import LEAK, Blocked, Guard
 from .intent import CLEAR, HELD, KEPT, ORDER, judge_question
 from .pricing import Price, default_effort, price_of
-from .prompt import Alias, compose, facts, fingerprint, given, question, system_prompt
+from .prompt import compose, everything, facts, fingerprint, given, question, system_prompt
 from .providers import (
     Misconfigured,
     ModelSpec,
@@ -66,6 +68,7 @@ class Attempt:
     usage: tuple[int, int, int] | None = None
     cost: float = 0.0
     error: str | None = None
+    blocked: str = ""  # what the filter found in the answer, here or in the broker
 
 
 @dataclass
@@ -78,6 +81,7 @@ class Visitor:
     source: str = "local"  # where the last answer came from, read by the command log
     sandbox: object | None = None
     cancelled: Callable[[], None] = field(default=lambda: None)
+    spoke: bool = False  # wrote to the model instead of to the shell
 
 
 def load_models(
@@ -105,12 +109,17 @@ def load_models(
     return models, notes
 
 
+TERMINAL = {"vi", "vim", "vim.tiny", "nano", "editor", "visudo", "vipw", "watch", "screen", "script", "slabtop", "top"}  # fmt: skip
+COMPILERS = {"gcc": "cc1", "cc": "cc1", "g++": "cc1plus", "c++": "cc1plus"}
+
+
 def fallback(argv: list[str], persona: Persona, prefix: str = "-bash") -> tuple[str, int]:
-    """A believable failure when no model answered in time. Stable for a given command."""
+    """A believable failure of this program when nobody answered. Stable for a given command."""
     name = argv[0].rsplit("/", 1)[-1]
-    if name in ("systemctl", "service", "journalctl", "loginctl", "hostnamectl", "timedatectl"):
+    words = argv[1:]
+    if name in ("systemctl", "service", "journalctl", "loginctl", "hostnamectl", "timedatectl", "localectl"):  # fmt: skip
         return "Failed to connect to bus: Connection timed out\n", 1
-    if name in ("apt", "apt-get", "dpkg"):
+    if name in ("apt", "apt-get", "dpkg", "apt-cache", "dpkg-query"):
         pid = stable_int(persona.hostname + "apt", 900, 30000)
         return (
             "E: Could not get lock /var/lib/dpkg/lock-frontend. "
@@ -121,13 +130,21 @@ def fallback(argv: list[str], persona: Persona, prefix: str = "-bash") -> tuple[
             100,
         )
     if name in ("mysql", "mariadb", "mysqldump"):
-        return (
-            f"{name}: Can't connect to local server through socket "
-            "'/run/mysqld/mysqld.sock' (111)\n",
-            1,
-        )
-    if name in ("python3", "perl", "php", "gcc", "make", "openssl", "git", "tar", "gpg"):
+        return "ERROR 1040 (08004): Too many connections\n", 1
+    if name in TERMINAL:
+        return "Error opening terminal: unknown.\n", 1
+    if name in COMPILERS:
+        return f"{name}: fatal error: Killed signal terminated program {COMPILERS[name]}\ncompilation terminated.\n", 1  # fmt: skip
+    if name == "make":
+        return "make: *** [Makefile:2: all] Killed\n", 2
+    if name in ("python3", "perl", "php", "openssl", "git", "tar", "gpg", "gzip", "xz"):
         return "Killed\n", 137
+    options = [w for w in words if w.startswith("-") and len(w) > 1]
+    if options:
+        said = f"unrecognized option '{options[-1].partition('=')[0]}'" if options[-1].startswith("--") else f"invalid option -- '{options[-1][1]}'"  # fmt: skip
+        return f"{name}: {said}\nTry '{name} --help' for more information.\n", 1
+    if words:
+        return f"{name}: {words[-1][:200]}: Resource temporarily unavailable\n", 1
     return f"{prefix}: fork: retry: Resource temporarily unavailable\n{prefix}: {name}: Cannot allocate memory\n", 254  # fmt: skip
 
 
@@ -222,23 +239,21 @@ class Engine:
         if shell.vfs.muted:
             return self.alone(shell, request, visitor, f"{HELD}: earlier request")
         secret = [lure.password for lure in self.persona.world.lures.values()] if self.persona.world else []  # fmt: skip
-        alias = Alias(self.persona.private_ip, self.settings.public_ip, shell.client, secret)
         raw = facts(shell, request, False)
-        asked = question(raw, alias.hide)
-        level, why = judge_question(raw)
-        if level != ORDER:  # comments are not sent: they only count when they speak to a model
-            level, why = judge_question(asked)
+        cloak = Cloak(self.persona, shell.client, secret, everything(raw))
+        asked = question(raw, cloak)
+        level, why = judge_question(asked)  # of what would leave: the words of the visitor are gone
         if level != CLEAR:
-            self.doubt(shell, level == ORDER)
+            self.doubt(shell, visitor, level == ORDER)
             return self.alone(shell, request, visitor, f"{KEPT if level == ORDER else HELD}: {why}")  # fmt: skip
         eligible = None
         if self.sandbox and visitor.sandbox:
             eligible = self.sandbox.precheck(request, visitor)
         models = self.models_for(visitor)
-        key = self.cache_key(shell, request, models)
+        key = self.cache_key(shell, request, models, asked, cloak)
         hit = self.store.cache_get(key)
-        if hit and self.sound(hit["output"], asked):
-            visitor.source, text = "cache", alias.show(hit["output"])
+        if hit and self.sound(cloak.unsteady(hit["output"]), asked):
+            visitor.source, text = "cache", cloak.show(cloak.unsteady(hit["output"]))
             request.io.out.write(text)
             self.store.add_answer(visitor.sid, request.line, "cache", hit["model"], 0.0, 0.0)
             return self.finish(shell, request, text, hit["status"], visitor)
@@ -248,7 +263,7 @@ class Engine:
         if models and self.enter(unit):
             try:
                 offer = asked | {"can_delegate": eligible is not None}
-                outcome = self.try_models(shell, request, visitor, deadline, offer, alias)
+                outcome = self.try_models(shell, request, visitor, deadline, offer, cloak)
             finally:
                 self.leave(unit)
             if outcome == "run":
@@ -262,12 +277,12 @@ class Engine:
                     return self.finish(shell, request, text, status, visitor)
                 # The policy said no: ask again, this time without offering a delegation.
                 left = time.monotonic() + self.settings.ai_first_token_timeout + 2
-                outcome = self.try_models(shell, request, visitor, left, asked, alias)
+                outcome = self.try_models(shell, request, visitor, left, asked, cloak)
             if isinstance(outcome, tuple):
                 text, status, model, kept = outcome
                 visitor.source = "model"
                 if kept is not None:
-                    self.store.cache_put(key, kept, status, model)
+                    self.store.cache_put(key, cloak.steady(kept), status, model)
                 return self.finish(shell, request, text, status, visitor)
         return self.alone(shell, request, visitor)
 
@@ -287,20 +302,27 @@ class Engine:
             return False
         return True
 
-    @staticmethod
-    def doubt(shell: Shell, sure: bool) -> None:
+    def doubt(self, shell: Shell, visitor: Visitor, sure: bool) -> None:
         """Attacks take several tries: a visitor who speaks to the model loses it, as long as we know them."""
         shell.vfs.doubts += 1
         shell.vfs.muted = shell.vfs.muted or sure or shell.vfs.doubts >= DOUBTS
+        if shell.vfs.muted:
+            self.store.mark_spoke(visitor.sid)
 
     def alone(self, shell: Shell, request: External, visitor: Visitor, kept: str = "") -> int:
         """The last resort: a plausible error, without asking anybody. `kept`: why no model was asked."""
         text, status = fallback(request.argv, self.persona, shell.prefix)
         visitor.source = "fallback"
+        if kept:  # as long as a model would take, or the refusal would show by its speed
+            wait = stable_int(self.canary + request.line, 500, 1700) / 1000
+            end = time.monotonic() + min(wait, self.settings.ai_first_token_timeout)
+            while time.monotonic() < end:
+                visitor.cancelled()
+                time.sleep(0.05)
         request.io.err.write(text)
         # The line has its variables and $(...) written out: it may quote a file that was sent.
         line = request.argv[0] if shell.vfs.private else request.line
-        self.store.add_answer(visitor.sid, line, "fallback", error=kept or None)  # fmt: skip
+        self.store.add_answer(visitor.sid, line, "fallback", error=kept or None)
         return self.finish(shell, request, text, status, visitor)
 
     def enter(self, unit: str) -> bool:
@@ -329,22 +351,22 @@ class Engine:
             visitor.sid, "proposal", request.line, False, None, "unsolicited proposal"
         )
 
-    def cache_key(self, shell: Shell, request: External, models: list[Model]) -> str:
-        """Same command in the same situation gives the same answer, whoever asks."""
+    def cache_key(self, shell: Shell, request: External, models: list[Model], asked: dict, cloak: Cloak) -> str:  # fmt: skip
+        """The question that is really sent, without its date and the names drawn for it, and what is
+        behind them: whatever changes the answer changes the key, and nobody writes the answers of others."""
+        steady = json.dumps({k: v for k, v in asked.items() if k != "date"}, sort_keys=True)
         parts = (
-            "v3",
+            "v4",
             self.persona.summary(),
             self.settings.extra_system_prompt,
             ",".join(m.name for m in models),
-            request.line,
-            request.whole or request.stdin or "",
-            request.user,
-            request.cwd,
-            str(request.io.piped),
+            cloak.steady(steady),
+            *cloak.meant(),
+            request.whole
+            or hashlib.sha256(
+                (request.stdin or "").encode("utf-8", "replace")
+            ).hexdigest(),  # fmt: skip
             shell.vfs.digest(),
-            # The prompt quotes the session: answers are only shared between visitors who typed
-            # the same lines, or one could write the answers of another.
-            *(line for line, _output in shell.transcript[-8:]),
         )
         return hashlib.sha256("\0".join(parts).encode("utf-8", "replace")).hexdigest()
 
@@ -370,7 +392,7 @@ class Engine:
                     return  # no space left: the program is not there, as on a real machine
 
     # --- models
-    def try_models(self, shell, request, visitor, deadline: float, asked: dict, alias: Alias):
+    def try_models(self, shell, request, visitor, deadline: float, asked: dict, cloak: Cloak):
         """Returns (text, status, model, text to keep), "run", or None if nothing usable came."""
         prompt = compose(asked)
         system = self.system[asked["can_delegate"]]
@@ -396,7 +418,7 @@ class Engine:
             ask = Request(system, prompt, limit, source, asked, self.machine)
             outcome, usage = None, None
             try:
-                outcome, usage = self.call(model, ask, request, visitor, attempt, deadline, alias)
+                outcome, usage = self.call(model, ask, request, visitor, attempt, deadline, cloak)
             finally:
                 actual = model.price.cost(usage) if usage else None
                 attempt.cost = self.budget.settle(held, actual)
@@ -412,13 +434,13 @@ class Engine:
                     attempt.cost,
                     attempt.error,
                 )
-            if (attempt.error or "").startswith("blocked"):
-                self.doubt(shell, "leak" in attempt.error)
+            if attempt.blocked:
+                self.doubt(shell, visitor, attempt.blocked == LEAK)
             if outcome is not None:
                 return outcome
         return None
 
-    def call(self, model: Model, ask: Request, request, visitor, attempt: Attempt, deadline, alias: Alias):  # fmt: skip
+    def call(self, model: Model, ask: Request, request, visitor, attempt: Attempt, deadline, cloak: Cloak):  # fmt: skip
         """Stream one answer. The HTTP work runs in a thread so that deadlines are exact."""
         events: queue.Queue = queue.Queue(maxsize=1000)
         cancelled, result = threading.Event(), Result()
@@ -433,10 +455,10 @@ class Engine:
             except ProviderError as exc:
                 if isinstance(exc, Misconfigured):
                     self.complain(str(exc))
-                events.put(("refused" if isinstance(exc, Refused) else "error", str(exc)))
+                events.put(("refused" if isinstance(exc, Refused) else "error", exc))
             except Exception as exc:  # a worker must always report back
                 try:
-                    events.put(("error", type(exc).__name__), timeout=1)
+                    events.put(("error", ProviderError(type(exc).__name__)), timeout=1)
                 except queue.Full:
                     pass
 
@@ -446,7 +468,7 @@ class Engine:
 
         def show(piece: str, last: bool = False) -> None:
             raw.append(piece)
-            text = alias.piece(piece, last)
+            text = cloak.piece(piece, last)
             if text:
                 shown.append(text)
                 request.io.out.write(text)
@@ -462,10 +484,8 @@ class Engine:
                     kind, value = events.get(timeout=min(left, 0.1))
                 except queue.Empty:
                     continue
-                if kind == "refused":
-                    raise Refused(value)
-                if kind == "error":
-                    raise ProviderError(value)
+                if kind in ("refused", "error"):
+                    raise value
                 if kind == "end":
                     ended = True
                     break
@@ -483,9 +503,10 @@ class Engine:
             if exc.reason == "run":
                 model.failures = 0
                 return "run", result.final_usage
-            attempt.error = f"blocked: {exc.reason}"
+            attempt.error, attempt.blocked = f"blocked: {exc.reason}", exc.reason
         except ProviderError as exc:
             attempt.error = str(exc)
+            attempt.blocked = getattr(exc, "blocked", "")
             # A refusal is caused by the visitor: it says nothing about the model's health.
             if attempt.ttft_ms is None and not isinstance(exc, Refused):
                 model.failures += 1

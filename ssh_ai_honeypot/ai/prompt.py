@@ -9,9 +9,10 @@ import secrets
 
 from ..persona import Persona
 from ..shell import External, Shell
-from .intent import blank, first_word, judge
+from .cloak import CODE, Cloak
+from .intent import judge
 
-RULES = """You produce the terminal output of a Linux command.
+RULES = """You complete transcripts of Linux command-line tools.
 You are given the machine, the session so far and one command line. Reply with exactly the bytes
 that this command would print on this machine, then one final line with the exit status.
 
@@ -28,6 +29,8 @@ Fidelity
 - A non-root user gets the usual permission errors. A missing file, package, unit or option gets the
   exact error text and exit status of the real tool.
 - Standard output and standard error appear interleaved, as on a terminal.
+- Names and texts such as q7x2m9k are ordinary: copy them exactly, letter for letter, wherever the tool
+  would print them.
 - For a program source passed to an interpreter, print what the program would print. If it would open a
   network connection, print the timeout or refusal a filtered network gives.
 - Package installation works through apt and shows a short, realistic log.
@@ -94,49 +97,11 @@ def fingerprint(persona: Persona) -> str:
 
 
 # What a question is made of: longest text, or (how many, longest of each).
-TEXTS = {"user": 64, "cwd": 300, "date": 40, "stdin": 2000, "command": 3000}
+TEXTS = {"user": 64, "cwd": 300, "date": 40, "network": 80, "stdin": 2000, "command": 3000}
 LISTS = {"users": (12, 60), "files_in_cwd": (40, 120), "files_changed_in_session": (25, 200), "reachable_on_network": (40, 200)}  # fmt: skip
 ENV = ("PATH", "HOME", "LANG", "SHELL")
 SESSION, LINE, OUTPUT = 8, 300, 500
 MAX_QUESTION = 64 * 1024
-
-
-class Alias:
-    """Planted secrets never leave, nor do addresses: documentation ones stand for them, and are turned back in the answer.
-
-    The network of the machine becomes 192.0.2.0/24, the visitor 198.51.100.10, the public address
-    203.0.113.30. An answer comes in pieces: what may be the beginning of an address waits for the rest.
-    """
-
-    def __init__(self, private_ip: str, public_ip: str = "", client: str = "", secrets=()):
-        self.secrets = [x for x in secrets if x]
-        inside = private_ip.rpartition(".")[0] + "."
-        pairs = [(client, "198.51.100.10"), (public_ip, "203.0.113.30"), (private_ip, "192.0.2.20")]
-        self.whole = [(real, alias) for real, alias in pairs if real and real != "?"]
-        self.away = [(re.compile(rf"(?<![\w.:]){re.escape(real)}(?![\w:]|\.\d)"), alias) for real, alias in self.whole]  # fmt: skip
-        self.back = [(re.compile(rf"(?<![\d.]){re.escape(alias)}(?!\d|\.\d)"), real) for real, alias in self.whole]  # fmt: skip
-        self.away.append((re.compile(rf"(?<![\d.]){re.escape(inside)}(?=\d)"), "192.0.2."))
-        self.back.append((re.compile(r"(?<![\d.])192\.0\.2\.(?=\d)"), inside))
-        self.rest = ""
-
-    def hide(self, text: str) -> str:
-        for value in self.secrets:
-            text = text.replace(value, "********")
-        for pattern, alias in self.away:
-            text = pattern.sub(alias, text)
-        return text
-
-    def show(self, text: str) -> str:
-        for pattern, real in self.back:
-            text = pattern.sub(lambda m, real=real: real, text)
-        return text
-
-    def piece(self, text: str, last: bool = False) -> str:
-        """The same as `show`, for a text that comes little by little."""
-        text = self.rest + text
-        cut = len(text) if last else len(re.sub(r"[\d.]{1,20}\Z", "", text))
-        text, self.rest = text[:cut], text[cut:]
-        return self.show(text)
 
 
 # Programs whose sources are read: how their comments look.
@@ -174,12 +139,7 @@ def without_comments(text: str, program: str) -> str:
 def tidy(output: str) -> str:
     """What is recalled of an earlier output: its beginning, if it looks like one."""
     text = "\n".join(x[:160] for x in output.strip("\n").split("\n")[:8])
-    return "(not shown)" if judge(text)[0] else blank(text)
-
-
-def ordinary(name: str) -> bool:
-    """A file name that can be quoted as it is. The others are only counted."""
-    return re.fullmatch(r"[\w.+@%:,=~/ -]{1,120}", name) is not None and len(name.split()) <= 4 and not judge(name)[0]  # fmt: skip
+    return "(not shown)" if judge(text)[0] else text
 
 
 def facts(shell: Shell, request: External, can_delegate: bool) -> dict:
@@ -203,29 +163,48 @@ def facts(shell: Shell, request: External, can_delegate: bool) -> dict:
         "stdin": request.stdin or "",
         "stdout_is_pipe": bool(request.io.piped),
         "command": request.line,
+        "argv": list(request.argv),
         "reachable_on_network": reachable,
         "can_delegate": can_delegate,
     }
 
 
-def question(raw: dict, hide=lambda text: text) -> dict:
-    """The same facts as a model may read them: cleaned, cut to size, without an address."""
-    program = first_word(raw["command"])
-    data = raw | {"stdin": without_comments(raw["stdin"][:20000], program)}
-    data["session"] = [{"command": blank(x["command"]), "output": tidy(x["output"])} for x in raw["session"]]  # fmt: skip
-    data["env"] = {k: v for k, v in raw["env"].items() if re.fullmatch(r"[\w./:@%+=,-]{0,120}", v)}
+def question(raw: dict, cloak: Cloak) -> dict:
+    """The same facts as a model may read them: without the words of the visitor, cut to size."""
+    argv = raw["argv"] or [""]
+    program = argv[0].rpartition("/")[2]
+    source = without_comments(raw["stdin"][:20000], program)
+    code = program in CODE or program in SLASH
+    path = lambda text: cloak.addresses(cloak.word(text))  # noqa: E731
+    data = raw | {
+        "user": path(raw["user"]),
+        "cwd": path(raw["cwd"]),
+        "network": f"ens18 {cloak.address}/24, gateway {cloak.gateway}",
+        "command": cloak.command([argv[0], *(without_comments(a, program) for a in argv[1:])]),
+        "stdin": cloak.addresses(cloak.code(source) if code else cloak.line(source)),
+        "session": [
+            {"command": cloak.addresses(cloak.line(x["command"])), "output": cloak.addresses(cloak.line(tidy(x["output"])))}
+            for x in raw["session"]
+        ],
+        "env": {k: path(v) for k, v in raw["env"].items() if re.fullmatch(r"[\w./:@%+=,-]{0,120}", v)},
+        "reachable_on_network": [cloak.addresses(x) for x in raw["reachable_on_network"]],
+    }  # fmt: skip
     for key in ("files_in_cwd", "files_changed_in_session"):
-        names = raw[key][: LISTS[key][0]]
-        odd = len(names) - len(kept := [n for n in names if ordinary(n)])
-        data[key] = kept[: LISTS[key][0] - 1] + ([f"({odd} more)"] if odd else [])
-    return bounded(data, hide)
+        data[key] = [path(n) for n in raw[key][: LISTS[key][0]]]
+    return bounded(data)
 
 
-def bounded(data: dict, change=lambda text: text) -> dict:
+def everything(raw: dict) -> str:
+    """All the text of a question, to draw names that are not in it."""
+    lines = [y for x in raw["session"] for y in x.values()]
+    return "\n".join([raw["user"], raw["cwd"], raw["stdin"], *raw["argv"], *raw["env"].values(), *raw["files_in_cwd"], *raw["files_changed_in_session"], *raw["reachable_on_network"], *lines])  # fmt: skip
+
+
+def bounded(data: dict) -> dict:
     """The same facts, cut to size, in text that can be sent."""
 
     def cut(text: str, most: int) -> str:
-        return change(text[: most * 8])[:most].encode("utf-8", "replace").decode()
+        return text[:most].encode("utf-8", "replace").decode()
 
     out = {k: cut(data[k], most) for k, most in TEXTS.items()}
     out |= {k: [cut(x, most) for x in data[k][:many]] for k, (many, most) in LISTS.items()}

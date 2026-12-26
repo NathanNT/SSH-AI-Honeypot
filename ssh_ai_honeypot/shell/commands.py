@@ -1723,9 +1723,19 @@ def sed(sh, argv, io):
     return status
 
 
+def awk_test(left: str, op: str, right: str) -> bool:
+    """Numbers when both look like one, text otherwise."""
+    text = right[1:-1] if right[0] == '"' else right
+    a, b = left, text
+    if right[0] != '"':
+        number = re.match(r"\s*-?\d{1,15}(?:\.\d{1,9})?", left)
+        a, b = float(number[0]) if number else 0.0, float(right)
+    return {"==": a == b, "!=": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+
+
 @cmd("awk", "gawk", "mawk")
 def awk(sh, argv, io):
-    """Only `[/regex/|NR==n] {print $1, "x", $NF}`; other programs are delegated."""
+    """Only `[/regex/ | $3 == 0 | NR > 1] {print $1, "x", $NF; exit}`; other programs are delegated."""
     parsed = opts(argv, "F:v:")
     if parsed is None or "v" in parsed[0] or not parsed[1]:
         return DELEGATE
@@ -1733,11 +1743,11 @@ def awk(sh, argv, io):
     if len(names[0]) > MAX_PROGRAM:
         io.err.write(f"{argv[0]}: line 1: syntax error at or near end of file\n")
         return 2
-    m = re.fullmatch(r"\s*(?:/((?:\\.|[^/\\])*)/|NR\s*==\s*(\d+))?\s*\{\s*print\b([^{}]*?);?\s*\}\s*", names.pop(0))  # fmt: skip
-    if not m:
+    m = re.fullmatch(r"\s*(?:/((?:\\.|[^/\\])*)/|(NR|NF|\$\d{1,3}|\$NF)\s*(==|!=|<=|>=|<|>)\s*(\d{1,12}|\"[^\"\\]*\"))?\s*(?:\{\s*print\b([^{};]*?)(;\s*exit)?;?\s*\})?\s*", names.pop(0))  # fmt: skip
+    if not m or not m[0].strip():
         return DELEGATE
     token = re.compile(r'\s*(?:(\$NF|\$\d{1,3}|NF|NR)|"((?:\\.|[^"\\])*)"|(,))')
-    items, pos, body = [], 0, m[3].strip()
+    items, pos, body = [], 0, (m[5] or "").strip()
     while pos < len(body):
         t = token.match(body, pos)
         if not t:
@@ -1753,7 +1763,7 @@ def awk(sh, argv, io):
         return too_big(argv, fs, io)
     for _name, text in inputs(sh, names, io, argv[0]):
         for n, line in enumerate(sh.meter.each(lines_of(text or "")), 1):
-            if regex and not regex.search(line) or m[2] and int(m[2]) != n:
+            if regex and not regex.search(line):
                 continue
             cells = line.split() if fs in (None, " ") else splitter.split(line) if splitter else line.split(fs)  # fmt: skip
 
@@ -1765,9 +1775,13 @@ def awk(sh, argv, io):
                 index = len(cells) if v == "$NF" else int(v[1:])
                 return line if index == 0 else cells[index - 1] if index <= len(cells) else ""
 
+            if m[2] and not awk_test(value("field", m[2]), m[3], m[4]):
+                continue
             shown = [value(k, v) for k, v in items] if items else [line]
             sh.meter.charge(sum(map(len, shown)))
             io.out.write("".join(shown) + "\n")
+            if m[6]:
+                return 0
 
 
 @cmd("tee")

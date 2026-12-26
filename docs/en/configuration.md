@@ -14,7 +14,7 @@ message; run `ssh-ai-honeypot check-config` to check.
 | `HONEY_SSH_VERSION` | `SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7` | Version string sent to clients |
 | `HONEY_DEBUG` | `0` | 1 prints session errors |
 | `HONEY_ALLOW_ROOT` | `0` | 1 lets the server run as root; without it, it refuses |
-| `HONEY_CHECK_TARGET` | – | `check-prod` tries to connect to these `host:port`, separated by commas, and fails if one answers. Give a witness of your own that answers from elsewhere |
+| `HONEY_CHECK_TARGET` | – | `check-prod` tries to connect to these `address:port`, IP addresses separated by commas, and fails if one answers. Give a witness of your own that answers from elsewhere |
 
 ## The machine visitors see
 

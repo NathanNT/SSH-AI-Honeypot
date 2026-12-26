@@ -34,7 +34,7 @@ def store(settings):
 class Runner:
     """Runs lines in the emulated shell and collects what it does."""
 
-    def __init__(self, user="root", interactive=True, external=None, **overrides):
+    def __init__(self, user="root", interactive=True, external=None, bare=False, **overrides):
         self.persona = Persona(replace(Settings(), **overrides))
         self.events: list[tuple[str, dict]] = []
         self.delegated: list = []
@@ -47,6 +47,7 @@ class Runner:
             external=external or self._external,
             emit=lambda kind, data: self.events.append((kind, data)),
             sleep=lambda s: None,
+            bare=bare,
         )
 
     def _external(self, shell, request):

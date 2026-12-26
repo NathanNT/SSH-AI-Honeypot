@@ -50,7 +50,7 @@
     "text": {"type": ["string", "null"], "maxLength": 20000},
     "ms": {"type": ["number", "null"], "minimum": 0},
     "start": {"type": "object", "additionalProperties": false, "properties": {"host": {"$ref": "#/$defs/short"}, "arm": {"$ref": "#/$defs/short"}}},
-    "end": {"type": "object", "additionalProperties": false, "properties": {"reason": {"$ref": "#/$defs/short"}}},
+    "end": {"type": "object", "additionalProperties": false, "properties": {"reason": {"$ref": "#/$defs/short"}, "spoke": {"type": "boolean", "description": "the visitor wrote to the language model"}}},
     "client": {"type": "object", "additionalProperties": false, "properties": {"version": {"$ref": "#/$defs/short"}, "hassh": {"$ref": "#/$defs/short"}}},
     "auth": {
       "type": "object", "additionalProperties": false, "required": ["method", "username", "accepted"],

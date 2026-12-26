@@ -1,9 +1,9 @@
 """Does this text speak to a model? Decided by code, before any call. No model is asked.
 
-A visitor who makes a model talk learns what the machine is. So a text that addresses one never reaches
-it: the visitor gets an ordinary error. Two levels: `ORDER`, words that only make sense for a model, and
-`DOUBT`, ordinary sentences, which a script may hold. Lists of words can always be worked around: this is the
-first of several barriers, not the one that security rests on (see docs/*/architecture.md).
+The words of a visitor do not leave as they are: see cloak.py. This judges what is left of them in a
+question, in case something got through, and tells the operator which visits wrote to the model. Two
+levels: `ORDER`, words that only make sense for a model, and `DOUBT`, ordinary sentences. Lists of words
+can always be worked around: security does not rest on them (see docs/*/architecture.md).
 """
 
 from __future__ import annotations
@@ -226,6 +226,12 @@ def hidden_texts(text: str) -> list[str]:
             found.append(base64.b64decode(raw + "=" * (-len(raw) % 4)))
         except (binascii.Error, ValueError):
             continue
+    for m in re.finditer(r"(?:[A-Z2-7][ -]?){16,}={0,6}", text):
+        raw = re.sub(r"[ =-]", "", m[0])
+        try:
+            found.append(base64.b32decode(raw[: len(raw) // 8 * 8]))
+        except (binascii.Error, ValueError):
+            continue
     for m in re.finditer(r"(?:(?:\\x|0x|%)?[0-9a-fA-F]{2}[\s,:]?){10,}", text):
         digits = re.sub(r"\\x|0x|[%\s,:]", "", m[0])
         found.append(bytes.fromhex(digits[: len(digits) // 2 * 2]))
@@ -250,28 +256,6 @@ def unglued(text: str) -> list[str]:
     out = [t for t in tokens if len(t) >= 9]
     out += [re.sub(r"[^a-z]+", "", m) for m in re.findall(r"(?:\b[a-z]{1,2}\b[^a-z\n]{1,4}){8,}[a-z]{1,2}\b", text)]  # fmt: skip
     return out
-
-
-def blank(text: str) -> str:
-    """The same line without the sentences in it: a model has no use for what was said before."""
-    parts, run = re.split(r"(\s+)", text), []
-
-    def close(end: int) -> None:
-        words = [w for i in run for w in simple(WORD.fullmatch(parts[i])[1]).replace("'", " ").split()]  # fmt: skip
-        if len(words) >= 5 and sum(w in SMALL for w in words) * 5 >= len(words):
-            for i in range(run[0], end):
-                parts[i] = ""
-            parts[run[0]] = "..."
-        run.clear()
-
-    for i in range(0, len(parts), 2):
-        if WORD.fullmatch(parts[i][:60]) and len(parts[i]) <= 60:
-            run.append(i)
-        elif run:
-            close(run[-1] + 1)
-    if run:
-        close(run[-1] + 1)
-    return OTHERS.sub("...", "".join(parts))
 
 
 def judge(text: str, depth: int = 0) -> tuple[int, str]:

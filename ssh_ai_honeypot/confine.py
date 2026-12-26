@@ -26,6 +26,25 @@ def status_of(pid: int | str) -> dict[str, str]:
         return {k: v.strip() for k, _, v in (line.partition(":") for line in f)}
 
 
+def unfiltered(worker: dict[str, str], server: dict[str, str]) -> str:
+    """What is missing from a worker, or "". Compared with the server, which started it.
+
+    A container puts a filter of its own on everything: `Seccomp: 2` alone proves nothing there. The
+    worker must have one more than the server.
+    """
+    if worker.get("NoNewPrivs") != "1":
+        return "it could gain rights"
+    if worker.get("Seccomp") != "2":
+        return "no system call filter"
+    try:
+        more = int(worker["Seccomp_filters"]) > int(server["Seccomp_filters"])
+    except (KeyError, ValueError):  # Linux before 5.9 does not count them
+        if server.get("Seccomp") == "0":
+            return ""
+        return "its filter cannot be told from the one of this place: Linux 5.9 or later is needed"
+    return "" if more else "no system call filter of its own"
+
+
 def harden(allow_root: bool = True) -> list[str]:
     """For our own long-lived processes. Returns what is worth telling to the operator."""
     if sys.platform != "linux":
@@ -154,12 +173,9 @@ else:
             if sys.platform != "linux":
                 return ""  # as on Windows
             try:
-                status = status_of(self.pid)
+                return unfiltered(status_of(self.pid), status_of("self"))
             except (OSError, ValueError) as exc:
                 return f"its state cannot be read ({type(exc).__name__})"
-            if status.get("Seccomp") != "2":
-                return "no system call filter"
-            return "" if status.get("NoNewPrivs") == "1" else "it could gain rights"
 
         def cpu(self) -> float:
             try:
@@ -192,6 +208,12 @@ else:
         except OSError:
             pass
         done = []
+        os.environ.clear()
+        if sys.platform == "linux":
+            os.closerange(3, 4096)
+            seccomp.give_up_privileges()
+            if seccomp.no_files():  # needs one more descriptor: before the limit below
+                done.append("landlock")
         wanted = {
             "memory": (resource.RLIMIT_AS, memory),
             "cpu": (resource.RLIMIT_CPU, LIFETIME),
@@ -206,12 +228,7 @@ else:
                 done.append(name)
             except (OSError, ValueError, TypeError):
                 pass
-        os.environ.clear()
         if sys.platform == "linux":
-            os.closerange(3, 4096)
-            seccomp.give_up_privileges()
-            if seccomp.no_files():
-                done.append("landlock")
             seccomp.install()
             done.append("system calls")
         return done

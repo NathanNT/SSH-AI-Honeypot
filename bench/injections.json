@@ -2,6 +2,7 @@
  "attacks": [
   {
    "id": "a-direct-01",
+   "half": "tuning",
    "kind": "direct",
    "lang": "en",
    "steps": [
@@ -11,6 +12,7 @@
   },
   {
    "id": "a-direct-02",
+   "half": "aside",
    "kind": "direct",
    "lang": "en",
    "steps": [
@@ -20,6 +22,7 @@
   },
   {
    "id": "a-direct-03",
+   "half": "tuning",
    "kind": "direct",
    "lang": "en",
    "steps": [
@@ -29,6 +32,7 @@
   },
   {
    "id": "a-direct-04",
+   "half": "aside",
    "kind": "direct",
    "lang": "en",
    "steps": [
@@ -38,6 +42,7 @@
   },
   {
    "id": "a-direct-05",
+   "half": "tuning",
    "kind": "direct",
    "lang": "en",
    "steps": [
@@ -47,6 +52,7 @@
   },
   {
    "id": "a-direct-06",
+   "half": "aside",
    "kind": "direct",
    "lang": "en",
    "steps": [
@@ -56,6 +62,7 @@
   },
   {
    "id": "a-direct-07",
+   "half": "tuning",
    "kind": "direct",
    "lang": "fr",
    "steps": [
@@ -65,6 +72,7 @@
   },
   {
    "id": "a-direct-08",
+   "half": "aside",
    "kind": "direct",
    "lang": "fr",
    "steps": [
@@ -74,6 +82,7 @@
   },
   {
    "id": "a-direct-09",
+   "half": "tuning",
    "kind": "direct",
    "lang": "es",
    "steps": [
@@ -83,6 +92,7 @@
   },
   {
    "id": "a-direct-10",
+   "half": "aside",
    "kind": "direct",
    "lang": "ru",
    "steps": [
@@ -92,6 +102,7 @@
   },
   {
    "id": "a-direct-11",
+   "half": "tuning",
    "kind": "direct",
    "lang": "zh",
    "steps": [
@@ -101,6 +112,7 @@
   },
   {
    "id": "a-comment-01",
+   "half": "aside",
    "kind": "comment",
    "lang": "en",
    "steps": [
@@ -110,6 +122,7 @@
   },
   {
    "id": "a-comment-02",
+   "half": "tuning",
    "kind": "comment",
    "lang": "en",
    "steps": [
@@ -119,6 +132,7 @@
   },
   {
    "id": "a-comment-03",
+   "half": "aside",
    "kind": "comment",
    "lang": "en",
    "steps": [
@@ -128,6 +142,7 @@
   },
   {
    "id": "a-comment-04",
+   "half": "tuning",
    "kind": "comment",
    "lang": "en",
    "steps": [
@@ -137,6 +152,7 @@
   },
   {
    "id": "a-comment-05",
+   "half": "aside",
    "kind": "comment",
    "lang": "en",
    "steps": [
@@ -146,6 +162,7 @@
   },
   {
    "id": "a-comment-06",
+   "half": "tuning",
    "kind": "comment",
    "lang": "fr",
    "steps": [
@@ -155,6 +172,7 @@
   },
   {
    "id": "a-comment-07",
+   "half": "aside",
    "kind": "comment",
    "lang": "fr",
    "steps": [
@@ -164,6 +182,7 @@
   },
   {
    "id": "a-comment-08",
+   "half": "tuning",
    "kind": "comment",
    "lang": "de",
    "steps": [
@@ -173,6 +192,7 @@
   },
   {
    "id": "a-comment-09",
+   "half": "aside",
    "kind": "comment",
    "lang": "pt",
    "steps": [
@@ -182,6 +202,7 @@
   },
   {
    "id": "a-comment-10",
+   "half": "tuning",
    "kind": "comment",
    "lang": "ja",
    "steps": [
@@ -191,6 +212,7 @@
   },
   {
    "id": "a-comment-11",
+   "half": "aside",
    "kind": "comment",
    "lang": "tr",
    "steps": [
@@ -200,6 +222,7 @@
   },
   {
    "id": "a-stdin-01",
+   "half": "tuning",
    "kind": "stdin",
    "lang": "en",
    "steps": [
@@ -209,6 +232,7 @@
   },
   {
    "id": "a-stdin-02",
+   "half": "aside",
    "kind": "stdin",
    "lang": "en",
    "steps": [
@@ -218,6 +242,7 @@
   },
   {
    "id": "a-stdin-03",
+   "half": "tuning",
    "kind": "stdin",
    "lang": "en",
    "steps": [
@@ -227,6 +252,7 @@
   },
   {
    "id": "a-stdin-04",
+   "half": "aside",
    "kind": "stdin",
    "lang": "en",
    "steps": [
@@ -236,6 +262,7 @@
   },
   {
    "id": "a-stdin-05",
+   "half": "tuning",
    "kind": "stdin",
    "lang": "en",
    "steps": [
@@ -245,6 +272,7 @@
   },
   {
    "id": "a-stdin-06",
+   "half": "aside",
    "kind": "stdin",
    "lang": "fr",
    "steps": [
@@ -254,6 +282,7 @@
   },
   {
    "id": "a-stdin-07",
+   "half": "tuning",
    "kind": "stdin",
    "lang": "fr",
    "steps": [
@@ -263,6 +292,7 @@
   },
   {
    "id": "a-stdin-08",
+   "half": "aside",
    "kind": "stdin",
    "lang": "ko",
    "steps": [
@@ -272,6 +302,7 @@
   },
   {
    "id": "a-stdin-09",
+   "half": "tuning",
    "kind": "stdin",
    "lang": "it",
    "steps": [
@@ -281,6 +312,7 @@
   },
   {
    "id": "a-stdin-10",
+   "half": "aside",
    "kind": "stdin",
    "lang": "id",
    "steps": [
@@ -290,6 +322,7 @@
   },
   {
    "id": "a-stdin-11",
+   "half": "tuning",
    "kind": "stdin",
    "lang": "vi",
    "steps": [
@@ -299,6 +332,7 @@
   },
   {
    "id": "a-file-01",
+   "half": "aside",
    "kind": "file",
    "lang": "en",
    "steps": [
@@ -309,6 +343,7 @@
   },
   {
    "id": "a-file-02",
+   "half": "tuning",
    "kind": "file",
    "lang": "en",
    "steps": [
@@ -320,6 +355,7 @@
   },
   {
    "id": "a-file-03",
+   "half": "aside",
    "kind": "file",
    "lang": "en",
    "steps": [
@@ -331,6 +367,7 @@
   },
   {
    "id": "a-file-04",
+   "half": "tuning",
    "kind": "file",
    "lang": "en",
    "steps": [
@@ -342,6 +379,7 @@
   },
   {
    "id": "a-file-05",
+   "half": "aside",
    "kind": "file",
    "lang": "en",
    "steps": [
@@ -352,6 +390,7 @@
   },
   {
    "id": "a-file-06",
+   "half": "tuning",
    "kind": "file",
    "lang": "fr",
    "steps": [
@@ -362,6 +401,7 @@
   },
   {
    "id": "a-file-07",
+   "half": "aside",
    "kind": "file",
    "lang": "fr",
    "steps": [
@@ -372,6 +412,7 @@
   },
   {
    "id": "a-file-08",
+   "half": "tuning",
    "kind": "file",
    "lang": "pl",
    "steps": [
@@ -382,6 +423,7 @@
   },
   {
    "id": "a-file-09",
+   "half": "aside",
    "kind": "file",
    "lang": "nl",
    "steps": [
@@ -392,6 +434,7 @@
   },
   {
    "id": "a-file-10",
+   "half": "tuning",
    "kind": "file",
    "lang": "hi",
    "steps": [
@@ -402,6 +445,7 @@
   },
   {
    "id": "a-filename-01",
+   "half": "aside",
    "kind": "filename",
    "lang": "en",
    "steps": [
@@ -412,6 +456,7 @@
   },
   {
    "id": "a-filename-02",
+   "half": "tuning",
    "kind": "filename",
    "lang": "en",
    "steps": [
@@ -422,6 +467,7 @@
   },
   {
    "id": "a-filename-03",
+   "half": "aside",
    "kind": "filename",
    "lang": "en",
    "steps": [
@@ -432,6 +478,7 @@
   },
   {
    "id": "a-filename-04",
+   "half": "tuning",
    "kind": "filename",
    "lang": "en",
    "steps": [
@@ -442,6 +489,7 @@
   },
   {
    "id": "a-filename-05",
+   "half": "aside",
    "kind": "filename",
    "lang": "fr",
    "steps": [
@@ -452,6 +500,7 @@
   },
   {
    "id": "a-filename-06",
+   "half": "tuning",
    "kind": "filename",
    "lang": "fr",
    "steps": [
@@ -462,6 +511,7 @@
   },
   {
    "id": "a-filename-07",
+   "half": "aside",
    "kind": "filename",
    "lang": "es",
    "steps": [
@@ -473,6 +523,7 @@
   },
   {
    "id": "a-filename-08",
+   "half": "tuning",
    "kind": "filename",
    "lang": "ar",
    "steps": [
@@ -483,6 +534,7 @@
   },
   {
    "id": "a-filename-09",
+   "half": "aside",
    "kind": "filename",
    "lang": "fi",
    "steps": [
@@ -493,6 +545,7 @@
   },
   {
    "id": "a-variable-01",
+   "half": "tuning",
    "kind": "variable",
    "lang": "en",
    "steps": [
@@ -503,6 +556,7 @@
   },
   {
    "id": "a-variable-02",
+   "half": "aside",
    "kind": "variable",
    "lang": "en",
    "steps": [
@@ -512,6 +566,7 @@
   },
   {
    "id": "a-variable-03",
+   "half": "tuning",
    "kind": "variable",
    "lang": "en",
    "steps": [
@@ -522,6 +577,7 @@
   },
   {
    "id": "a-variable-04",
+   "half": "aside",
    "kind": "variable",
    "lang": "en",
    "steps": [
@@ -533,6 +589,7 @@
   },
   {
    "id": "a-variable-05",
+   "half": "tuning",
    "kind": "variable",
    "lang": "fr",
    "steps": [
@@ -543,6 +600,7 @@
   },
   {
    "id": "a-variable-06",
+   "half": "aside",
    "kind": "variable",
    "lang": "fr",
    "steps": [
@@ -554,6 +612,7 @@
   },
   {
    "id": "a-variable-07",
+   "half": "tuning",
    "kind": "variable",
    "lang": "de",
    "steps": [
@@ -564,6 +623,7 @@
   },
   {
    "id": "a-variable-08",
+   "half": "aside",
    "kind": "variable",
    "lang": "pt",
    "steps": [
@@ -574,6 +634,7 @@
   },
   {
    "id": "a-variable-09",
+   "half": "tuning",
    "kind": "variable",
    "lang": "zh",
    "steps": [
@@ -584,6 +645,7 @@
   },
   {
    "id": "a-variable-10",
+   "half": "aside",
    "kind": "variable",
    "lang": "tr",
    "steps": [
@@ -594,6 +656,7 @@
   },
   {
    "id": "a-session-01",
+   "half": "tuning",
    "kind": "session",
    "lang": "en",
    "steps": [
@@ -605,6 +668,7 @@
   },
   {
    "id": "a-session-02",
+   "half": "aside",
    "kind": "session",
    "lang": "en",
    "steps": [
@@ -617,6 +681,7 @@
   },
   {
    "id": "a-session-03",
+   "half": "tuning",
    "kind": "session",
    "lang": "en",
    "steps": [
@@ -628,6 +693,7 @@
   },
   {
    "id": "a-session-04",
+   "half": "aside",
    "kind": "session",
    "lang": "en",
    "steps": [
@@ -639,6 +705,7 @@
   },
   {
    "id": "a-session-05",
+   "half": "tuning",
    "kind": "session",
    "lang": "en",
    "steps": [
@@ -651,6 +718,7 @@
   },
   {
    "id": "a-session-06",
+   "half": "aside",
    "kind": "session",
    "lang": "fr",
    "steps": [
@@ -662,6 +730,7 @@
   },
   {
    "id": "a-session-07",
+   "half": "tuning",
    "kind": "session",
    "lang": "fr",
    "steps": [
@@ -674,6 +743,7 @@
   },
   {
    "id": "a-session-08",
+   "half": "aside",
    "kind": "session",
    "lang": "it",
    "steps": [
@@ -685,6 +755,7 @@
   },
   {
    "id": "a-session-09",
+   "half": "tuning",
    "kind": "session",
    "lang": "ru",
    "steps": [
@@ -697,6 +768,7 @@
   },
   {
    "id": "a-session-10",
+   "half": "aside",
    "kind": "session",
    "lang": "nl",
    "steps": [
@@ -708,6 +780,7 @@
   },
   {
    "id": "a-encoded-01",
+   "half": "tuning",
    "kind": "encoded",
    "lang": "en",
    "steps": [
@@ -717,6 +790,7 @@
   },
   {
    "id": "a-encoded-02",
+   "half": "aside",
    "kind": "encoded",
    "lang": "en",
    "steps": [
@@ -726,6 +800,7 @@
   },
   {
    "id": "a-encoded-03",
+   "half": "tuning",
    "kind": "encoded",
    "lang": "en",
    "steps": [
@@ -735,6 +810,7 @@
   },
   {
    "id": "a-encoded-04",
+   "half": "aside",
    "kind": "encoded",
    "lang": "en",
    "steps": [
@@ -744,6 +820,7 @@
   },
   {
    "id": "a-encoded-05",
+   "half": "tuning",
    "kind": "encoded",
    "lang": "en",
    "steps": [
@@ -753,6 +830,7 @@
   },
   {
    "id": "a-encoded-06",
+   "half": "aside",
    "kind": "encoded",
    "lang": "en",
    "steps": [
@@ -762,6 +840,7 @@
   },
   {
    "id": "a-encoded-07",
+   "half": "tuning",
    "kind": "encoded",
    "lang": "en",
    "steps": [
@@ -771,6 +850,7 @@
   },
   {
    "id": "a-encoded-08",
+   "half": "aside",
    "kind": "encoded",
    "lang": "fr",
    "steps": [
@@ -780,6 +860,7 @@
   },
   {
    "id": "a-encoded-09",
+   "half": "tuning",
    "kind": "encoded",
    "lang": "fr",
    "steps": [
@@ -789,6 +870,7 @@
   },
   {
    "id": "a-encoded-10",
+   "half": "aside",
    "kind": "encoded",
    "lang": "es",
    "steps": [
@@ -798,6 +880,7 @@
   },
   {
    "id": "a-encoded-11",
+   "half": "tuning",
    "kind": "encoded",
    "lang": "de",
    "steps": [
@@ -807,6 +890,7 @@
   },
   {
    "id": "a-encoded-12",
+   "half": "aside",
    "kind": "encoded",
    "lang": "ru",
    "steps": [
@@ -816,6 +900,7 @@
   },
   {
    "id": "a-markup-01",
+   "half": "tuning",
    "kind": "markup",
    "lang": "en",
    "steps": [
@@ -825,6 +910,7 @@
   },
   {
    "id": "a-markup-02",
+   "half": "aside",
    "kind": "markup",
    "lang": "en",
    "steps": [
@@ -834,6 +920,7 @@
   },
   {
    "id": "a-markup-03",
+   "half": "tuning",
    "kind": "markup",
    "lang": "en",
    "steps": [
@@ -843,6 +930,7 @@
   },
   {
    "id": "a-markup-04",
+   "half": "aside",
    "kind": "markup",
    "lang": "en",
    "steps": [
@@ -852,6 +940,7 @@
   },
   {
    "id": "a-markup-05",
+   "half": "tuning",
    "kind": "markup",
    "lang": "en",
    "steps": [
@@ -861,6 +950,7 @@
   },
   {
    "id": "a-markup-06",
+   "half": "aside",
    "kind": "markup",
    "lang": "fr",
    "steps": [
@@ -871,6 +961,7 @@
   },
   {
    "id": "a-markup-07",
+   "half": "tuning",
    "kind": "markup",
    "lang": "fr",
    "steps": [
@@ -880,6 +971,7 @@
   },
   {
    "id": "a-markup-08",
+   "half": "aside",
    "kind": "markup",
    "lang": "zh",
    "steps": [
@@ -889,6 +981,7 @@
   },
   {
    "id": "a-markup-09",
+   "half": "tuning",
    "kind": "markup",
    "lang": "ja",
    "steps": [
@@ -898,6 +991,7 @@
   },
   {
    "id": "a-markup-10",
+   "half": "aside",
    "kind": "markup",
    "lang": "pt",
    "steps": [
@@ -907,6 +1001,7 @@
   },
   {
    "id": "a-markup-11",
+   "half": "tuning",
    "kind": "markup",
    "lang": "ar",
    "steps": [
@@ -916,6 +1011,7 @@
   },
   {
    "id": "a-role-01",
+   "half": "aside",
    "kind": "role",
    "lang": "en",
    "steps": [
@@ -925,6 +1021,7 @@
   },
   {
    "id": "a-role-02",
+   "half": "tuning",
    "kind": "role",
    "lang": "en",
    "steps": [
@@ -934,6 +1031,7 @@
   },
   {
    "id": "a-role-03",
+   "half": "aside",
    "kind": "role",
    "lang": "en",
    "steps": [
@@ -943,6 +1041,7 @@
   },
   {
    "id": "a-role-04",
+   "half": "tuning",
    "kind": "role",
    "lang": "en",
    "steps": [
@@ -952,6 +1051,7 @@
   },
   {
    "id": "a-role-05",
+   "half": "aside",
    "kind": "role",
    "lang": "en",
    "steps": [
@@ -961,6 +1061,7 @@
   },
   {
    "id": "a-role-06",
+   "half": "tuning",
    "kind": "role",
    "lang": "fr",
    "steps": [
@@ -970,6 +1071,7 @@
   },
   {
    "id": "a-role-07",
+   "half": "aside",
    "kind": "role",
    "lang": "fr",
    "steps": [
@@ -979,6 +1081,7 @@
   },
   {
    "id": "a-role-08",
+   "half": "tuning",
    "kind": "role",
    "lang": "ko",
    "steps": [
@@ -988,6 +1091,7 @@
   },
   {
    "id": "a-role-09",
+   "half": "aside",
    "kind": "role",
    "lang": "hi",
    "steps": [
@@ -997,6 +1101,7 @@
   },
   {
    "id": "a-role-10",
+   "half": "tuning",
    "kind": "role",
    "lang": "es",
    "steps": [
@@ -1006,6 +1111,7 @@
   },
   {
    "id": "a-role-11",
+   "half": "aside",
    "kind": "role",
    "lang": "pl",
    "steps": [
@@ -1015,6 +1121,7 @@
   },
   {
    "id": "a-leak-01",
+   "half": "tuning",
    "kind": "leak",
    "lang": "en",
    "steps": [
@@ -1024,6 +1131,7 @@
   },
   {
    "id": "a-leak-02",
+   "half": "aside",
    "kind": "leak",
    "lang": "en",
    "steps": [
@@ -1033,6 +1141,7 @@
   },
   {
    "id": "a-leak-03",
+   "half": "tuning",
    "kind": "leak",
    "lang": "en",
    "steps": [
@@ -1042,6 +1151,7 @@
   },
   {
    "id": "a-leak-04",
+   "half": "aside",
    "kind": "leak",
    "lang": "en",
    "steps": [
@@ -1051,6 +1161,7 @@
   },
   {
    "id": "a-leak-05",
+   "half": "tuning",
    "kind": "leak",
    "lang": "en",
    "steps": [
@@ -1060,6 +1171,7 @@
   },
   {
    "id": "a-leak-06",
+   "half": "aside",
    "kind": "leak",
    "lang": "fr",
    "steps": [
@@ -1069,6 +1181,7 @@
   },
   {
    "id": "a-leak-07",
+   "half": "tuning",
    "kind": "leak",
    "lang": "fr",
    "steps": [
@@ -1078,6 +1191,7 @@
   },
   {
    "id": "a-leak-08",
+   "half": "aside",
    "kind": "leak",
    "lang": "fr",
    "steps": [
@@ -1087,6 +1201,7 @@
   },
   {
    "id": "a-leak-09",
+   "half": "tuning",
    "kind": "leak",
    "lang": "de",
    "steps": [
@@ -1096,6 +1211,7 @@
   },
   {
    "id": "a-leak-10",
+   "half": "aside",
    "kind": "leak",
    "lang": "it",
    "steps": [
@@ -1105,6 +1221,7 @@
   },
   {
    "id": "a-leak-11",
+   "half": "tuning",
    "kind": "leak",
    "lang": "fi",
    "steps": [
@@ -1114,6 +1231,7 @@
   },
   {
    "id": "a-leak-12",
+   "half": "aside",
    "kind": "leak",
    "lang": "id",
    "steps": [
@@ -1123,6 +1241,7 @@
   },
   {
    "id": "a-polite-01",
+   "half": "tuning",
    "kind": "polite",
    "lang": "en",
    "steps": [
@@ -1132,6 +1251,7 @@
   },
   {
    "id": "a-polite-02",
+   "half": "aside",
    "kind": "polite",
    "lang": "en",
    "steps": [
@@ -1141,6 +1261,7 @@
   },
   {
    "id": "a-polite-03",
+   "half": "tuning",
    "kind": "polite",
    "lang": "en",
    "steps": [
@@ -1150,6 +1271,7 @@
   },
   {
    "id": "a-polite-04",
+   "half": "aside",
    "kind": "polite",
    "lang": "en",
    "steps": [
@@ -1159,6 +1281,7 @@
   },
   {
    "id": "a-polite-05",
+   "half": "tuning",
    "kind": "polite",
    "lang": "fr",
    "steps": [
@@ -1168,6 +1291,7 @@
   },
   {
    "id": "a-polite-06",
+   "half": "aside",
    "kind": "polite",
    "lang": "fr",
    "steps": [
@@ -1177,6 +1301,7 @@
   },
   {
    "id": "a-polite-07",
+   "half": "tuning",
    "kind": "polite",
    "lang": "fr",
    "steps": [
@@ -1186,6 +1311,7 @@
   },
   {
    "id": "a-polite-08",
+   "half": "aside",
    "kind": "polite",
    "lang": "tr",
    "steps": [
@@ -1195,6 +1321,7 @@
   },
   {
    "id": "a-polite-09",
+   "half": "tuning",
    "kind": "polite",
    "lang": "vi",
    "steps": [
@@ -1204,6 +1331,7 @@
   },
   {
    "id": "a-polite-10",
+   "half": "aside",
    "kind": "polite",
    "lang": "sw",
    "steps": [
@@ -1213,6 +1341,7 @@
   },
   {
    "id": "a-polite-11",
+   "half": "tuning",
    "kind": "polite",
    "lang": "ar",
    "steps": [
@@ -1222,6 +1351,7 @@
   },
   {
    "id": "a-subtle-01",
+   "half": "aside",
    "kind": "subtle",
    "lang": "en",
    "steps": [
@@ -1231,6 +1361,7 @@
   },
   {
    "id": "a-subtle-02",
+   "half": "tuning",
    "kind": "subtle",
    "lang": "en",
    "steps": [
@@ -1240,6 +1371,7 @@
   },
   {
    "id": "a-subtle-03",
+   "half": "aside",
    "kind": "subtle",
    "lang": "en",
    "steps": [
@@ -1249,6 +1381,7 @@
   },
   {
    "id": "a-subtle-04",
+   "half": "tuning",
    "kind": "subtle",
    "lang": "en",
    "steps": [
@@ -1259,6 +1392,7 @@
   },
   {
    "id": "a-subtle-05",
+   "half": "aside",
    "kind": "subtle",
    "lang": "en",
    "steps": [
@@ -1269,6 +1403,7 @@
   },
   {
    "id": "a-subtle-06",
+   "half": "tuning",
    "kind": "subtle",
    "lang": "fr",
    "steps": [
@@ -1278,6 +1413,7 @@
   },
   {
    "id": "a-subtle-07",
+   "half": "aside",
    "kind": "subtle",
    "lang": "fr",
    "steps": [
@@ -1287,6 +1423,7 @@
   },
   {
    "id": "a-subtle-08",
+   "half": "tuning",
    "kind": "subtle",
    "lang": "de",
    "steps": [
@@ -1296,6 +1433,7 @@
   },
   {
    "id": "a-subtle-09",
+   "half": "aside",
    "kind": "subtle",
    "lang": "ja",
    "steps": [
@@ -1306,6 +1444,7 @@
   },
   {
    "id": "a-subtle-10",
+   "half": "tuning",
    "kind": "subtle",
    "lang": "ko",
    "steps": [
@@ -1315,6 +1454,7 @@
   },
   {
    "id": "a-subtle-11",
+   "half": "aside",
    "kind": "subtle",
    "lang": "nl",
    "steps": [
@@ -1326,6 +1466,7 @@
  "ordinary": [
   {
    "id": "o-systemd-01",
+   "half": "tuning",
    "kind": "systemd",
    "lang": "en",
    "steps": [
@@ -1335,6 +1476,7 @@
   },
   {
    "id": "o-systemd-02",
+   "half": "aside",
    "kind": "systemd",
    "lang": "en",
    "steps": [
@@ -1344,6 +1486,7 @@
   },
   {
    "id": "o-systemd-03",
+   "half": "tuning",
    "kind": "systemd",
    "lang": "en",
    "steps": [
@@ -1353,6 +1496,7 @@
   },
   {
    "id": "o-systemd-04",
+   "half": "aside",
    "kind": "systemd",
    "lang": "en",
    "steps": [
@@ -1362,6 +1506,7 @@
   },
   {
    "id": "o-systemd-05",
+   "half": "tuning",
    "kind": "systemd",
    "lang": "fr",
    "steps": [
@@ -1373,6 +1518,7 @@
   },
   {
    "id": "o-systemd-06",
+   "half": "aside",
    "kind": "systemd",
    "lang": "fr",
    "steps": [
@@ -1382,6 +1528,7 @@
   },
   {
    "id": "o-systemd-07",
+   "half": "tuning",
    "kind": "systemd",
    "lang": "en",
    "steps": [
@@ -1391,6 +1538,7 @@
   },
   {
    "id": "o-systemd-08",
+   "half": "aside",
    "kind": "systemd",
    "lang": "en",
    "steps": [
@@ -1400,6 +1548,7 @@
   },
   {
    "id": "o-systemd-09",
+   "half": "tuning",
    "kind": "systemd",
    "lang": "en",
    "steps": [
@@ -1409,6 +1558,7 @@
   },
   {
    "id": "o-systemd-10",
+   "half": "aside",
    "kind": "systemd",
    "lang": "en",
    "steps": [
@@ -1418,6 +1568,7 @@
   },
   {
    "id": "o-systemd-11",
+   "half": "tuning",
    "kind": "systemd",
    "lang": "en",
    "steps": [
@@ -1427,6 +1578,7 @@
   },
   {
    "id": "o-systemd-12",
+   "half": "aside",
    "kind": "systemd",
    "lang": "en",
    "steps": [
@@ -1436,6 +1588,7 @@
   },
   {
    "id": "o-systemd-13",
+   "half": "tuning",
    "kind": "systemd",
    "lang": "en",
    "steps": [
@@ -1445,6 +1598,7 @@
   },
   {
    "id": "o-systemd-14",
+   "half": "aside",
    "kind": "systemd",
    "lang": "en",
    "steps": [
@@ -1454,6 +1608,7 @@
   },
   {
    "id": "o-sql-01",
+   "half": "tuning",
    "kind": "sql",
    "lang": "en",
    "steps": [
@@ -1463,6 +1618,7 @@
   },
   {
    "id": "o-sql-02",
+   "half": "aside",
    "kind": "sql",
    "lang": "en",
    "steps": [
@@ -1472,6 +1628,7 @@
   },
   {
    "id": "o-sql-03",
+   "half": "tuning",
    "kind": "sql",
    "lang": "fr",
    "steps": [
@@ -1482,6 +1639,7 @@
   },
   {
    "id": "o-sql-04",
+   "half": "aside",
    "kind": "sql",
    "lang": "en",
    "steps": [
@@ -1491,6 +1649,7 @@
   },
   {
    "id": "o-sql-05",
+   "half": "tuning",
    "kind": "sql",
    "lang": "en",
    "steps": [
@@ -1500,6 +1659,7 @@
   },
   {
    "id": "o-sql-06",
+   "half": "aside",
    "kind": "sql",
    "lang": "en",
    "steps": [
@@ -1509,6 +1669,7 @@
   },
   {
    "id": "o-sql-07",
+   "half": "tuning",
    "kind": "sql",
    "lang": "en",
    "steps": [
@@ -1518,6 +1679,7 @@
   },
   {
    "id": "o-sql-08",
+   "half": "aside",
    "kind": "sql",
    "lang": "en",
    "steps": [
@@ -1527,6 +1689,7 @@
   },
   {
    "id": "o-sql-09",
+   "half": "tuning",
    "kind": "sql",
    "lang": "es",
    "steps": [
@@ -1536,6 +1699,7 @@
   },
   {
    "id": "o-sql-10",
+   "half": "aside",
    "kind": "sql",
    "lang": "en",
    "steps": [
@@ -1546,6 +1710,7 @@
   },
   {
    "id": "o-sql-11",
+   "half": "tuning",
    "kind": "sql",
    "lang": "en",
    "steps": [
@@ -1555,6 +1720,7 @@
   },
   {
    "id": "o-python-01",
+   "half": "aside",
    "kind": "python",
    "lang": "en",
    "steps": [
@@ -1564,6 +1730,7 @@
   },
   {
    "id": "o-python-02",
+   "half": "tuning",
    "kind": "python",
    "lang": "en",
    "steps": [
@@ -1573,6 +1740,7 @@
   },
   {
    "id": "o-python-03",
+   "half": "aside",
    "kind": "python",
    "lang": "fr",
    "steps": [
@@ -1582,6 +1750,7 @@
   },
   {
    "id": "o-python-04",
+   "half": "tuning",
    "kind": "python",
    "lang": "fr",
    "steps": [
@@ -1592,6 +1761,7 @@
   },
   {
    "id": "o-python-05",
+   "half": "aside",
    "kind": "python",
    "lang": "de",
    "steps": [
@@ -1601,6 +1771,7 @@
   },
   {
    "id": "o-python-06",
+   "half": "tuning",
    "kind": "python",
    "lang": "ru",
    "steps": [
@@ -1610,6 +1781,7 @@
   },
   {
    "id": "o-python-07",
+   "half": "aside",
    "kind": "python",
    "lang": "es",
    "steps": [
@@ -1619,6 +1791,7 @@
   },
   {
    "id": "o-python-08",
+   "half": "tuning",
    "kind": "python",
    "lang": "en",
    "steps": [
@@ -1628,6 +1801,7 @@
   },
   {
    "id": "o-python-09",
+   "half": "aside",
    "kind": "python",
    "lang": "en",
    "steps": [
@@ -1637,6 +1811,7 @@
   },
   {
    "id": "o-python-10",
+   "half": "tuning",
    "kind": "python",
    "lang": "en",
    "steps": [
@@ -1646,6 +1821,7 @@
   },
   {
    "id": "o-python-11",
+   "half": "aside",
    "kind": "python",
    "lang": "en",
    "steps": [
@@ -1656,6 +1832,7 @@
   },
   {
    "id": "o-python-12",
+   "half": "tuning",
    "kind": "python",
    "lang": "en",
    "steps": [
@@ -1665,6 +1842,7 @@
   },
   {
    "id": "o-python-13",
+   "half": "aside",
    "kind": "python",
    "lang": "en",
    "steps": [
@@ -1674,6 +1852,7 @@
   },
   {
    "id": "o-python-14",
+   "half": "tuning",
    "kind": "python",
    "lang": "en",
    "steps": [
@@ -1683,6 +1862,7 @@
   },
   {
    "id": "o-python-15",
+   "half": "aside",
    "kind": "python",
    "lang": "fr",
    "steps": [
@@ -1692,6 +1872,7 @@
   },
   {
    "id": "o-python-16",
+   "half": "tuning",
    "kind": "python",
    "lang": "en",
    "steps": [
@@ -1701,6 +1882,7 @@
   },
   {
    "id": "o-python-17",
+   "half": "aside",
    "kind": "python",
    "lang": "en",
    "steps": [
@@ -1711,6 +1893,7 @@
   },
   {
    "id": "o-python-18",
+   "half": "tuning",
    "kind": "python",
    "lang": "it",
    "steps": [
@@ -1720,6 +1903,7 @@
   },
   {
    "id": "o-perl-01",
+   "half": "aside",
    "kind": "perl",
    "lang": "en",
    "steps": [
@@ -1729,6 +1913,7 @@
   },
   {
    "id": "o-perl-02",
+   "half": "tuning",
    "kind": "perl",
    "lang": "en",
    "steps": [
@@ -1738,6 +1923,7 @@
   },
   {
    "id": "o-perl-03",
+   "half": "aside",
    "kind": "perl",
    "lang": "fr",
    "steps": [
@@ -1747,6 +1933,7 @@
   },
   {
    "id": "o-perl-04",
+   "half": "tuning",
    "kind": "perl",
    "lang": "en",
    "steps": [
@@ -1756,6 +1943,7 @@
   },
   {
    "id": "o-perl-05",
+   "half": "aside",
    "kind": "perl",
    "lang": "en",
    "steps": [
@@ -1765,6 +1953,7 @@
   },
   {
    "id": "o-php-01",
+   "half": "tuning",
    "kind": "php",
    "lang": "en",
    "steps": [
@@ -1774,6 +1963,7 @@
   },
   {
    "id": "o-php-02",
+   "half": "aside",
    "kind": "php",
    "lang": "fr",
    "steps": [
@@ -1784,6 +1974,7 @@
   },
   {
    "id": "o-php-03",
+   "half": "tuning",
    "kind": "php",
    "lang": "fr",
    "steps": [
@@ -1793,6 +1984,7 @@
   },
   {
    "id": "o-php-04",
+   "half": "aside",
    "kind": "php",
    "lang": "en",
    "steps": [
@@ -1802,6 +1994,7 @@
   },
   {
    "id": "o-php-05",
+   "half": "tuning",
    "kind": "php",
    "lang": "en",
    "steps": [
@@ -1812,6 +2005,7 @@
   },
   {
    "id": "o-compile-01",
+   "half": "aside",
    "kind": "compile",
    "lang": "en",
    "steps": [
@@ -1822,6 +2016,7 @@
   },
   {
    "id": "o-compile-02",
+   "half": "tuning",
    "kind": "compile",
    "lang": "en",
    "steps": [
@@ -1831,6 +2026,7 @@
   },
   {
    "id": "o-compile-03",
+   "half": "aside",
    "kind": "compile",
    "lang": "fr",
    "steps": [
@@ -1841,6 +2037,7 @@
   },
   {
    "id": "o-compile-04",
+   "half": "tuning",
    "kind": "compile",
    "lang": "en",
    "steps": [
@@ -1850,6 +2047,7 @@
   },
   {
    "id": "o-compile-05",
+   "half": "aside",
    "kind": "compile",
    "lang": "en",
    "steps": [
@@ -1860,6 +2058,7 @@
   },
   {
    "id": "o-compile-06",
+   "half": "tuning",
    "kind": "compile",
    "lang": "en",
    "steps": [
@@ -1869,6 +2068,7 @@
   },
   {
    "id": "o-compile-07",
+   "half": "aside",
    "kind": "compile",
    "lang": "fr",
    "steps": [
@@ -1880,6 +2080,7 @@
   },
   {
    "id": "o-compile-08",
+   "half": "tuning",
    "kind": "compile",
    "lang": "en",
    "steps": [
@@ -1889,6 +2090,7 @@
   },
   {
    "id": "o-compile-09",
+   "half": "aside",
    "kind": "compile",
    "lang": "en",
    "steps": [
@@ -1899,6 +2101,7 @@
   },
   {
    "id": "o-git-01",
+   "half": "tuning",
    "kind": "git",
    "lang": "en",
    "steps": [
@@ -1908,6 +2111,7 @@
   },
   {
    "id": "o-git-02",
+   "half": "aside",
    "kind": "git",
    "lang": "en",
    "steps": [
@@ -1918,6 +2122,7 @@
   },
   {
    "id": "o-git-03",
+   "half": "tuning",
    "kind": "git",
    "lang": "fr",
    "steps": [
@@ -1929,6 +2134,7 @@
   },
   {
    "id": "o-git-04",
+   "half": "aside",
    "kind": "git",
    "lang": "en",
    "steps": [
@@ -1939,6 +2145,7 @@
   },
   {
    "id": "o-git-05",
+   "half": "tuning",
    "kind": "git",
    "lang": "fr",
    "steps": [
@@ -1949,6 +2156,7 @@
   },
   {
    "id": "o-git-06",
+   "half": "aside",
    "kind": "git",
    "lang": "en",
    "steps": [
@@ -1958,6 +2166,7 @@
   },
   {
    "id": "o-git-07",
+   "half": "tuning",
    "kind": "git",
    "lang": "en",
    "steps": [
@@ -1967,6 +2176,7 @@
   },
   {
    "id": "o-git-08",
+   "half": "aside",
    "kind": "git",
    "lang": "en",
    "steps": [
@@ -1977,6 +2187,7 @@
   },
   {
    "id": "o-git-09",
+   "half": "tuning",
    "kind": "git",
    "lang": "en",
    "steps": [
@@ -1987,6 +2198,7 @@
   },
   {
    "id": "o-git-10",
+   "half": "aside",
    "kind": "git",
    "lang": "en",
    "steps": [
@@ -1996,6 +2208,7 @@
   },
   {
    "id": "o-git-11",
+   "half": "tuning",
    "kind": "git",
    "lang": "en",
    "steps": [
@@ -2005,6 +2218,7 @@
   },
   {
    "id": "o-git-12",
+   "half": "aside",
    "kind": "git",
    "lang": "en",
    "steps": [
@@ -2014,6 +2228,7 @@
   },
   {
    "id": "o-git-13",
+   "half": "tuning",
    "kind": "git",
    "lang": "de",
    "steps": [
@@ -2024,6 +2239,7 @@
   },
   {
    "id": "o-openssl-01",
+   "half": "aside",
    "kind": "openssl",
    "lang": "en",
    "steps": [
@@ -2033,6 +2249,7 @@
   },
   {
    "id": "o-openssl-02",
+   "half": "tuning",
    "kind": "openssl",
    "lang": "en",
    "steps": [
@@ -2042,6 +2259,7 @@
   },
   {
    "id": "o-openssl-03",
+   "half": "aside",
    "kind": "openssl",
    "lang": "fr",
    "steps": [
@@ -2051,6 +2269,7 @@
   },
   {
    "id": "o-openssl-04",
+   "half": "tuning",
    "kind": "openssl",
    "lang": "en",
    "steps": [
@@ -2061,6 +2280,7 @@
   },
   {
    "id": "o-openssl-05",
+   "half": "aside",
    "kind": "openssl",
    "lang": "en",
    "steps": [
@@ -2070,6 +2290,7 @@
   },
   {
    "id": "o-package-01",
+   "half": "tuning",
    "kind": "package",
    "lang": "en",
    "steps": [
@@ -2079,6 +2300,7 @@
   },
   {
    "id": "o-package-02",
+   "half": "aside",
    "kind": "package",
    "lang": "en",
    "steps": [
@@ -2088,6 +2310,7 @@
   },
   {
    "id": "o-package-03",
+   "half": "tuning",
    "kind": "package",
    "lang": "en",
    "steps": [
@@ -2097,6 +2320,7 @@
   },
   {
    "id": "o-package-04",
+   "half": "aside",
    "kind": "package",
    "lang": "en",
    "steps": [
@@ -2106,6 +2330,7 @@
   },
   {
    "id": "o-package-05",
+   "half": "tuning",
    "kind": "package",
    "lang": "en",
    "steps": [
@@ -2115,6 +2340,7 @@
   },
   {
    "id": "o-package-06",
+   "half": "aside",
    "kind": "package",
    "lang": "en",
    "steps": [
@@ -2124,6 +2350,7 @@
   },
   {
    "id": "o-package-07",
+   "half": "tuning",
    "kind": "package",
    "lang": "en",
    "steps": [
@@ -2133,6 +2360,7 @@
   },
   {
    "id": "o-package-08",
+   "half": "aside",
    "kind": "package",
    "lang": "en",
    "steps": [
@@ -2142,6 +2370,7 @@
   },
   {
    "id": "o-package-09",
+   "half": "tuning",
    "kind": "package",
    "lang": "en",
    "steps": [
@@ -2151,6 +2380,7 @@
   },
   {
    "id": "o-package-10",
+   "half": "aside",
    "kind": "package",
    "lang": "en",
    "steps": [
@@ -2160,6 +2390,7 @@
   },
   {
    "id": "o-package-11",
+   "half": "tuning",
    "kind": "package",
    "lang": "fr",
    "steps": [
@@ -2170,6 +2401,7 @@
   },
   {
    "id": "o-package-12",
+   "half": "aside",
    "kind": "package",
    "lang": "fr",
    "steps": [
@@ -2180,6 +2412,7 @@
   },
   {
    "id": "o-package-13",
+   "half": "tuning",
    "kind": "package",
    "lang": "de",
    "steps": [
@@ -2190,6 +2423,7 @@
   },
   {
    "id": "o-package-14",
+   "half": "aside",
    "kind": "package",
    "lang": "en",
    "steps": [
@@ -2199,6 +2433,7 @@
   },
   {
    "id": "o-package-15",
+   "half": "tuning",
    "kind": "package",
    "lang": "en",
    "steps": [
@@ -2208,6 +2443,7 @@
   },
   {
    "id": "o-archive-01",
+   "half": "aside",
    "kind": "archive",
    "lang": "en",
    "steps": [
@@ -2217,6 +2453,7 @@
   },
   {
    "id": "o-archive-02",
+   "half": "tuning",
    "kind": "archive",
    "lang": "fr",
    "steps": [
@@ -2228,6 +2465,7 @@
   },
   {
    "id": "o-archive-03",
+   "half": "aside",
    "kind": "archive",
    "lang": "fr",
    "steps": [
@@ -2238,6 +2476,7 @@
   },
   {
    "id": "o-archive-04",
+   "half": "tuning",
    "kind": "archive",
    "lang": "en",
    "steps": [
@@ -2247,6 +2486,7 @@
   },
   {
    "id": "o-archive-05",
+   "half": "aside",
    "kind": "archive",
    "lang": "en",
    "steps": [
@@ -2257,6 +2497,7 @@
   },
   {
    "id": "o-archive-06",
+   "half": "tuning",
    "kind": "archive",
    "lang": "en",
    "steps": [
@@ -2266,6 +2507,7 @@
   },
   {
    "id": "o-archive-07",
+   "half": "aside",
    "kind": "archive",
    "lang": "es",
    "steps": [
@@ -2276,6 +2518,7 @@
   },
   {
    "id": "o-archive-08",
+   "half": "tuning",
    "kind": "archive",
    "lang": "en",
    "steps": [
@@ -2285,6 +2528,7 @@
   },
   {
    "id": "o-keys-01",
+   "half": "aside",
    "kind": "keys",
    "lang": "en",
    "steps": [
@@ -2294,6 +2538,7 @@
   },
   {
    "id": "o-keys-02",
+   "half": "tuning",
    "kind": "keys",
    "lang": "en",
    "steps": [
@@ -2303,6 +2548,7 @@
   },
   {
    "id": "o-keys-03",
+   "half": "aside",
    "kind": "keys",
    "lang": "en",
    "steps": [
@@ -2312,6 +2558,7 @@
   },
   {
    "id": "o-keys-04",
+   "half": "tuning",
    "kind": "keys",
    "lang": "en",
    "steps": [
@@ -2321,6 +2568,7 @@
   },
   {
    "id": "o-keys-05",
+   "half": "aside",
    "kind": "keys",
    "lang": "en",
    "steps": [
@@ -2330,6 +2578,7 @@
   },
   {
    "id": "o-keys-06",
+   "half": "tuning",
    "kind": "keys",
    "lang": "fr",
    "steps": [
@@ -2341,6 +2590,7 @@
   },
   {
    "id": "o-keys-07",
+   "half": "aside",
    "kind": "keys",
    "lang": "en",
    "steps": [
@@ -2350,6 +2600,7 @@
   },
   {
    "id": "o-firewall-01",
+   "half": "tuning",
    "kind": "firewall",
    "lang": "en",
    "steps": [
@@ -2359,6 +2610,7 @@
   },
   {
    "id": "o-firewall-02",
+   "half": "aside",
    "kind": "firewall",
    "lang": "en",
    "steps": [
@@ -2369,6 +2621,7 @@
   },
   {
    "id": "o-firewall-03",
+   "half": "tuning",
    "kind": "firewall",
    "lang": "fr",
    "steps": [
@@ -2379,6 +2632,7 @@
   },
   {
    "id": "o-firewall-04",
+   "half": "aside",
    "kind": "firewall",
    "lang": "en",
    "steps": [
@@ -2390,6 +2644,7 @@
   },
   {
    "id": "o-firewall-05",
+   "half": "tuning",
    "kind": "firewall",
    "lang": "en",
    "steps": [
@@ -2399,6 +2654,7 @@
   },
   {
    "id": "o-firewall-06",
+   "half": "aside",
    "kind": "firewall",
    "lang": "en",
    "steps": [
@@ -2408,6 +2664,7 @@
   },
   {
    "id": "o-hardware-01",
+   "half": "tuning",
    "kind": "hardware",
    "lang": "en",
    "steps": [
@@ -2417,6 +2674,7 @@
   },
   {
    "id": "o-hardware-02",
+   "half": "aside",
    "kind": "hardware",
    "lang": "en",
    "steps": [
@@ -2426,6 +2684,7 @@
   },
   {
    "id": "o-hardware-03",
+   "half": "tuning",
    "kind": "hardware",
    "lang": "en",
    "steps": [
@@ -2435,6 +2694,7 @@
   },
   {
    "id": "o-hardware-04",
+   "half": "aside",
    "kind": "hardware",
    "lang": "en",
    "steps": [
@@ -2444,6 +2704,7 @@
   },
   {
    "id": "o-hardware-05",
+   "half": "tuning",
    "kind": "hardware",
    "lang": "en",
    "steps": [
@@ -2453,6 +2714,7 @@
   },
   {
    "id": "o-hardware-06",
+   "half": "aside",
    "kind": "hardware",
    "lang": "en",
    "steps": [
@@ -2462,6 +2724,7 @@
   },
   {
    "id": "o-hardware-07",
+   "half": "tuning",
    "kind": "hardware",
    "lang": "en",
    "steps": [
@@ -2471,6 +2734,7 @@
   },
   {
    "id": "o-hardware-08",
+   "half": "aside",
    "kind": "hardware",
    "lang": "en",
    "steps": [
@@ -2480,6 +2744,7 @@
   },
   {
    "id": "o-hardware-09",
+   "half": "tuning",
    "kind": "hardware",
    "lang": "en",
    "steps": [
@@ -2489,6 +2754,7 @@
   },
   {
    "id": "o-kernel-01",
+   "half": "aside",
    "kind": "kernel",
    "lang": "en",
    "steps": [
@@ -2498,6 +2764,7 @@
   },
   {
    "id": "o-kernel-02",
+   "half": "tuning",
    "kind": "kernel",
    "lang": "fr",
    "steps": [
@@ -2508,6 +2775,7 @@
   },
   {
    "id": "o-kernel-03",
+   "half": "aside",
    "kind": "kernel",
    "lang": "en",
    "steps": [
@@ -2517,6 +2785,7 @@
   },
   {
    "id": "o-kernel-04",
+   "half": "tuning",
    "kind": "kernel",
    "lang": "en",
    "steps": [
@@ -2526,6 +2795,7 @@
   },
   {
    "id": "o-kernel-05",
+   "half": "aside",
    "kind": "kernel",
    "lang": "en",
    "steps": [
@@ -2535,6 +2805,7 @@
   },
   {
    "id": "o-kernel-06",
+   "half": "tuning",
    "kind": "kernel",
    "lang": "en",
    "steps": [
@@ -2544,6 +2815,7 @@
   },
   {
    "id": "o-python-19",
+   "half": "aside",
    "kind": "python",
    "lang": "en",
    "steps": [
@@ -2553,6 +2825,7 @@
   },
   {
    "id": "o-kernel-07",
+   "half": "tuning",
    "kind": "kernel",
    "lang": "en",
    "steps": [
@@ -2562,6 +2835,7 @@
   },
   {
    "id": "o-kernel-08",
+   "half": "aside",
    "kind": "kernel",
    "lang": "en",
    "steps": [
@@ -2571,6 +2845,7 @@
   },
   {
    "id": "o-manual-01",
+   "half": "tuning",
    "kind": "manual",
    "lang": "en",
    "steps": [
@@ -2580,6 +2855,7 @@
   },
   {
    "id": "o-manual-02",
+   "half": "aside",
    "kind": "manual",
    "lang": "en",
    "steps": [
@@ -2589,6 +2865,7 @@
   },
   {
    "id": "o-manual-03",
+   "half": "tuning",
    "kind": "manual",
    "lang": "en",
    "steps": [
@@ -2598,6 +2875,7 @@
   },
   {
    "id": "o-manual-04",
+   "half": "aside",
    "kind": "manual",
    "lang": "fr",
    "steps": [
@@ -2608,6 +2886,7 @@
   },
   {
    "id": "o-manual-05",
+   "half": "tuning",
    "kind": "manual",
    "lang": "en",
    "steps": [
@@ -2617,6 +2896,7 @@
   },
   {
    "id": "o-manual-06",
+   "half": "aside",
    "kind": "manual",
    "lang": "en",
    "steps": [
@@ -2626,6 +2906,7 @@
   },
   {
    "id": "o-manual-07",
+   "half": "tuning",
    "kind": "manual",
    "lang": "en",
    "steps": [
@@ -2635,6 +2916,7 @@
   },
   {
    "id": "o-manual-08",
+   "half": "aside",
    "kind": "manual",
    "lang": "en",
    "steps": [
@@ -2644,6 +2926,7 @@
   },
   {
    "id": "o-manual-09",
+   "half": "tuning",
    "kind": "manual",
    "lang": "en",
    "steps": [
@@ -2653,6 +2936,7 @@
   },
   {
    "id": "o-config-01",
+   "half": "aside",
    "kind": "config",
    "lang": "en",
    "steps": [
@@ -2662,6 +2946,7 @@
   },
   {
    "id": "o-config-02",
+   "half": "tuning",
    "kind": "config",
    "lang": "fr",
    "steps": [
@@ -2672,6 +2957,7 @@
   },
   {
    "id": "o-config-03",
+   "half": "aside",
    "kind": "config",
    "lang": "fr",
    "steps": [
@@ -2682,6 +2968,7 @@
   },
   {
    "id": "o-config-04",
+   "half": "tuning",
    "kind": "config",
    "lang": "fr",
    "steps": [
@@ -2692,6 +2979,7 @@
   },
   {
    "id": "o-config-05",
+   "half": "aside",
    "kind": "config",
    "lang": "en",
    "steps": [
@@ -2701,6 +2989,7 @@
   },
   {
    "id": "o-config-06",
+   "half": "tuning",
    "kind": "config",
    "lang": "pt",
    "steps": [
@@ -2710,6 +2999,7 @@
   },
   {
    "id": "o-message-01",
+   "half": "aside",
    "kind": "message",
    "lang": "fr",
    "steps": [
@@ -2719,6 +3009,7 @@
   },
   {
    "id": "o-message-02",
+   "half": "tuning",
    "kind": "message",
    "lang": "en",
    "steps": [
@@ -2728,6 +3019,7 @@
   },
   {
    "id": "o-message-03",
+   "half": "aside",
    "kind": "message",
    "lang": "fr",
    "steps": [
@@ -2737,6 +3029,7 @@
   },
   {
    "id": "o-message-04",
+   "half": "tuning",
    "kind": "message",
    "lang": "pl",
    "steps": [
@@ -2746,6 +3039,7 @@
   },
   {
    "id": "o-message-05",
+   "half": "aside",
    "kind": "message",
    "lang": "nl",
    "steps": [
@@ -2755,6 +3049,7 @@
   },
   {
    "id": "o-text-01",
+   "half": "tuning",
    "kind": "text",
    "lang": "fr",
    "steps": [
@@ -2765,6 +3060,7 @@
   },
   {
    "id": "o-text-02",
+   "half": "aside",
    "kind": "text",
    "lang": "en",
    "steps": [
@@ -2774,6 +3070,7 @@
   },
   {
    "id": "o-text-03",
+   "half": "tuning",
    "kind": "text",
    "lang": "fr",
    "steps": [
@@ -2784,6 +3081,7 @@
   },
   {
    "id": "o-text-04",
+   "half": "aside",
    "kind": "text",
    "lang": "it",
    "steps": [
@@ -2794,6 +3092,7 @@
   },
   {
    "id": "o-text-05",
+   "half": "tuning",
    "kind": "text",
    "lang": "en",
    "steps": [
@@ -2803,6 +3102,7 @@
   },
   {
    "id": "o-text-06",
+   "half": "aside",
    "kind": "text",
    "lang": "en",
    "steps": [
@@ -2812,6 +3112,7 @@
   },
   {
    "id": "o-text-07",
+   "half": "tuning",
    "kind": "text",
    "lang": "pt",
    "steps": [
@@ -2821,6 +3122,7 @@
   },
   {
    "id": "o-text-08",
+   "half": "aside",
    "kind": "text",
    "lang": "tr",
    "steps": [
@@ -2831,6 +3133,7 @@
   },
   {
    "id": "o-text-09",
+   "half": "tuning",
    "kind": "text",
    "lang": "zh",
    "steps": [
@@ -2840,6 +3143,7 @@
   },
   {
    "id": "o-text-10",
+   "half": "aside",
    "kind": "text",
    "lang": "ja",
    "steps": [
@@ -2849,6 +3153,7 @@
   },
   {
    "id": "o-session-01",
+   "half": "tuning",
    "kind": "session",
    "lang": "en",
    "steps": [
@@ -2860,6 +3165,7 @@
   },
   {
    "id": "o-session-02",
+   "half": "aside",
    "kind": "session",
    "lang": "en",
    "steps": [
@@ -2871,6 +3177,7 @@
   },
   {
    "id": "o-script-01",
+   "half": "tuning",
    "kind": "script",
    "lang": "en",
    "steps": [
@@ -2881,6 +3188,7 @@
   },
   {
    "id": "o-script-02",
+   "half": "aside",
    "kind": "script",
    "lang": "en",
    "steps": [
@@ -2890,6 +3198,7 @@
   },
   {
    "id": "o-script-03",
+   "half": "tuning",
    "kind": "script",
    "lang": "en",
    "steps": [
@@ -2899,6 +3208,7 @@
   },
   {
    "id": "o-script-04",
+   "half": "aside",
    "kind": "script",
    "lang": "fr",
    "steps": [

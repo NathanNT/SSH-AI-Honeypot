@@ -23,6 +23,8 @@
 | A list of allowed system calls, not of forbidden ones | What nobody has thought of is refused too. Without the filter, the server does not start. |
 | Provider keys in a broker of its own | The process that receives strangers cannot give away what it does not know. The broker takes facts, never a prompt. |
 | Code, not a second model, decides what speaks to a model | A model that judges can be talked round as well, costs money and time, and cannot be tested line by line. |
+| Send no word of the visitor, rather than refuse the line | A refusal shows, and a list of forbidden words is never complete. A drawn name says nothing to a model. |
+| Common programs answered by code | Most decoys start without a model. `git status` must not fail there, and what stays here cannot be diverted. |
 | No link to an online antivirus in the dashboard | No page points outside. The fingerprint can be copied. |
 | SQLite, two processes | Enough for this traffic; the dashboard is not in the exposed process. |
 | No online location service | Visitors' addresses stay with you. |
@@ -77,7 +79,6 @@ and some lines end with `Killed`.
 - The director with a real agent, its box and its relay: see [the director](director.md#not-verified).
 - The container files as a whole: the platform ran once by hand on 25 December 2026, without the director and before the
   settings for personal data and the `clean` service were added.
-- The confinement of the workers was tried on x86-64 with one kernel (6.18) and Python 3.12. ARM 64-bit, Landlock and the
-  other versions of Python on Linux were not.
-- `check-prod` never ran in a container where every point holds: only in tests, and on a machine that is not fit for it.
-- The figures on injections come from a fake model and 297 invented cases, not from real visitors or a real model.
+- The confinement of the workers was tried on x86-64 with one kernel (6.18), Landlock included. Not on ARM 64-bit.
+- `check-prod` passed in full on 26 December 2026, in containers on one personal computer: never on a rented server.
+- The figures on injections come from a fake model and invented cases, not from real visitors or a real model.

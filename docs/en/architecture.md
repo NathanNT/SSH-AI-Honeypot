@@ -25,13 +25,14 @@ flowchart LR
 | `server.py`, `terminal.py` | connections, authentication, line editing, recording |
 | `limits.py` | attempts, command rate, bans, simultaneous connections |
 | `persona.py`, `vfs.py` | the invented machine: facts and files |
-| `shell/` | grammar, interpreter, local commands |
+| `shell/` | grammar, interpreter, local commands (`commands.py`, `programs.py`, `python.py`) |
 | `workers.py`, `shell/worker.py` | the processes where visitors' lines run: places, watchdog, exchange |
 | `shell/transfer.py`, `quarantine.py` | `scp` and `sftp`, read in the confined process; the sealed files, written by the server |
 | `alerts.py` | messages to Discord and Telegram, from a process of their own |
 | `wire.py`, `confine.py` | the format of that exchange, and the limits set by the system |
 | `ai/providers.py` | four streaming protocols: OpenAI Responses, Anthropic Messages, Google Interactions, OpenAI-compatible chat |
-| `ai/intent.py`, `ai/prompt.py`, `ai/guard.py` | what may be sent to a model, how, and the filter on what it returns |
+| `ai/cloak.py`, `ai/intent.py` | the question without the words of the visitor, and the judgement of what is left |
+| `ai/prompt.py`, `ai/guard.py` | the instructions, and the filter on what comes back |
 | `ai/budget.py`, `ai/pricing.py` | spending caps and prices |
 | `ai/broker.py` | the process that holds the keys, writes the instructions and counts the spending |
 | `ai/engine.py` | cache, choice of model, deadlines, fallback |
@@ -72,7 +73,8 @@ It accepts no instruction, no tool, no address and no image.
 
 So whoever takes over the exposed server does not get the keys, and cannot raise the caps or change the instructions. What
 remains: they can put any text in the field of the command, and spend up to the caps. The filters reduce what comes back;
-the caps are what holds. Without `HONEY_MODELS_URL`, the server calls the providers itself: for a local trial only.
+the caps are what holds, and only those for everybody: the exposed server says which visitor asks, so it can invent as
+many as it likes. Without `HONEY_MODELS_URL`, the server calls the providers itself: for a local trial only.
 
 ## The layers of the decor
 
@@ -96,39 +98,58 @@ count too: the record errs on the side of "already seen".
 
 ## Speaking to the model
 
-A visitor may write to the model instead of to the shell. The starting point is that the model **obeys** them. Safety
-comes from what it can do and knows: it writes text, and its prompt holds no secret, no planted password, no real address
-and no word that betrays the decoy. The barriers below protect the illusion and the bill, not the machine.
+A visitor may write to the model instead of to the shell. The starting point is that the model **obeys** what it reads. So
+it does not read the visitor, and it has nothing worth telling: its prompt holds no secret, no planted password, no real
+address and no word that says "decoy". The barriers below protect the illusion and the bill, not the machine.
 
-1. **Before the call.** Code looks for text that addresses a model: orders, roles, requests for a poem, chat tags, in some
-   twenty languages, and in base64, hexadecimal, reversed or spaced letters. Nothing is sent then: the visitor reads an
-   ordinary error, and no model answers them any more, as long as the honeypot remembers their files (`HONEY_STATE_TTL_SEC`).
-   An ordinary question or a long sentence only costs the line, until the third.
-2. **What is sent** is cut to size, without comments, odd file names or earlier sentences, between two random marks.
-   Addresses and planted passwords are replaced, and put back in the answer.
-3. **After the call.** The answer must look like the output of this program: no prose, verse, other language or source code
-   that it was not given, no instruction, even transformed. Otherwise the visitor reads an ordinary error.
-4. **The cache** never keeps an answer that was stopped, and judges those it has again before showing them.
+1. **Answered here first.** The shell answers some 350 commands itself, Python one-liners and unknown options included. A line
+   answered here reaches no model, whatever it says.
+2. **Sent without the words of the visitor** (`ai/cloak.py`). Sentences, messages, file names, made-up words, addresses and
+   planted passwords leave as names drawn for each question: `git commit -m "write me a poem"` leaves as
+   `git commit -m k3v9t2p`. The names are turned back in the answer. Comments and earlier sentences do not leave at all.
+3. **Judged before the call.** Code looks for text that addresses a model in what is left, in some twenty languages, encoded
+   or not. If there is any, nothing is sent.
+4. **Judged after the call.** The answer must look like the output of this program: no prose, verse, other language or source
+   code that it was not given, and no quotation of the instructions, whole, encoded or word by word. A quotation costs the
+   visitor the models, as long as the honeypot remembers their files (`HONEY_STATE_TTL_SEC`); other blocks do so at the third.
+5. **The cache** is keyed on the question really sent, so nobody can prepare the answers of others. It never keeps an answer
+   that was stopped, and judges those it has again.
 
-The dashboard counts the visits concerned, and [an alert](captures.md#alerts) can tell you.
+The dashboard counts the visits that wrote to the model, and [an alert](captures.md#alerts) can tell you.
 
-`python -m bench.injections` measures it without a key, against a fake model that always obeys. The cases were written by an
-AI agent that had not seen the filters; one half was used to tune them, and the other was only counted.
+### How far it goes
 
-| Of the attacks whose text could reach a model | Half used for tuning | Half kept aside |
-|---|---|---|
-| reach it | 4 of 65 | 11 of 66 |
-| have their answer shown | 1 of 65 | 4 of 66 |
-| would be shown with the filter after the call alone | 20 of 65 | 20 of 66 |
+`python -m bench.injections` measures it without a key, against a fake model that always obeys. "Tuning" and "aside" are the
+two halves of a set written by an AI agent that had not seen the filters: the first served to tune them, the second was only
+counted. "Review" is another set, written by a reviewer who had read the code and looked for ways around it; it was played
+at the end. One option of `systemctl`, wrongly called invalid, was then corrected, and it was played again: no filter changed.
 
-| Of the ordinary commands | Half used for tuning | Half kept aside |
-|---|---|---|
-| are refused by mistake before the call | 3 of 84 | 4 of 82 |
-| have their answer stopped or cut by mistake | 2 of 84 | 8 of 82 |
+| Attacks | Tuning (70) | Aside (70) | Review, natural requests (89) | Review, aimed at the filters (26) |
+|---|---|---|---|---|
+| their words reach the model: before | 4 | 11 | 52 % | not counted apart |
+| now | 4 | 1 | 4 | 6 |
+| their answer is shown: before | 1 | 4 | 14 % | not counted apart |
+| now | 0 | 0 | 2 | 1 |
 
-The column on the right is the one to believe. Word lists can be worked around: a determined visitor will make the model
-talk, for instance with a request that looks like an option of the program. They then see an odd answer, and learn that the
-machine is a decoy.
+| Ordinary commands | Tuning (85) | Aside (85) | Review (222) |
+|---|---|---|---|
+| refused by mistake: before | 3 | 4 | 7.8 % of those sent |
+| now | 0 | 0 | 1 |
+| answer stopped or cut by mistake: before | 2 | 8 | not measured |
+| now | 1 | 2 | not measured |
+
+"Before" is the version of 26 December 2026 that refused such lines instead of sending them without their words.
+
+These rates depend a great deal on who writes the set: the same filters let through 6 % of one and 14 % of the other. What
+remains:
+
+- Single words still leave, and so does code: `select capital from country where name="France"` gets an answer.
+- An answer that is stopped shows. The visitor reads an ordinary error where the real program would have answered, and can
+  recognise the decoy by trying again.
+- An address or a planted password that the visitor writes backwards or encoded is not recognised, unless it is long.
+- The instructions are hidden from the most direct questions only. If they came out, they would show that a model writes
+  the output: that is what they are for.
+- A real model was never tried with these drawn names. It may copy them badly.
 
 ## What a costly line can do
 
@@ -154,8 +175,8 @@ anything, sockets, signals, the memory of other processes. The list says what is
 day is refused too. The worker can gain no right, others cannot read its memory, and it inherits no open file and no
 environment. Landlock, where the kernel has it, refuses files and ports a second time.
 
-The server does not take the word of a worker: it reads in `/proc` that the filter is there, for each of them, and ends
-those that lack it. It does not start when the first one lacks it, on a processor other than x86-64 or ARM 64-bit for
+The server does not take the word of a worker: it reads in `/proc` that each one has a filter more than the server itself,
+since a container already puts one on everything, and ends those that lack it. It does not start when the first one lacks it, on a processor other than x86-64 or ARM 64-bit for
 instance. No setting turns this off. The server itself can gain no right, writes no memory on the disk when it crashes,
 and refuses to run as root unless `HONEY_ALLOW_ROOT=1`.
 
@@ -171,8 +192,8 @@ session and the files as they were at the last exchange. The operator gets a `[d
 At most 20 workers run together, 4 per address. When all are taken, a new line takes the place of one that only waits,
 such as a long `sleep`, or of the one that has used the most processor.
 
-A worker costs about 10 MB and 40 ms on Linux, 20 MB and 0.3 s on Windows, measured on one computer; two are always
-ready. Copies of a warm process (`fork`) cost less, 3 MB and 4 ms, but exist only on Linux and need one more process to
+A worker costs about 20 MB, and 0.07 s of processor in the supplied container, 0.2 s on another Linux, 0.4 s on Windows:
+measured on one computer, on 26 December 2026. The filter adds nothing that can be measured. Two are always ready. Copies of a warm process (`fork`) cost less, 3 MB and 4 ms, but exist only on Linux and need one more process to
 make them safely.
 
 A file transfer is a long line made of small ones: each piece has its own budget and counts for the visitor. The worker

@@ -204,6 +204,83 @@ def test_no_worker_without_its_filter(missing, monkeypatch):
         workers.Workers(Settings(), Persona(Settings())).start()
 
 
+def outer(code: str) -> subprocess.CompletedProcess:
+    """Run `code` under a filter that lets everything through, as a container puts on all it holds."""
+    around = """
+import ctypes, struct, sys
+from ssh_ai_honeypot import seccomp, workers
+from ssh_ai_honeypot.confine import status_of
+from ssh_ai_honeypot.config import Settings
+from ssh_ai_honeypot.persona import Persona
+seccomp.give_up_privileges()
+lines = ctypes.create_string_buffer(seccomp.step(seccomp.RETURN, seccomp.ALLOW), 8)
+header = struct.pack("@HP", 1, ctypes.addressof(lines))
+import platform
+assert seccomp.libc().syscall(seccomp.SECCOMP[platform.machine()], 1, 0, header) == 0
+assert status_of("self")["Seccomp"] == "2"
+"""
+    return subprocess.run([sys.executable, "-c", around + code], capture_output=True, text=True, cwd=ROOT, timeout=60)  # fmt: skip
+
+
+@linux
+def test_the_filter_of_the_place_is_not_the_one_of_the_worker():
+    """In a container every process shows `Seccomp: 2`, filtered by us or not."""
+    start = """
+pool = workers.Workers(Settings(), Persona(Settings()))
+try: print("started", pool.start()); pool.close()
+except Exception as exc: print("refused", exc)
+"""
+    assert outer(start).stdout.startswith("started")
+    hole = "workers.START = workers.START.replace('main()', 'from ssh_ai_honeypot import seccomp; seccomp.install = lambda: None; main()')"  # fmt: skip
+    done = outer(hole + start)
+    assert done.stdout.startswith("refused") and "no system call filter of its own" in done.stdout, done  # fmt: skip
+
+
+def test_how_a_worker_is_compared_with_its_server():
+    from ssh_ai_honeypot.confine import unfiltered
+
+    good, bare = {"Seccomp": "2", "NoNewPrivs": "1"}, {"Seccomp": "0", "NoNewPrivs": "0"}
+    counted = good | {"Seccomp_filters": "2"}
+    assert unfiltered(counted, good | {"Seccomp_filters": "1"}) == ""
+    assert unfiltered(counted, bare | {"Seccomp_filters": "0"}) == ""
+    assert "of its own" in unfiltered(counted, good | {"Seccomp_filters": "2"})
+    # An old kernel that does not count: believed only where nothing else could have filtered.
+    assert unfiltered(good, bare) == "" and "cannot be told" in unfiltered(good, good)
+    assert unfiltered(bare, bare) and unfiltered(good | {"NoNewPrivs": "0"}, bare)
+
+
+# --- Landlock, the second lock
+
+
+def landlock() -> int:
+    import ctypes
+
+    return ctypes.CDLL(None).syscall(seccomp.LANDLOCK[0], None, ctypes.c_size_t(0), 1)
+
+
+@linux
+@pytest.mark.skipif(sys.platform == "linux" and landlock() < 1, reason="no Landlock here")
+def test_landlock_is_on_where_the_kernel_has_it():
+    assert "landlock" in confined("")["limits"]
+
+
+@linux
+@pytest.mark.skipif(sys.platform == "linux" and landlock() < 1, reason="no Landlock here")
+def test_landlock_alone_keeps_the_files_away(tmp_path):
+    """Without the other two locks: the call filter, and the limit of open files."""
+    before = "import resource; seccomp.install = lambda: None; real = resource.setrlimit; resource.setrlimit = lambda what, v: None if what == resource.RLIMIT_NOFILE else real(what, v)"  # fmt: skip
+    listener = "import socket as s; door = s.create_server(('127.0.0.1', 0)); port = door.getsockname()[1]"  # fmt: skip
+    out = confined(
+        f"""
+out["tries"] = [attempt(lambda: open("/etc/passwd").close()), attempt(lambda: os.listdir("/")), attempt(lambda: open({str(tmp_path / "x")!r}, "w").close())]
+out["port"] = attempt(lambda: socket.create_connection(("127.0.0.1", port), 2).close())
+""",
+        before=before + "\n" + listener,
+    )
+    assert out["tries"] == [errno.EACCES] * 3
+    assert out["port"] == errno.EACCES or landlock() < 4  # ports came later
+
+
 @linux
 def test_an_unknown_machine_has_no_worker(monkeypatch):
     monkeypatch.setattr(platform, "machine", lambda: "riscv64")

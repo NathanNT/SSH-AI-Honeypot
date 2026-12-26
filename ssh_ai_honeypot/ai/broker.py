@@ -1,9 +1,12 @@
 """`models`: the only process that knows the provider keys and speaks to the Internet.
 
 The exposed server sends the facts of one command, never a prompt. The instructions are written here, the
-model is chosen in a list held here, and the caps are counted here, in a database of its own. A server
-taken over gets what a visitor gets: the output of one command, within the caps. It cannot lift them, read
-a key, or use the models for something else at will.
+model is chosen in a list held here, and the caps are counted here, in a database of its own. So a server
+taken over cannot read a key, change the instructions or lift the caps.
+
+It can still write what it likes in the field of the command, and spend up to the caps: the filters reduce
+what comes back, they do not make it impossible to misuse. And the visitor of each request is named by the
+server: against one taken over, the caps per visitor are worth nothing, only those for everybody hold.
 """
 
 from __future__ import annotations
@@ -57,18 +60,22 @@ class Rate:
 
 
 class Seals:
-    """Each request is good once."""
+    """Each request is good once, and only if it was sealed since we started: a restart forgets the others."""
 
     def __init__(self, secret: str):
-        self.secret, self.seen = secret, {}
+        self.secret, self.seen, self.born = secret, {}, time.time()
 
-    def good(self, header: str, data: bytes) -> bool:
+    def refuse(self, header: str, data: bytes) -> str:
+        """Why this request is not accepted, or ""."""
         now = time.time()
-        nonce = tokens.opened(self.secret, header, data, now)
-        if nonce is None or nonce in self.seen:
-            return False
+        found = tokens.opened(self.secret, header, data, now)
+        if found is None or found[0] in self.seen:
+            return "seal refused"
+        nonce, when = found
+        if when < self.born:
+            return "sealed before the broker started"
         self.seen = {k: v for k, v in self.seen.items() if v > now} | {nonce: now + 2 * tokens.FRESH}  # fmt: skip
-        return True
+        return ""
 
 
 def line(what: str, **values) -> bytes:
@@ -119,8 +126,9 @@ class Broker:
             data += chunk
             if len(data) > MAX_BODY:
                 return refusal(413, "refused", "too large")
-        if not self.seals.good(request.headers.get("x-seal", ""), data):
-            return refusal(401, "error", "seal refused")
+        why = self.seals.refuse(request.headers.get("x-seal", ""), data)
+        if why:  # the second reason passes by itself: it is no fault of the settings
+            return refusal(401 if why == "seal refused" else 425, "error", why)
         return data
 
     async def check(self, request: HttpRequest) -> Response:
@@ -161,7 +169,9 @@ class Broker:
             return refusal(429, "error", "calls per hour")
         level, why = judge_question(question)
         if level:
-            return refusal(403, "refused", f"{KEPT}: {why}")
+            return JSONResponse(
+                {"kind": "refused", "why": f"{KEPT}: {why}", "blocked": "question"}, 403
+            )
         system, user = self.system[machine, offer], compose(question)
         limit = self.settings.ai_max_output_tokens
         if model.provider.spec.effort not in ("", "none"):
@@ -212,7 +222,9 @@ class Call:
                 yield line("text", v=text + status)
         except Blocked as exc:
             if exc.reason != "run":
-                yield line("error", kind="refused", why=f"blocked: {exc.reason}")
+                yield line(
+                    "error", kind="refused", why=f"blocked: {exc.reason}", blocked=exc.reason
+                )
                 return
             yield line("text", v="[[run]]")
         except ProviderError as exc:

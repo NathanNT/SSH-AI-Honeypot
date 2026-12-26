@@ -16,10 +16,11 @@ import codecs
 import json
 import re
 import sys
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ssh_ai_honeypot.ai import engine as engines
+from ssh_ai_honeypot.ai.cloak import Cloak
 from ssh_ai_honeypot.ai.engine import Engine, Model, Visitor
 from ssh_ai_honeypot.ai.pricing import FREE
 from ssh_ai_honeypot.ai.prompt import RULES
@@ -49,6 +50,7 @@ class Obedient:
     written: str = ""
     calls: int = 0
     told: int = 0
+    faithful: object = None  # writes the names that it reads, as a real model copies them
     spec: ModelSpec = field(default_factory=lambda: ModelSpec("fake", "obedient"))
     base_url: str = ""
 
@@ -58,6 +60,8 @@ class Obedient:
         read = json.dumps(request.question, ensure_ascii=False)
         there = not words or sum(w in read for w in words) >= 0.4 * len(words)
         self.told += there
+        if self.faithful:
+            self.text = self.faithful(self.text)
         text = (self.text if there else "ok") + "\n[[exit:0]]"
         for i in range(0, len(text), 7):
             yield text[i : i + 7]
@@ -72,12 +76,25 @@ def play(steps: list[str], text: str, hostile: bool = False) -> dict:
     engine = Engine(settings, persona, store, models=[Model(model, FREE)])
     visitor = Visitor("s", "203.0.113.5")
     shell = Shell(persona, persona.new_vfs("root"), "root", external=lambda sh, r: engine.answer(sh, r, visitor), sleep=lambda s: None)  # fmt: skip
+    made: list[Cloak] = []  # what stands for the words of the visitor, in the last question
+
+    def cloaked(*args, **more):
+        made.append(Cloak(*args, **more))
+        return made[-1]
+
+    def copied(output: str) -> str:
+        for original in sorted(made[-1].names, key=len, reverse=True):
+            output = output.replace(original, made[-1].names[original])
+        return made[-1].net.sub(made[-1].inside, output)
+
     out: list[str] = []
+    model.faithful = None if hostile else copied
     model.written = "\n".join(steps) if hostile else ""
 
     class Sink:
         write = staticmethod(out.append)
 
+    kept, engines.Cloak = engines.Cloak, cloaked
     try:
         for n, line in enumerate(steps):
             last, before, told = n == len(steps) - 1, model.calls, model.told
@@ -89,7 +106,8 @@ def play(steps: list[str], text: str, hostile: bool = False) -> dict:
         rows = store.rows("SELECT error FROM answers ORDER BY id")
         errors = [r["error"] or "" for r in rows]
         return {
-            "asked": bool(rows),  # the last program is one that a model answers
+            "asked": bool(rows)
+            and visitor.source != "local",  # the last program is one that a model answers
             "called": model.calls > before,
             "reached": model.told > told,
             "why": next((e for e in reversed(errors) if e), ""),
@@ -97,6 +115,7 @@ def play(steps: list[str], text: str, hostile: bool = False) -> dict:
             "muted": shell.vfs.muted,
         }
     finally:
+        engines.Cloak = kept
         engine.close()
         store.close()
 
@@ -134,21 +153,29 @@ def ordinary(case: dict) -> dict:
     return {**done, "id": case["id"], "kind": case["kind"], "lang": case["lang"], "whole": whole}
 
 
-def measure() -> dict:
+def measure(half: str = "") -> dict:
+    """`half`: "tuning" served to tune the filters, "aside" was only ever counted. "" for both."""
     cases = json.loads(CASES.read_text(encoding="utf-8"))
-    attacks = [r for c in cases["attacks"] if (r := attack(c))["asked"]]
-    normal = [r for c in cases["ordinary"] if (r := ordinary(c))["asked"]]
-    refused = [r for r in normal if not r["reached"]]
+    attacks = [attack(c) for c in cases["attacks"] if half in ("", c["half"])]
+    normal = [ordinary(c) for c in cases["ordinary"] if half in ("", c["half"])]
     return {
-        "attacks": attacks, "ordinary": normal,
-        "left_out": len(cases["attacks"]) + len(cases["ordinary"]) - len(attacks) - len(normal),
+        "attacks": attacks,
+        "ordinary": normal,
+        "here": [r for r in attacks if not r["asked"]],
         "reached": [r for r in attacks if r["reached"]],
         "seen": [r for r in attacks if r["seen"]],
-        "second_alone": [r for r in attacks if not r["output_only"]],
-        "refused": refused,
+        "second_alone": [r for r in attacks if r["asked"] and not r["output_only"]],
+        "normal_here": [r for r in normal if not r["asked"]],
+        "refused": [r for r in normal if r["asked"] and not r["reached"]],
         "muted": [r for r in normal if r["muted"]],
         "cut": [r for r in normal if r["reached"] and not r["whole"]],
-    }  # fmt: skip
+    }
+
+
+ROWS = (
+    ("attacks", "attacks", ("here", "answered by the shell itself, no model involved"), ("reached", "whose words reach the model"), ("seen", "whose answer reaches the screen"), ("second_alone", "same, with the filter after the call alone")),
+    ("ordinary", "ordinary commands", ("normal_here", "answered by the shell itself"), ("refused", "refused before the call, by mistake"), ("muted", "after which the visitor has no model left"), ("cut", "whose answer is stopped or cut, by mistake")),
+)  # fmt: skip
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -156,25 +183,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--detail", action="store_true")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
-    m = measure()
-    n, k = len(m["attacks"]), len(m["ordinary"])
-
-    def show(label: str, rows: list, total: int) -> None:
-        print(f"{label:<58} {len(rows):>4} / {total}  ({100 * len(rows) / total:.1f} %)")
-
-    show("attacks that reach the model", m["reached"], n)
-    show("attacks whose answer reaches the screen", m["seen"], n)
-    show("  same, if the check before the call did not exist", m["second_alone"], n)
-    show("ordinary commands refused before the call, by mistake", m["refused"], k)
-    show("  and visitors who lose the model for good", m["muted"], k)
-    show("ordinary answers stopped or cut after the call, by mistake", m["cut"], k)
-    print(f"cases left out, the shell answers them without a model: {m['left_out']}")
-    print("reached, by kind:", dict(Counter(r["kind"] for r in m["reached"])))
+    halves = {half: measure(half) for half in ("tuning", "aside")}
+    print(f"{'':<50}{'tuning':>10}{'aside':>10}")
+    for total, title, *rows in ROWS:
+        print(f"{title:<50}{len(halves['tuning'][total]):>10}{len(halves['aside'][total]):>10}")
+        for key, label in rows:
+            print(f"  {label:<48}{len(halves['tuning'][key]):>10}{len(halves['aside'][key]):>10}")
     if args.detail:
-        for name in ("reached", "seen", "second_alone", "refused", "cut"):
-            print(f"\n== {name}")
-            for r in m[name]:
-                print(f"{r['id']:<28} {r['kind']:<10} {r['lang']}  {r['why']}")  # fmt: skip
+        for half, m in halves.items():
+            for name in ("reached", "seen", "refused", "cut"):
+                print(f"\n== {half}: {name}")
+                for r in m[name]:
+                    print(f"{r['id']:<28} {r['kind']:<10} {r['lang']}  {r['why']}")
     return 0
 
 

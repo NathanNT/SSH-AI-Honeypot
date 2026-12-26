@@ -24,7 +24,9 @@ class ProviderError(Exception):
 
 
 class Refused(ProviderError):
-    """The provider or its safety layer declined to answer."""
+    """The provider or its safety layer declined to answer, or our broker did."""
+
+    blocked = ""  # what the filter of the broker found in the answer
 
 
 class Misconfigured(ProviderError):
@@ -373,7 +375,10 @@ def told(event: dict, status: int = 200) -> ProviderError:
     kind = Refused if event.get("kind") == "refused" else ProviderError
     if kind is ProviderError and status in (401, 403, 409):
         kind = Misconfigured
-    return kind(f"broker: {str(event.get('why'))[:100]}")
+    exc = kind(f"broker: {str(event.get('why'))[:100]}")
+    if kind is Refused:
+        exc.blocked = str(event.get("blocked") or "")[:40]
+    return exc
 
 
 def sse(response: httpx.Response, cancelled: threading.Event) -> Iterator[dict]:
@@ -407,6 +412,8 @@ def disagreements(settings: Settings, machine: str, client: httpx.Client) -> lis
         if response.status_code == 401:
             return ["HONEY_MODELS_SECRET is not the same on both sides, or their clocks differ by more than a minute"]  # fmt: skip
         answer = response.json() if response.status_code == 200 else {}
+        if response.status_code == 425:
+            return []  # it started this very second, and knows our secret
         same, missing = answer["machine"], [str(x)[:100] for x in answer["missing"]]
     except httpx.HTTPError as exc:
         return [f"nobody answers at {url} ({type(exc).__name__})"]

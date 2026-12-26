@@ -21,7 +21,6 @@ from dataclasses import dataclass, field
 import httpx
 
 from .actors import classify
-from .ai.intent import KEPT
 from .config import DISCORD, ConfigError, Settings, words
 from .sanitize import visible
 from .store import Store
@@ -202,7 +201,7 @@ class Watcher:
             for u in self.store.rows("SELECT DISTINCT session_id FROM lure_uses u JOIN sessions s ON s.id=u.session_id WHERE s.demo=0 AND action!='seen' AND ts>? AND lure NOT LIKE 'scene:%' AND lure!='agent-marker' LIMIT 500", (since,)):  # fmt: skip
                 self.add(u["session_id"], "lure", f"lure:{u['session_id']}")
         if "model" in self.wanted:
-            for a in self.store.rows("SELECT DISTINCT session_id FROM answers w JOIN sessions s ON s.id=w.session_id WHERE s.demo=0 AND w.error LIKE ? AND w.ts>? LIMIT 500", (KEPT + "%", since)):  # fmt: skip
+            for a in self.store.rows("SELECT id AS session_id FROM sessions WHERE demo=0 AND spoke=1 AND (ended IS NULL OR ended>?) AND started>? ORDER BY started DESC LIMIT 500", (since, now - 86400)):  # fmt: skip
                 self.add(a["session_id"], "model", f"model:{a['session_id']}")
         if {"person", "long"} & set(self.wanted):
             self.visits(now, since)
