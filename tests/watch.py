@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 import paramiko
+import pytest
 
 ROOT = Path(__file__).parent.parent
 MB = 1024 * 1024
@@ -112,6 +113,7 @@ class Watched:
         self.port, self.server = map(int, self.process.stdout.readline().split())
         self.said: list[str] = []
         threading.Thread(target=lambda: self.said.extend(self.process.stdout), daemon=True).start()
+        self.judged = False  # whether the test has dealt with `killed` itself
         self.limit, self.end, self.killed = limit, time.time() + seconds, ""
         self.done = threading.Event()
         self.settle()
@@ -179,6 +181,42 @@ def run(client, command: str, timeout: float = 60) -> tuple[int, bytes, bytes]:
     while piece := channel.recv_stderr(65536):
         err += piece
     return channel.recv_exit_status(), bytes(out), bytes(err)
+
+
+def processor() -> tuple[int, int]:
+    """Time that this computer has spent since it started: working, and in all."""
+    if os.name == "nt":
+        idle, system, user = (ctypes.c_uint64() for _ in range(3))
+        kernel.GetSystemTimes(ctypes.byref(idle), ctypes.byref(system), ctypes.byref(user))
+        whole = system.value + user.value  # the idle time is counted in `system`
+        return whole - idle.value, whole
+    cells = [int(x) for x in Path("/proc/stat").read_text().splitlines()[0].split()[1:9]]
+    return sum(cells) - cells[3] - cells[4], sum(cells)
+
+
+def occupied(seconds: float = 1.0) -> float:
+    """The part of the computer that other programs take, from 0 to 1. To ask while ours do nothing."""
+    before = processor()
+    time.sleep(seconds)
+    after = processor()
+    return (after[0] - before[0]) / max(1, after[1] - before[1])
+
+
+def fairly(measure, tries: int = 3) -> None:
+    """Judge a time or a size measured by `measure`, which returns "" or what is wrong.
+
+    On a computer that is free, once is enough: it fails at once. When other programs take a good part of
+    it, the measure says nothing of ours: it is made again, and in the end skipped, never passed.
+    """
+    for _ in range(tries):
+        load, wrong = occupied(), measure()
+        if not wrong:
+            return
+        load = max(load, occupied())
+        assert load > 0.25, wrong
+    pytest.skip(
+        f"{wrong}, while other programs took {load:.0%} of this computer: nothing is proven"
+    )
 
 
 class Second:

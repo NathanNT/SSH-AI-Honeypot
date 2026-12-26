@@ -155,8 +155,8 @@ anything, sockets, signals, the memory of other processes. The list says what is
 day is refused too. The worker can gain no right, others cannot read its memory, and it inherits no open file and no
 environment. Landlock, where the kernel has it, refuses files and ports a second time.
 
-The server does not take the word of a worker: it reads in `/proc` that the filter is there, for each of them, and ends
-those that lack it. It does not start when the first one lacks it, on a processor other than x86-64 or ARM 64-bit for
+The server does not take the word of a worker: it reads in `/proc` that each one has a filter more than the server itself,
+since a container already puts one on everything, and ends those that lack it. It does not start when the first one lacks it, on a processor other than x86-64 or ARM 64-bit for
 instance. No setting turns this off. The server itself can gain no right, writes no memory on the disk when it crashes,
 and refuses to run as root unless `HONEY_ALLOW_ROOT=1`.
 
@@ -172,8 +172,8 @@ session and the files as they were at the last exchange. The operator gets a `[d
 At most 20 workers run together, 4 per address. When all are taken, a new line takes the place of one that only waits,
 such as a long `sleep`, or of the one that has used the most processor.
 
-A worker costs about 10 MB and 40 ms on Linux, 20 MB and 0.3 s on Windows, measured on one computer; two are always
-ready. Copies of a warm process (`fork`) cost less, 3 MB and 4 ms, but exist only on Linux and need one more process to
+A worker costs about 20 MB, and 0.07 s of processor in the supplied container, 0.2 s on another Linux, 0.4 s on Windows:
+measured on one computer, on 26 December 2026. The filter adds nothing that can be measured. Two are always ready. Copies of a warm process (`fork`) cost less, 3 MB and 4 ms, but exist only on Linux and need one more process to
 make them safely.
 
 A file transfer is a long line made of small ones: each piece has its own budget and counts for the visitor. The worker

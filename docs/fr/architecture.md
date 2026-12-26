@@ -160,8 +160,8 @@ qui est permis, donc un appel qui existera un jour est refusé aussi. L'exécuta
 ne peuvent pas lire sa mémoire, et il n'hérite d'aucun fichier ouvert ni d'aucun environnement. Landlock, si le noyau
 l'offre, refuse une seconde fois les fichiers et les ports.
 
-Le serveur ne croit pas l'exécutant sur parole : il lit dans `/proc` que le filtre est là, pour chacun, et arrête ceux
-qui ne l'ont pas. Il ne démarre pas si le premier ne l'a pas, par exemple sur un processeur autre que x86-64 ou ARM
+Le serveur ne croit pas l'exécutant sur parole : il lit dans `/proc` que chacun a un filtre de plus que le serveur
+lui-même, car un conteneur en pose déjà un sur tout, et arrête ceux qui ne l'ont pas. Il ne démarre pas si le premier ne l'a pas, par exemple sur un processeur autre que x86-64 ou ARM
 64 bits. Aucun réglage ne désactive cela. Le serveur lui-même ne peut gagner aucun droit, n'écrit pas sa mémoire sur le
 disque en cas de plantage, et refuse de tourner en root sauf avec `HONEY_ALLOW_ROOT=1`.
 
@@ -177,8 +177,8 @@ garde sa session et ses fichiers tels qu'au dernier échange. L'exploitant voit 
 Au plus 20 exécutants tournent ensemble, 4 par adresse. Quand tous sont pris, une nouvelle ligne prend la place d'une
 autre qui ne fait qu'attendre, comme un long `sleep`, ou de celle qui a utilisé le plus de processeur.
 
-Un exécutant coûte environ 10 Mo et 40 ms sous Linux, 20 Mo et 0,3 s sous Windows, mesurés sur un seul ordinateur ; deux
-sont toujours prêts. Des copies d'un processus déjà lancé (`fork`) coûtent moins, 3 Mo et 4 ms, mais n'existent que sous
+Un exécutant coûte environ 20 Mo, et 0,07 s de processeur dans le conteneur fourni, 0,2 s sur un autre Linux, 0,4 s sous
+Windows : mesuré sur un seul ordinateur, le 26 décembre 2026. Le filtre n'ajoute rien de mesurable. Deux sont toujours prêts. Des copies d'un processus déjà lancé (`fork`) coûtent moins, 3 Mo et 4 ms, mais n'existent que sous
 Linux et demandent un processus de plus pour être faites sans danger.
 
 Un transfert de fichier est une longue ligne faite de petites : chaque morceau a son budget et compte pour le visiteur.

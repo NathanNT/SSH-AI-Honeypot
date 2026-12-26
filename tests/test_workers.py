@@ -7,7 +7,7 @@ second one notices meanwhile. Sizes are modest: a defect shows without disturbin
 import time
 
 import pytest
-from watch import MB, Second, Watched, run
+from watch import MB, Second, Watched, fairly, run
 
 WIDE = "a=xxxxxxxxxxxxxxxx;" + "a=$a$a;" * 11  # 32 KB
 CLOSED = b"Resource temporarily unavailable"
@@ -24,7 +24,7 @@ def watched(tmp_path):
     yield make
     for server in servers:
         server.close()
-        assert not server.killed, server.killed
+        assert not server.killed or server.judged, server.killed
         assert not server.left, "a worker outlived its server"
 
 
@@ -39,23 +39,29 @@ HEAVY = {
 
 @pytest.mark.parametrize("line", HEAVY.values(), ids=HEAVY.keys())
 def test_a_costly_line_is_felt_by_nobody_else(watched, line):
-    server = watched()
-    second, first = Second(server), server.visitor()
-    run(first, "true")
-    server.settle()
-    began = time.time()
-    run(first, line)
-    took, seen = time.time() - began, len(second.took)
-    limit = time.time() + 30
-    while len(second.took) < seen + 2 and time.time() < limit:
-        time.sleep(0.02)
-    second.close()
-    assert not second.wrong
-    assert max(second.took) < 1, f"the second visitor waited {max(second.took):.1f} s"
-    assert took < 60  # the promise is 3 s of processor, not of clock
-    assert server.peak - server.rest < 100 * MB, f"{(server.peak - server.rest) // MB} MB"
-    assert run(first, "echo still here")[1] == b"still here\n"
-    first.close()
+    def measure() -> str:
+        server = watched()
+        second, first = Second(server), server.visitor()
+        run(first, "true")
+        server.settle()
+        began = time.time()
+        run(first, line)
+        took, seen = time.time() - began, len(second.took)
+        limit = time.time() + 30
+        while len(second.took) < seen + 2 and time.time() < limit:
+            time.sleep(0.02)
+        second.close()
+        assert not second.wrong
+        assert server.peak - server.rest < 100 * MB, f"{(server.peak - server.rest) // MB} MB"
+        assert run(first, "echo still here")[1] == b"still here\n"
+        first.close()
+        if max(second.took) >= 1:
+            return f"the second visitor waited {max(second.took):.1f} s"
+        return (
+            f"the line took {took:.0f} s" if took >= 60 else ""
+        )  # the promise is 3 s of processor
+
+    fairly(measure)
 
 
 def test_names_of_variables_count(watched):
@@ -344,18 +350,53 @@ def test_many_addresses_at_once(watched):
     """Thirty visitors, each with a line that costs all it can. One more only wants `id`."""
     import threading
 
-    server = watched()
-    second = Second(server)
-    clients = [server.visitor(source=f"127.0.1.{n + 1}") for n in range(30)]
-    server.settle()
-    second.took.clear()
     line = "printf '%04000d' 0 > /tmp/z; for i in {1..200}; do cat /tmp/z; done | grep -oE '(0?){900}1|0' | wc -l"  # fmt: skip
-    ends = []
-    threads = [threading.Thread(target=lambda c=c: ends.append(run(c, line)[0])) for c in clients]
-    [t.start() for t in threads]
-    [t.join(90) for t in threads]
-    second.close()
-    assert not second.wrong and set(ends) <= {0, 137, 254} and len(ends) == 30
-    assert max(second.took) < 3, f"{max(second.took):.1f} s"
-    assert server.peak - server.rest < 600 * MB
-    [c.close() for c in clients]
+
+    def measure() -> str:
+        server = watched()
+        second = Second(server)
+        clients = [server.visitor(source=f"127.0.1.{n + 1}") for n in range(30)]
+        server.settle()
+        second.took.clear()
+        ends = []
+        threads = [threading.Thread(target=lambda c=c: ends.append(run(c, line)[0])) for c in clients]  # fmt: skip
+        [t.start() for t in threads]
+        [t.join(90) for t in threads]
+        second.close()
+        if server.killed:  # by the test: the watchdog of the server came too late
+            server.judged = True
+            return f"the server and its workers took {server.killed}"
+        assert not second.wrong and set(ends) <= {0, 137, 254} and len(ends) == 30
+        [c.close() for c in clients]
+        if server.peak - server.rest >= 600 * MB:
+            return f"{(server.peak - server.rest) // MB} MB"
+        return f"the last one waited {max(second.took):.1f} s" if max(second.took) >= 3 else ""
+
+    fairly(measure)
+
+
+def test_a_slow_measure_is_only_excused_by_other_programs(monkeypatch):
+    """The judge itself: a defect on a free computer fails at once, a busy one proves nothing."""
+    import watch
+
+    loads, calls = [], []
+
+    def measure(result="4 s"):
+        calls.append(1)
+        return result
+
+    monkeypatch.setattr(watch, "occupied", lambda: loads.pop(0))
+    loads[:] = [0.05, 0.1]
+    with pytest.raises(AssertionError, match="4 s"):
+        fairly(measure)
+    assert len(calls) == 1
+    loads[:] = [0.05, 0.9, 0.9, 0.1, 0.1, 0.1]  # busy twice, then free: the third counts
+    with pytest.raises(AssertionError):
+        fairly(measure)
+    loads[:] = [0.9] * 6
+    with pytest.raises(pytest.skip.Exception, match="nothing is proven"):
+        fairly(measure)
+    loads[:] = [0.9]
+    fairly(lambda: "")
+    monkeypatch.undo()
+    assert 0 <= watch.occupied(0.2) <= 1

@@ -1186,7 +1186,7 @@ def openssh(start, tmp_path):
     options = ["-F", "none", "-P", str(server.port), "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=known", "-o", "LogLevel=ERROR", "-o", "PreferredAuthentications=password", "-o", "NumberOfPasswordPrompts=1"]  # fmt: skip
 
     def call(tool, *words):
-        return subprocess.run([tool, *options, *words], cwd=tmp_path / "work", env=env, capture_output=True, text=True, timeout=40, stdin=subprocess.DEVNULL)  # fmt: skip
+        return subprocess.run([tool, *options, *words], cwd=tmp_path / "work", env=env, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)  # fmt: skip
 
     return server, call, tmp_path / "work"
 

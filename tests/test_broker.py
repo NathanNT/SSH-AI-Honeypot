@@ -182,9 +182,9 @@ def test_calls_are_limited_even_when_they_are_free(make):
 
 
 def test_a_call_cut_short_is_paid_and_gives_its_place_back(make, api):
-    b = make(ai_max_concurrency=1, ai_total_timeout=2.5)
-    api.reply = reply(*["sda1    8:1    0    40G  0 part /\n"] * 60)
-    api.pause = 0.05
+    b = make(ai_max_concurrency=1, ai_first_token_timeout=60.0, ai_total_timeout=60.0)
+    api.reply = reply(*["sda1    8:1    0    40G  0 part /\n"] * 140)
+    api.pause = 0.2  # half a minute in all: the answer is still going on when the server hangs up
     data = json.dumps({"model": MODEL, "visitor": "v1", "machine": b.broker.machine, "question": {**QUESTION, "command": "lsblk"}}).encode()  # fmt: skip
     server, url = serve(b.broker)
     import httpx
@@ -192,7 +192,7 @@ def test_a_call_cut_short_is_paid_and_gives_its_place_back(make, api):
     with httpx.stream("POST", url + "/v1/ask", content=data, headers={"x-seal": seal(SECRET, data)}) as r:  # fmt: skip
         next(r.iter_bytes())
         assert b.ask().status_code == 429  # the only place is taken
-    limit = time.time() + 5
+    limit = time.time() + 25
     while b.store.spent("global", "") == 0 and time.time() < limit:
         time.sleep(0.05)
     assert b.store.spent("global", "") > 0

@@ -77,7 +77,6 @@ and some lines end with `Killed`.
 - The director with a real agent, its box and its relay: see [the director](director.md#not-verified).
 - The container files as a whole: the platform ran once by hand on 25 December 2026, without the director and before the
   settings for personal data and the `clean` service were added.
-- The confinement of the workers was tried on x86-64 with one kernel (6.18) and Python 3.12. ARM 64-bit, Landlock and the
-  other versions of Python on Linux were not.
-- `check-prod` never ran in a container where every point holds: only in tests, and on a machine that is not fit for it.
+- The confinement of the workers was tried on x86-64 with one kernel (6.18), Landlock included. Not on ARM 64-bit.
+- `check-prod` passed in full on 26 December 2026, in containers on one personal computer: never on a rented server.
 - The figures on injections come from a fake model and 297 invented cases, not from real visitors or a real model.
