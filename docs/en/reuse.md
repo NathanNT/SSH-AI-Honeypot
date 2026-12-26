@@ -34,8 +34,11 @@ stands in front of them, and passes on the visitor's real address.
 Campaign exports also reuse existing libraries: `stix2` (OASIS, BSD-3-Clause) to write, `stix2-validator` and
 `pySigma` (LGPL-2.1) to check. Event validation uses `jsonschema` (MIT).
 
-For a wide exposure, prefer Cowrie. An independent review of this project's shell found five ways for one
-visitor to block or exhaust it; they are fixed and tested, but Cowrie's code has met many more attackers.
+For a wide exposure, prefer Cowrie: its code has met many more attackers. This project's shell has been examined
+several times, and each time new ways for one visitor to block or exhaust it were found: five on 25 December 2026, then
+more the next day, among them one short line that took a gigabyte of memory. The known ones are fixed and tested, and
+each line now has a budget of time, memory and output, meant to contain those not yet found. Assume that some remain:
+keep the memory limit of the supplied containers.
 
 [The director](director.md) relies on the official `mcp` package (MIT) for its tools, and drives the Claude Agent SDK
 (MIT, under Anthropic's commercial terms) or the Codex SDK (Apache-2.0) rather than a loop of its own. The last two bring

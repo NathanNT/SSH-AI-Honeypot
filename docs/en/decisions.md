@@ -57,6 +57,6 @@ limit at the provider as well.
 - No real Proxmox or libvirt host: the code was tested against simulations.
 - No exposure to the Internet: all tests ran on localhost.
 - The analyses of phase 2 on real attackers: only on simulated visitors.
-- The CI workflow has never run on GitHub: nothing has been pushed.
 - The director with a real agent, its box and its relay: see [the director](director.md#not-verified).
-- The Docker image was built with Python 3.14 on 25 December 2026, before the director was added, and not since.
+- The container files as a whole: the platform ran once by hand on 25 December 2026, without the director and before the
+  settings for personal data and the `clean` service were added.

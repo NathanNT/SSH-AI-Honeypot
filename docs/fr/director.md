@@ -139,8 +139,8 @@ demandez au fournisseur avant un usage réel. Un modèle peut aussi décliner ; 
 - Aucun vrai agent n'a tourné, avec aucun des deux programmes. Leurs options ont été comparées au code source de
   `claude-agent-sdk` 0.2.205 et `openai-codex` 0.180.0, sans les lancer.
 - La qualité, la vitesse, le coût et les refus d'un vrai directeur sont inconnus.
-- La boîte, son image et `deploy/director.yml` n'ont jamais été démarrés. Les contrôles d'isolement ont été testés sur
-  des systèmes imités.
+- Aucune boîte n'a jamais prouvé son isolement ni fait un travail : `deploy/director.yml` n'a jamais été démarré en entier.
+  Les contrôles d'isolement ont été testés sur des systèmes imités.
 - Le relais a été testé face à un fournisseur imité. Il retire les champs qu'il ne connaît pas : un programme qui
   dépend de l'un d'eux pourrait échouer.
 - Le code a été relu une fois par un agent indépendant, le 25 décembre 2026. Ses 25 constats ont été corrigés, chacun avec

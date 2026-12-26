@@ -58,6 +58,6 @@ enregistrées, pas le contenu.
 - Aucun vrai hôte Proxmox ou libvirt : le code a été testé contre des simulations.
 - Aucune exposition à Internet : tous les essais ont eu lieu sur localhost.
 - Les analyses de la phase 2 sur de vrais attaquants : seulement sur des visiteurs simulés.
-- Le workflow de CI n'a jamais tourné sur GitHub : rien n'a été poussé.
 - Le directeur avec un vrai agent, sa boîte et son relais : voir [le directeur](director.md#non-vérifié).
-- L'image Docker a été construite avec Python 3.14 le 25 décembre 2026, avant l'ajout du directeur, et pas depuis.
+- Les fichiers de conteneurs dans leur ensemble : la plateforme a tourné une fois à la main le 25 décembre 2026, sans le
+  directeur et avant l'ajout des réglages de données personnelles et du service `clean`.

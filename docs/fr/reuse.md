@@ -36,9 +36,11 @@ Les exports de campagne réutilisent aussi des bibliothèques existantes : `stix
 écrire, `stix2-validator` et `pySigma` (LGPL-2.1) pour vérifier. La validation des événements utilise
 `jsonschema` (MIT).
 
-Pour une large exposition, préférez Cowrie. Une relecture indépendante du shell de ce projet a trouvé cinq
-façons pour un visiteur de le bloquer ou de le saturer ; elles sont corrigées et testées, mais le code de
-Cowrie a rencontré bien plus d'attaquants.
+Pour une large exposition, préférez Cowrie : son code a rencontré bien plus d'attaquants. Le shell de ce projet a été
+examiné plusieurs fois, et chaque fois de nouvelles façons de le bloquer ou de le saturer ont été trouvées : cinq le
+25 décembre 2026, puis d'autres le lendemain, dont une courte ligne qui prenait un gigaoctet de mémoire. Celles qui sont
+connues sont corrigées et testées, et chaque ligne a désormais un budget de temps, de mémoire et de sortie, pour contenir
+celles qui restent à trouver. Supposez qu'il en reste : gardez la limite de mémoire des conteneurs fournis.
 
 [Le directeur](director.md) s'appuie sur le paquet officiel `mcp` (MIT) pour ses outils, et pilote le Claude Agent SDK
 (MIT, sous les conditions commerciales d'Anthropic) ou le Codex SDK (Apache-2.0) plutôt qu'une boucle maison. Les deux

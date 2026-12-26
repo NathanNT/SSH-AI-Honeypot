@@ -140,8 +140,8 @@ provider before using it for real. A model may also decline; the run then ends a
 - No real agent has run, with either program. Their options were checked against the source of
   `claude-agent-sdk` 0.2.205 and `openai-codex` 0.180.0, without starting them.
 - The quality, speed, cost and refusals of a real director are unknown.
-- The box, its image and `deploy/director.yml` have never been started. The isolation checks were tested on
-  imitated systems.
+- No box has ever proved its isolation nor done a job: `deploy/director.yml` was never started as a whole. The isolation
+  checks were tested on imitated systems.
 - The relay was tested against an imitated provider. It drops fields it does not know: a program that
   depends on one of them could fail.
 - The code was reviewed once by an independent agent on 25 December 2026. Its 25 findings were fixed, each with a test
