@@ -13,6 +13,7 @@ le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérif
 | `HONEY_HOSTKEY_DIR` | `data/hostkeys` | Dossier des clés d'hôte, créées au premier démarrage. Gardez-le : un serveur dont la clé change est suspect |
 | `HONEY_SSH_VERSION` | `SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7` | Version annoncée aux clients |
 | `HONEY_DEBUG` | `0` | 1 affiche les erreurs de session |
+| `HONEY_ALLOW_ROOT` | `0` | 1 laisse le serveur tourner en root ; sinon, il refuse |
 
 ## La machine montrée aux visiteurs
 

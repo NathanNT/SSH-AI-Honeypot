@@ -9,7 +9,8 @@
 - [ ] Le trafic sortant est limité au fournisseur de modèle, au DNS, aux mises à jour, et à `discord.com` ou
   `api.telegram.org` si vous voulez des alertes.
 - [ ] Votre propre accès SSH utilise un autre port, par clé uniquement, réservé à votre adresse.
-- [ ] Le leurre tourne sans droits root, ou dans le conteneur fourni.
+- [ ] Le leurre tourne sous Linux sans droits root, ou dans le conteneur fourni. Jamais sous Windows : rien n'y écarte
+  les visiteurs des fichiers et du réseau.
 - [ ] Le tableau de bord n'est joignable que par un tunnel.
 - [ ] La clé du fournisseur appartient à un projet distinct, avec sa propre limite chez le fournisseur.
 - [ ] Votre hébergeur autorise les leurres. Certains les interdisent ou réagissent aux signalements.

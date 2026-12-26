@@ -94,11 +94,24 @@ test verifies it. A worker serves a single address, then ends.
 |---|---|---|
 | Memory of a worker (128 MB) | **system** (`RLIMIT_AS`) | **system** (job object) |
 | Processor for a line (about 3 s) | **system** (`RLIMIT_CPU`, and 120 s for the whole life of the worker), and watchdog | watchdog; **system** for the whole life of the worker (120 s) |
-| No child process | **system** (`RLIMIT_NPROC`), except for root | **system** (job object) |
-| No new file, no socket | **system** (`RLIMIT_NOFILE`) | not limited: a worker taken over could read files and use the network |
+| No child process | **system** (call filter) | **system** (job object) |
+| No new file, no socket | **system** (call filter) | not limited: a worker taken over could read files and use the network |
 | Ends with the server | when its pipe closes, at the latest at its processor limit | **system** (job object) |
 | Memory of all workers (512 MB) | watchdog | watchdog |
 | Budget of a line: 1.5 s, 4 million characters | inside the worker | inside the worker |
+
+On Linux, before its first line, a worker gives up everything but a short list of system calls: read its input, write
+its output, use memory that cannot be run, read the clock, end. The kernel refuses the rest: opening, creating or starting
+anything, sockets, signals, the memory of other processes. The list says what is allowed, so a call that will exist one
+day is refused too. The worker can gain no right, others cannot read its memory, and it inherits no open file and no
+environment. Landlock, where the kernel has it, refuses files and ports a second time.
+
+The server does not take the word of a worker: it reads in `/proc` that the filter is there, for each of them, and ends
+those that lack it. It does not start when the first one lacks it, on a processor other than x86-64 or ARM 64-bit for
+instance. No setting turns this off. The server itself can gain no right, writes no memory on the disk when it crashes,
+and refuses to run as root unless `HONEY_ALLOW_ROOT=1`.
+
+Windows has no such filter. Use it for a trial on your own computer only; the server says so when it starts.
 
 "System" holds whatever the shell does, including for a defect that nobody has found. The watchdog is a thread of the
 server that looks every 50 ms: best effort, as it can be late on a busy machine. The budget inside the worker is best
@@ -119,7 +132,8 @@ reads the protocol and tells the server which bytes belong to which file; the se
 [sealed](captures.md). When the worker or the visitor goes away, the server drops what was unfinished.
 
 What this does not cover: the SSH protocol, line editing and the calls to the models stay in the server, bounded by
-the program alone. The commands that [the director](director.md) tries on a copy of the decor run in its own process,
+the program alone: the filter does not protect it. Recent x86-64 kernels also exempt from every filter two calls of their
+own probes (`uretprobe`, `uprobe`); called by a program, one ends it and the other fails. The commands that [the director](director.md) tries on a copy of the decor run in its own process,
 without a worker.
 
 ## Data

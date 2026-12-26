@@ -105,7 +105,14 @@ class Worker:
                 self.process.stdin.write(data)
             self.process.stdin.flush()
             hello = wire.read(self.process.stdout)
+            if hello.get("t") != "hello":
+                self.fate = "not confined: " + str(hello.get("detail") or hello.get("kind"))[:200]
+                return
             self.limits = wire.texts(hello.get("limits"), 20, 100)
+            missing = self.cage.proven()
+            if missing:
+                self.fate = f"not confined: {missing}"
+                return
             self.ready.set()
             while True:
                 message = wire.read(self.process.stdout)
@@ -172,6 +179,7 @@ class Workers:
         self.starting = 0  # being born
         self.waiting: list[list[str]] = []  # the address of each line without a place, in order
         self.wake, self.closed = threading.Event(), threading.Event()
+        self.limits: list[str] = []  # what the system holds
         self.lost: dict[str, int] = {}  # by reason, for the tests and the operator
 
     # --- life
@@ -185,6 +193,7 @@ class Workers:
             first.end("not confined")
             raise ConfigError(f"shell worker not ready or not confined ({first.fate}); refusing to start")  # fmt: skip
         self.workers.append(first)
+        self.limits = first.limits
         threading.Thread(target=self.watch, daemon=True, name="workers").start()
         return first.limits
 

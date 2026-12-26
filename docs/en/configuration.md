@@ -13,6 +13,7 @@ message; run `ssh-ai-honeypot check-config` to check.
 | `HONEY_HOSTKEY_DIR` | `data/hostkeys` | Folder of the host keys, created at first start. Keep it: a server whose key changes is suspicious |
 | `HONEY_SSH_VERSION` | `SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7` | Version string sent to clients |
 | `HONEY_DEBUG` | `0` | 1 prints session errors |
+| `HONEY_ALLOW_ROOT` | `0` | 1 lets the server run as root; without it, it refuses |
 
 ## The machine visitors see
 

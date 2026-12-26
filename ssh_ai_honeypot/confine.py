@@ -1,8 +1,11 @@
 """Limits of a worker that the system enforces, whatever the worker does.
 
 Linux: the worker gives up its own rights at birth, before it reads anything (`enter`), and cannot take
-them back. Windows: the server puts the worker in a job object (`Cage`). In both cases the server also
-looks at the time and the memory of each worker from outside.
+them back: limits, then a filter that refuses every system call but a few (seccomp.py). The server checks
+in /proc that the filter is there, for each worker, and does without those where it is not.
+Windows: the server puts the worker in a job object (`Cage`), which does not keep it from files and
+sockets: for a trial on this computer only. In both cases the server also looks at the time and the memory
+of each worker from outside.
 """
 
 from __future__ import annotations
@@ -10,8 +13,29 @@ from __future__ import annotations
 import os
 import sys
 
+from .config import ConfigError
+
 MB = 1024 * 1024
+LOOPBACK = ("127.0.0.1", "::1", "localhost")
 LIFETIME = 120  # seconds of processor for a whole worker; the server retires it long before
+
+
+def status_of(pid: int | str) -> dict[str, str]:
+    """/proc/<pid>/status, as the kernel writes it."""
+    with open(f"/proc/{pid}/status", encoding="utf-8", errors="replace") as f:
+        return {k: v.strip() for k, _, v in (line.partition(":") for line in f)}
+
+
+def harden(allow_root: bool = True) -> list[str]:
+    """For our own long-lived processes. Returns what is worth telling to the operator."""
+    if sys.platform != "linux":
+        return ["this system does not keep a worker from files and sockets: for a trial on this computer only"]  # fmt: skip
+    if os.geteuid() == 0 and not allow_root:
+        raise ConfigError("refusing to run as root: use another account, or set HONEY_ALLOW_ROOT=1 if you must")  # fmt: skip
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))  # a crash writes no memory on the disk
+    seccomp.give_up_privileges()
+    return ["running as root"] if os.geteuid() == 0 else []
+
 
 if sys.platform == "win32":
     import ctypes
@@ -80,6 +104,10 @@ if sys.platform == "win32":
             size = ctypes.sizeof(self.limits)
             return bool(kernel32.SetInformationJobObject(self.job, 9, ctypes.byref(self.limits), size))  # fmt: skip
 
+        def proven(self) -> str:
+            """What is missing from the confinement. Windows has no filter, and says so when it starts."""
+            return ""
+
         def cpu(self) -> float:
             born, died, system, user = (ctypes.c_uint64() for _ in range(4))
             if not kernel32.GetProcessTimes(self.handle, born, died, system, user):
@@ -107,6 +135,8 @@ if sys.platform == "win32":
 else:
     import resource
 
+    from . import seccomp
+
     TICKS = os.sysconf("SC_CLK_TCK")
     PAGE = os.sysconf("SC_PAGE_SIZE")
 
@@ -118,6 +148,18 @@ else:
 
         def allow(self, seconds: float) -> bool:
             return True
+
+        def proven(self) -> str:
+            """What is missing from the confinement, as the kernel tells it: nobody is believed."""
+            if sys.platform != "linux":
+                return ""  # as on Windows
+            try:
+                status = status_of(self.pid)
+            except (OSError, ValueError) as exc:
+                return f"its state cannot be read ({type(exc).__name__})"
+            if status.get("Seccomp") != "2":
+                return "no system call filter"
+            return "" if status.get("NoNewPrivs") == "1" else "it could gain rights"
 
         def cpu(self) -> float:
             try:
@@ -139,7 +181,10 @@ else:
             pass
 
     def enter(memory: int) -> list[str]:
-        """Give up what a worker does not need, for good. Returns what the system accepted."""
+        """Give up what a worker does not need, for good. Returns what the system accepted.
+
+        On Linux, raises when the filter cannot be put on: there is no worker without it.
+        """
         os.nice(10)  # the network and the other visitors go first
         try:  # the kernel, when short of memory, starts with the workers
             with open("/proc/self/oom_score_adj", "w") as f:
@@ -161,6 +206,14 @@ else:
                 done.append(name)
             except (OSError, ValueError, TypeError):
                 pass
+        os.environ.clear()
+        if sys.platform == "linux":
+            os.closerange(3, 4096)
+            seccomp.give_up_privileges()
+            if seccomp.no_files():
+                done.append("landlock")
+            seccomp.install()
+            done.append("system calls")
         return done
 
     def allow(seconds: float) -> None:

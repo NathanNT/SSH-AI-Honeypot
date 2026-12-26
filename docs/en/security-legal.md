@@ -8,7 +8,8 @@
 - [ ] It cannot reach your home or company network. Check it from the machine itself.
 - [ ] Outgoing traffic is limited to the model provider, DNS, updates, and `discord.com` or `api.telegram.org` if you want alerts.
 - [ ] Your own SSH access uses another port, keys only, restricted to your address.
-- [ ] The honeypot runs without root rights, or in the supplied container.
+- [ ] The honeypot runs on Linux without root rights, or in the supplied container. Never on Windows: visitors are not
+  kept from files and network there.
 - [ ] The dashboard is reachable only through a tunnel.
 - [ ] The provider key belongs to a separate project, with its own spending limit at the provider.
 - [ ] Your host allows honeypots. Some forbid them, or react to abuse reports.

@@ -97,11 +97,25 @@ puis se termine.
 |---|---|---|
 | Mémoire d'un exécutant (128 Mo) | **système** (`RLIMIT_AS`) | **système** (job object) |
 | Processeur pour une ligne (environ 3 s) | **système** (`RLIMIT_CPU`, et 120 s pour toute la vie de l'exécutant), et surveillance | surveillance ; **système** pour toute la vie de l'exécutant (120 s) |
-| Aucun processus enfant | **système** (`RLIMIT_NPROC`), sauf pour root | **système** (job object) |
-| Aucun nouveau fichier, aucune connexion | **système** (`RLIMIT_NOFILE`) | sans limite : un exécutant détourné pourrait lire des fichiers et utiliser le réseau |
+| Aucun processus enfant | **système** (filtre d'appels) | **système** (job object) |
+| Aucun nouveau fichier, aucune connexion | **système** (filtre d'appels) | sans limite : un exécutant détourné pourrait lire des fichiers et utiliser le réseau |
 | Se termine avec le serveur | à la fermeture de son tube, au plus tard à sa limite de processeur | **système** (job object) |
 | Mémoire de tous les exécutants (512 Mo) | surveillance | surveillance |
 | Budget d'une ligne : 1,5 s, 4 millions de caractères | dans l'exécutant | dans l'exécutant |
+
+Sous Linux, avant sa première ligne, un exécutant renonce à tout sauf à une courte liste d'appels système : lire son
+entrée, écrire sa sortie, utiliser de la mémoire non exécutable, lire l'heure, se terminer. Le noyau refuse le reste :
+ouvrir, créer ou lancer quoi que ce soit, les connexions, les signaux, la mémoire des autres processus. La liste dit ce
+qui est permis, donc un appel qui existera un jour est refusé aussi. L'exécutant ne peut gagner aucun droit, les autres
+ne peuvent pas lire sa mémoire, et il n'hérite d'aucun fichier ouvert ni d'aucun environnement. Landlock, si le noyau
+l'offre, refuse une seconde fois les fichiers et les ports.
+
+Le serveur ne croit pas l'exécutant sur parole : il lit dans `/proc` que le filtre est là, pour chacun, et arrête ceux
+qui ne l'ont pas. Il ne démarre pas si le premier ne l'a pas, par exemple sur un processeur autre que x86-64 ou ARM
+64 bits. Aucun réglage ne désactive cela. Le serveur lui-même ne peut gagner aucun droit, n'écrit pas sa mémoire sur le
+disque en cas de plantage, et refuse de tourner en root sauf avec `HONEY_ALLOW_ROOT=1`.
+
+Windows n'a pas de tel filtre. Réservez-le à un essai sur votre propre ordinateur ; le serveur le dit au démarrage.
 
 « Système » tient quoi que fasse le shell, y compris pour un défaut que personne n'a trouvé. La surveillance est un fil
 du serveur qui regarde toutes les 50 ms : au mieux, car il peut être en retard sur une machine chargée. Le budget dans
@@ -122,7 +136,8 @@ L'exécutant lit le protocole et dit au serveur quels octets vont dans quel fich
 écrit [scellés](captures.md). Quand l'exécutant ou le visiteur disparaît, le serveur jette ce qui n'était pas fini.
 
 Ce que cela ne couvre pas : le protocole SSH, l'édition de ligne et les appels aux modèles restent dans le serveur,
-bornés par le programme seul. Les commandes que [le directeur](director.md) essaie sur une copie du décor s'exécutent
+bornés par le programme seul : le filtre ne le protège pas. Les noyaux x86-64 récents soustraient aussi à tout filtre deux
+appels de leurs propres sondes (`uretprobe`, `uprobe`) ; appelés par un programme, l'un le termine et l'autre échoue. Les commandes que [le directeur](director.md) essaie sur une copie du décor s'exécutent
 dans son propre processus, sans exécutant.
 
 ## Données

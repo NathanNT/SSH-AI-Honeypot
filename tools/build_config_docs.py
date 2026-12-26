@@ -24,6 +24,11 @@ G = [
             ),
             ("HONEY_SSH_VERSION", "Version string sent to clients", "Version annoncée aux clients"),
             ("HONEY_DEBUG", "1 prints session errors", "1 affiche les erreurs de session"),
+            (
+                "HONEY_ALLOW_ROOT",
+                "1 lets the server run as root; without it, it refuses",
+                "1 laisse le serveur tourner en root ; sinon, il refuse",
+            ),
         ],
     ),
     (

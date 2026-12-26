@@ -59,6 +59,7 @@ class Settings:
     hostkey_dir: str = _env("HONEY_HOSTKEY_DIR", "data/hostkeys")
     ssh_version: str = _env("HONEY_SSH_VERSION", "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7")
     debug: bool = _env("HONEY_DEBUG", False, bool)
+    allow_root: bool = _env("HONEY_ALLOW_ROOT", False, bool)
 
     # --- Persona
     hostname: str = _env("HONEY_HOSTNAME", "web01")
