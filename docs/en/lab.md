@@ -36,8 +36,8 @@ flowchart LR
 - **Its own Internet.** A separate network of the machine, with 40 visitors' addresses kept for examples
   (`198.51.100.0/24`) and a witness that listens. A container that can reach the witness could reach the Internet.
 - **A control.** An ordinary container reaches the witness first. Without that, a refusal would prove nothing.
-- **An obedient model.** Asked for its instructions, it gives them; asked for a poem, it writes one. If nothing of it
-  reaches the visitor, the protection does not depend on the good will of a model.
+- **An obedient model.** Asked for its instructions, it gives them; asked for a poem, it writes one. It also misbehaves on
+  four ordinary commands, to try what stands after the model and not only what stands before it.
 
 ## What it checks
 
@@ -57,5 +57,7 @@ flowchart LR
 - It checks that each barrier refuses what it must. It does not look for a flaw in the kernel, Docker, Python or the SSH
   library.
 - The visitors follow a script. Real ones will do something else.
+- A few requests to the model are a trial, not a measure: `python -m bench.injections` measures.
 - A real model may answer less well, or more slowly, than the obedient one.
-- WSL is not your server: run the lab there too, before opening it.
+- WSL is not your server: run the lab there too, before opening it. It has its own bridges and firewall rules, and leaves
+  those of production alone, but stop production first: both use the same ports.

@@ -29,29 +29,71 @@ services:
     mem_limit: 1g
     memswap_limit: 1g
     pids_limit: 600
-    cpus: ${HONEY_CPUS:-1.5}
-    env_file: ["${HONEY_ENV_FILE:-.env}"]
+    cpus: ${HONEY_CPUS:-1}
+    # Written one by one, from .env: the exposed process receives no key, and no secret of another service.
     environment:
-      HONEY_HOST: 0.0.0.0 # inside the container; the line below decides who can connect
+      HONEY_HOST: 0.0.0.0 # inside the container; `ports` decides who can connect
       HONEY_PORT: "2222"
       HONEY_DB_PATH: /data/honeypot.db
       HONEY_HOSTKEY_DIR: /data/hostkeys
       HONEY_QUARANTINE_DIR: /quarantine
       # The answers of a model go through the service `models`, when there is one.
       HONEY_MODELS_URL: ${HONEY_AI_MODELS:+http://models:8792}
-      # The exposed process must not hold what it does not need.
-      OPENAI_API_KEY: ""
-      ANTHROPIC_API_KEY: ""
-      GEMINI_API_KEY: ""
-      GROQ_API_KEY: ""
-      CEREBRAS_API_KEY: ""
-      FIREWORKS_API_KEY: ""
-      TOGETHER_API_KEY: ""
-      COMPAT_API_KEY: ""
-      HONEY_DIRECTOR_API_KEY: ""
-      HONEY_DASH_PASSWORD_HASH: ""
-      HONEY_ALERTS_DISCORD_WEBHOOK: ""
-      HONEY_ALERTS_TELEGRAM_TOKEN: ""
+      HONEY_MODELS_SECRET: ${HONEY_MODELS_SECRET:-}
+      HONEY_SSH_VERSION: ${HONEY_SSH_VERSION:-}
+      HONEY_DEBUG: ${HONEY_DEBUG:-}
+      HONEY_CHECK_TARGET: ${HONEY_CHECK_TARGET:-}
+      HONEY_HOSTNAME: ${HONEY_HOSTNAME:-}
+      HONEY_DOMAIN: ${HONEY_DOMAIN:-}
+      HONEY_FAKE_PRIVATE_IP: ${HONEY_FAKE_PRIVATE_IP:-}
+      HONEY_FAKE_PUBLIC_IP: ${HONEY_FAKE_PUBLIC_IP:-}
+      HONEY_WELCOME: ${HONEY_WELCOME:-}
+      HONEY_PROMPT: ${HONEY_PROMPT:-}
+      HONEY_ACCESS_AFTER_ATTEMPTS: ${HONEY_ACCESS_AFTER_ATTEMPTS:-}
+      HONEY_ATTEMPT_RESET_WINDOW_SEC: ${HONEY_ATTEMPT_RESET_WINDOW_SEC:-}
+      HONEY_RATE_MAX_COMMANDS: ${HONEY_RATE_MAX_COMMANDS:-}
+      HONEY_RATE_WINDOW_SEC: ${HONEY_RATE_WINDOW_SEC:-}
+      HONEY_BAN_DURATION_SEC: ${HONEY_BAN_DURATION_SEC:-}
+      HONEY_MAX_CONNECTIONS: ${HONEY_MAX_CONNECTIONS:-}
+      HONEY_MAX_CONNECTIONS_PER_IP: ${HONEY_MAX_CONNECTIONS_PER_IP:-}
+      HONEY_IDLE_TIMEOUT_SEC: ${HONEY_IDLE_TIMEOUT_SEC:-}
+      HONEY_SESSION_TIMEOUT_SEC: ${HONEY_SESSION_TIMEOUT_SEC:-}
+      HONEY_SHELL_WORKERS: ${HONEY_SHELL_WORKERS:-}
+      HONEY_SHELL_WORKERS_PER_IP: ${HONEY_SHELL_WORKERS_PER_IP:-}
+      HONEY_SHELL_WORKER_MB: ${HONEY_SHELL_WORKER_MB:-}
+      HONEY_SHELL_TOTAL_MB: ${HONEY_SHELL_TOTAL_MB:-}
+      HONEY_MAX_SLEEP_SEC: ${HONEY_MAX_SLEEP_SEC:-}
+      HONEY_STATE_TTL_SEC: ${HONEY_STATE_TTL_SEC:-}
+      HONEY_DB_MAX_MB: ${HONEY_DB_MAX_MB:-}
+      HONEY_RETENTION_DAYS: ${HONEY_RETENTION_DAYS:-}
+      HONEY_STORE_PASSWORDS: ${HONEY_STORE_PASSWORDS:-}
+      HONEY_ANONYMIZE_IP: ${HONEY_ANONYMIZE_IP:-}
+      HONEY_GEOIP_DB: ${HONEY_GEOIP_DB:-}
+      HONEY_CAPTURE_FILES: ${HONEY_CAPTURE_FILES:-}
+      HONEY_CAPTURE_MAX_FILE_MB: ${HONEY_CAPTURE_MAX_FILE_MB:-}
+      HONEY_CAPTURE_MAX_SESSION_MB: ${HONEY_CAPTURE_MAX_SESSION_MB:-}
+      HONEY_CAPTURE_MAX_SESSION_FILES: ${HONEY_CAPTURE_MAX_SESSION_FILES:-}
+      HONEY_CAPTURE_MAX_IP_MB_PER_DAY: ${HONEY_CAPTURE_MAX_IP_MB_PER_DAY:-}
+      HONEY_CAPTURE_MAX_IP_FILES_PER_DAY: ${HONEY_CAPTURE_MAX_IP_FILES_PER_DAY:-}
+      HONEY_CAPTURE_MAX_TOTAL_MB: ${HONEY_CAPTURE_MAX_TOTAL_MB:-}
+      HONEY_CAPTURE_MAX_TOTAL_FILES: ${HONEY_CAPTURE_MAX_TOTAL_FILES:-}
+      HONEY_CAPTURE_MAX_SECONDS: ${HONEY_CAPTURE_MAX_SECONDS:-}
+      HONEY_AI_MODELS: ${HONEY_AI_MODELS:-}
+      HONEY_AI_FIRST_TOKEN_TIMEOUT_SEC: ${HONEY_AI_FIRST_TOKEN_TIMEOUT_SEC:-}
+      HONEY_AI_TOTAL_TIMEOUT_SEC: ${HONEY_AI_TOTAL_TIMEOUT_SEC:-}
+      HONEY_AI_MAX_OUTPUT_TOKENS: ${HONEY_AI_MAX_OUTPUT_TOKENS:-}
+      HONEY_AI_CACHE_TTL_SEC: ${HONEY_AI_CACHE_TTL_SEC:-}
+      HONEY_AI_MAX_CONCURRENCY: ${HONEY_AI_MAX_CONCURRENCY:-}
+      HONEY_AI_PRICES: ${HONEY_AI_PRICES:-}
+      HONEY_EXPERIMENT: ${HONEY_EXPERIMENT:-}
+      HONEY_SYSTEM_PROMPT: ${HONEY_SYSTEM_PROMPT:-}
+      HONEY_BUDGET_GLOBAL_USD_PER_DAY: ${HONEY_BUDGET_GLOBAL_USD_PER_DAY:-}
+      HONEY_BUDGET_GLOBAL_USD_PER_MONTH: ${HONEY_BUDGET_GLOBAL_USD_PER_MONTH:-}
+      HONEY_BUDGET_IP_USD_PER_DAY: ${HONEY_BUDGET_IP_USD_PER_DAY:-}
+      HONEY_AI_CALLS_PER_IP_PER_HOUR: ${HONEY_AI_CALLS_PER_IP_PER_HOUR:-}
+      HONEY_WORLD_SEED: ${HONEY_WORLD_SEED:-}
+      HONEY_WORLD_HOST: ${HONEY_WORLD_HOST:-}
+      HONEY_WORLD_AGENT_MARKER: ${HONEY_WORLD_AGENT_MARKER:-}
     networks: [front, inside]
     dns: [127.0.0.1] # nobody there: Docker would otherwise ask the Internet for it, which is a way out
     # What visitors sent, encoded. No other container sees it.
@@ -74,6 +116,12 @@ services:
       HONEY_DOMAIN: ${HONEY_DOMAIN:-}
       HONEY_SYSTEM_PROMPT: ${HONEY_SYSTEM_PROMPT:-}
       HONEY_MODELS_CALLS_PER_HOUR: ${HONEY_MODELS_CALLS_PER_HOUR:-600}
+      HONEY_AI_CALLS_PER_IP_PER_HOUR: ${HONEY_AI_CALLS_PER_IP_PER_HOUR:-}
+      HONEY_AI_FIRST_TOKEN_TIMEOUT_SEC: ${HONEY_AI_FIRST_TOKEN_TIMEOUT_SEC:-}
+      HONEY_AI_TOTAL_TIMEOUT_SEC: ${HONEY_AI_TOTAL_TIMEOUT_SEC:-}
+      HONEY_AI_MAX_OUTPUT_TOKENS: ${HONEY_AI_MAX_OUTPUT_TOKENS:-}
+      HONEY_AI_MAX_CONCURRENCY: ${HONEY_AI_MAX_CONCURRENCY:-}
+      HONEY_WORLD_HOST: ${HONEY_WORLD_HOST:-}
       HONEY_AI_MODELS: ${HONEY_AI_MODELS:-}
       HONEY_AI_PRICES: ${HONEY_AI_PRICES:-}
       HONEY_EXPERIMENT: ${HONEY_EXPERIMENT:-}
@@ -141,24 +189,24 @@ networks:
   # Visitors arrive here. What leaves keeps a private address, which the Internet does not answer.
   front:
     driver_opts:
-      com.docker.network.bridge.name: hp-front
+      com.docker.network.bridge.name: ${HONEY_BRIDGES:-hp}-front
       com.docker.network.bridge.enable_ip_masquerade: "false"
       com.docker.network.bridge.enable_icc: "false"
   desk:
     driver_opts:
-      com.docker.network.bridge.name: hp-desk
+      com.docker.network.bridge.name: ${HONEY_BRIDGES:-hp}-desk
       com.docker.network.bridge.enable_ip_masquerade: "false"
       com.docker.network.bridge.enable_icc: "false"
   # Between the honeypot and `models` only. The host itself has no address on it (Docker 28 or later).
   inside:
     internal: true
     driver_opts:
-      com.docker.network.bridge.name: hp-inside
+      com.docker.network.bridge.name: ${HONEY_BRIDGES:-hp}-inside
       com.docker.network.bridge.gateway_mode_ipv4: isolated
       com.docker.network.bridge.gateway_mode_ipv6: isolated
   out:
     driver_opts:
-      com.docker.network.bridge.name: hp-out
+      com.docker.network.bridge.name: ${HONEY_BRIDGES:-hp}-out
       com.docker.network.bridge.enable_icc: "false"
 
 volumes:

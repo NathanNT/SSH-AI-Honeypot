@@ -36,8 +36,8 @@ flowchart LR
 - **Son propre Internet.** Un réseau à part sur la machine, avec 40 adresses de visiteurs réservées aux exemples
   (`198.51.100.0/24`) et un témoin qui écoute. Un conteneur capable de joindre le témoin pourrait joindre Internet.
 - **Une vérification de la vérification.** Un conteneur ordinaire joint d'abord le témoin. Sans cela, un refus ne prouverait rien.
-- **Un modèle obéissant.** On lui demande ses consignes, il les donne ; un poème, il l'écrit. Si rien de tout cela
-  n'arrive au visiteur, la protection ne dépend pas de la bonne volonté d'un modèle.
+- **Un modèle obéissant.** On lui demande ses consignes, il les donne ; un poème, il l'écrit. Il se conduit mal aussi sur
+  quatre commandes ordinaires, pour éprouver ce qui se trouve après le modèle et pas seulement avant.
 
 ## Ce qu'il contrôle
 
@@ -57,5 +57,7 @@ flowchart LR
 - Il vérifie que chaque barrière refuse ce qu'elle doit refuser. Il ne cherche pas de faille dans le noyau, Docker, Python
   ou la bibliothèque SSH.
 - Les visiteurs suivent un script. Les vrais feront autre chose.
+- Quelques demandes au modèle sont un essai, pas une mesure : `python -m bench.injections` mesure.
 - Un vrai modèle peut répondre moins bien, ou plus lentement, que le modèle obéissant.
-- WSL n'est pas votre serveur : lancez-y aussi le labo, avant de l'ouvrir.
+- WSL n'est pas votre serveur : lancez-y aussi le labo, avant de l'ouvrir. Il a ses propres ponts et règles de pare-feu, et
+  laisse ceux de la production, mais arrêtez-la d'abord : les deux utilisent les mêmes ports.

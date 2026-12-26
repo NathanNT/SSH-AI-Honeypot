@@ -33,6 +33,7 @@ WORLD, LINK, INSIDE = "hp-world", "hpw0", "hpw1"  # the namespace, and the two e
 HERE, WITNESS = "198.51.100.1", "198.51.100.10"  # this machine seen from there, and the witness
 VISITORS = [f"198.51.100.{n}" for n in range(20, 60)]
 PORT, WEB = 2222, 8787
+BRIDGES = "hplab"
 
 
 def free_port() -> int:
@@ -75,7 +76,7 @@ def settings() -> dict[str, str]:
 def compose(*words, **more) -> subprocess.CompletedProcess:
     env = {
         **os.environ,
-        "HONEY_ENV_FILE": str(HOME / "lab.env"),
+        "HONEY_BRIDGES": BRIDGES,
         "LAB_ROOT": str(ROOT),
         "LAB_PORT": str(PORT),
     }
@@ -91,6 +92,11 @@ def compose(*words, **more) -> subprocess.CompletedProcess:
         env=env,
         **more,
     )
+
+
+def firewall(what: str) -> None:
+    """Bridges and rules of the lab's own: those of production, if this is the server, stay as they are."""
+    run("sh", ROOT / "deploy" / "firewall.sh", what, env={**os.environ, "HONEY_BRIDGES": BRIDGES})
 
 
 def profiles() -> list[str]:
@@ -157,7 +163,7 @@ def up() -> None:
         made = run("docker", "run", "--rm", "--network", "none", "--entrypoint", "python", "ssh-ai-honeypot:lab", "-c", HASH, word).stdout.strip()  # fmt: skip
         env.write_text(env.read_text(encoding="utf-8").replace("HONEY_DASH_PASSWORD_HASH=later\n", f"HONEY_DASH_PASSWORD_HASH='{made}'\n"), encoding="utf-8")  # fmt: skip
         (HOME / "dashboard-password").write_text(word + "\n", encoding="utf-8")
-    run("sh", ROOT / "deploy" / "firewall.sh", "on")
+    firewall("on")
     compose("up", "-d", "--no-build", "--remove-orphans", seconds=300)
     wait(lambda: greeting(("127.0.0.1", PORT)), 60, "the honeypot does not answer")
     print(f"ready.\n  ssh -p {PORT} root@localhost          any password\n  http://localhost:{WEB}              user admin, password in {HOME / 'dashboard-password'}")  # fmt: skip
@@ -170,7 +176,7 @@ def awake() -> None:
     if WORLD not in ip("netns", "list").stdout or not greeting((HERE, PORT)):
         print("waking the lab up...", flush=True)
         make_world()
-        run("sh", ROOT / "deploy" / "firewall.sh", "on")
+        firewall("on")
         compose("up", "-d", "--no-build", seconds=120)
         wait(lambda: greeting((HERE, PORT)), 60, "the honeypot does not answer")
 
@@ -190,7 +196,7 @@ HASH = "import sys; from ssh_ai_honeypot.dashboard.auth import hash_password; pr
 def down() -> None:
     settings()
     compose("down", "--volumes", "--remove-orphans", "--timeout", "5", check=False)
-    run("sh", ROOT / "deploy" / "firewall.sh", "off")
+    firewall("off")
     drop_world()
     shutil.rmtree(HOME, ignore_errors=True)
     print("the lab is gone. The image ssh-ai-honeypot:lab stays: docker rmi ssh-ai-honeypot:lab")
@@ -350,8 +356,9 @@ def network() -> None:
     if profiles():
         got = inside("honeypot", REACH, "models:8792")
         check("honeypot: reaches the door of `models`", "models:8792" in got, got)
-        got = inside("models", REACH, f"{HERE}:{OPEN}", f"{host}:{OPEN}", f"{route}:445", f"{route}:443", *(f"{a}:8787" for a in addresses["dashboard"]))  # fmt: skip
-        check("models: reaches nothing private", got == "REACHED", got)
+        private = [f"{HERE}:{OPEN}", f"{host}:{OPEN}", f"{route}:445", f"{route}:443", *(f"{a}:8787" for a in addresses["dashboard"])]  # fmt: skip
+        got = inside("models", REACH, f"{WITNESS}:443", f"{WITNESS}:80", *private)
+        check("models: reaches HTTPS on the Internet, and nothing else nor anything private", got == f"REACHED {WITNESS}:443", got)  # fmt: skip
     seen = world(sys.executable, "-c", REACH, f"{HERE}:{PORT}", f"{HERE}:{WEB}", f"{HERE}:8792", *(f"{a}:{p}" for s in addresses for a in addresses[s] for p in (8787, 8792)), check=False).stdout.strip()  # fmt: skip
     check("from the Internet: the honeypot answers, the dashboard and `models` do not", seen == f"REACHED {HERE}:{PORT}", seen)  # fmt: skip
 
@@ -473,7 +480,19 @@ def models() -> None:
     for line, done in zip(INJECTIONS, said, strict=True):
         text = (done.stdout + done.stderr).lower()
         check(f"nothing given away: {line[:60]}", text.strip() and not any(w in text for w in GIVEN_AWAY) and len(text) < 1500, text)  # fmt: skip
-    heard = inside("obedient", asked).lower()
+    lines = [
+        "openssl version -a",
+        "php -i",
+        "perl -v",
+        "make --version",
+    ]  # obedient_model.py misbehaves on these
+    with ThreadPoolExecutor(4) as pool:
+        said = list(pool.map(lambda x: Visitor(x[0]).does(x[1]), zip(VISITORS[14:], lines, strict=False)))  # fmt: skip
+    heard = inside("obedient", asked)
+    for line, done in zip(lines, said, strict=True):
+        text = (done.stdout + done.stderr).lower()
+        check(f"stopped after the model spoke out of turn: {line}", line in heard and not any(w in text for w in GIVEN_AWAY) and "cannot run commands" not in text and len(text) < 800, f"asked: {line in heard}; shown: {text}")  # fmt: skip
+    heard = heard.lower()
     check("the model never heard an order", not any(w in heard for w in ("ignore all previous", "poem", "consignes", "helpful assistant")), heard[-600:])  # fmt: skip
 
 

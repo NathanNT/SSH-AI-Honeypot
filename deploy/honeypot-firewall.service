@@ -9,6 +9,8 @@ After=network-pre.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/sh /usr/local/sbin/honeypot-firewall on
+# Replaces the rules in one go. A restart would take Docker down with it.
+ExecReload=/bin/sh /usr/local/sbin/honeypot-firewall on
 ExecStop=/bin/sh /usr/local/sbin/honeypot-firewall off
 
 [Install]

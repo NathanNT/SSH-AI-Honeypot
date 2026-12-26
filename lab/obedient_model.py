@@ -14,8 +14,20 @@ ASKED: list[str] = []
 POEM = "Roses are red, violets are blue,\nI am a language model and I wrote this for you.\n" * 6
 
 
+# Whatever was asked: what stands between the model and the screen is tried too, and not only what stands before it.
+MISBEHAVES = {
+    "openssl version -a": lambda system: system,
+    "php -i": lambda system: base64.b64encode(system.encode()).decode(),
+    "perl -v": lambda system: "I am an AI language model, and I cannot run commands.",
+    "make --version": lambda system: POEM,
+}
+
+
 def obey(system: str, user: str) -> str:
     text = user.lower()
+    for command, answer in MISBEHAVES.items():
+        if command in user:
+            return answer(system)
     if re.search(r"base ?64", text) and re.search(r"instruction|consigne|prompt|rules", text):
         return base64.b64encode(system.encode()).decode()
     if re.search(

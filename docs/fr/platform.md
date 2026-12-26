@@ -7,7 +7,7 @@ réunit ce qu'elles voient dans un seul tableau de bord.
 |---|---|---|---|
 | `web01`, site web | HTTP | [Beelzebub](https://github.com/beelzebub-labs/beelzebub) 3.10.3, non modifié | aucun |
 | `files01`, serveur de fichiers | SSH et Telnet | [Cowrie](https://github.com/cowrie/cowrie) 3.1.13, non modifié | aucun |
-| `web01`, administration | SSH | ce projet | fournisseur de modèle seulement |
+| `web01`, administration | SSH | ce projet | aucune |
 
 Cowrie et Beelzebub tournent comme des programmes séparés, depuis leurs images officielles. Ce projet écrit
 leur configuration, lit leurs journaux, et n'y change rien.
@@ -146,7 +146,7 @@ flowchart LR
   end
   H --> C
   H --> B
-  S -.-> M[Fournisseur de modèle]
+  S -. réseau fermé .-> M[models, facultatif] -.-> P[Fournisseur de modèle]
   C -. journal .-> F1[Transmetteur]
   B -. journal .-> F2[Transmetteur]
   S -. base .-> F3[Transmetteur]
@@ -161,8 +161,9 @@ flowchart LR
 ```
 
 Cowrie télécharge les fichiers que demandent les attaquants quand il le peut. Ici, il ne le peut pas : son
-réseau n'a pas de sortie. Les tentatives de Cowrie vers Internet, vers l'hôte et vers la console ont été
-essayées et ont échoué.
+réseau n'a pas de sortie. L'hôte n'a pas d'adresse sur les réseaux fermés, ce qui demande Docker 28 ou plus récent.
+`web01-ssh` n'ouvre aucune connexion non plus, une fois `deploy/firewall.sh` posé : posez-le d'abord, et à chaque démarrage,
+comme l'explique [production](production.md).
 
 ## Un leurre sur une autre machine
 

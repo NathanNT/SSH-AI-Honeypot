@@ -7,7 +7,7 @@ see into one dashboard.
 |---|---|---|---|
 | `web01`, web site | HTTP | [Beelzebub](https://github.com/beelzebub-labs/beelzebub) 3.10.3, unmodified | none |
 | `files01`, file server | SSH and Telnet | [Cowrie](https://github.com/cowrie/cowrie) 3.1.13, unmodified | none |
-| `web01`, administration | SSH | this project | model provider only |
+| `web01`, administration | SSH | this project | none |
 
 Cowrie and Beelzebub run as separate programs, from their official images. This project writes their
 configuration, reads their logs, and changes nothing in them.
@@ -146,7 +146,7 @@ flowchart LR
   end
   H --> C
   H --> B
-  S -.-> M[Model provider]
+  S -. closed network .-> M[models, optional] -.-> P[Model provider]
   C -. log .-> F1[Forwarder]
   B -. log .-> F2[Forwarder]
   S -. database .-> F3[Forwarder]
@@ -161,7 +161,8 @@ flowchart LR
 ```
 
 Cowrie downloads the files that attackers ask for when it can. Here it cannot: its network has no exit.
-Attempts from Cowrie to the Internet, to the host and to the console were tested and failed.
+The host has no address on the closed networks, which takes Docker 28 or later. `web01-ssh` opens no connection either, once
+`deploy/firewall.sh` is on: lay it first, and at each boot, as [production](production.md) explains.
 
 ## A decoy on another machine
 
