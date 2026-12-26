@@ -18,6 +18,7 @@ from ssh_ai_honeypot.ai.prompt import MAX_QUESTION, RULES, valid
 from ssh_ai_honeypot.config import ConfigError, Settings
 from ssh_ai_honeypot.director.tokens import FRESH, opened, seal
 from ssh_ai_honeypot.persona import Persona
+from ssh_ai_honeypot.prodcheck import ask_broker
 from ssh_ai_honeypot.store import Store
 
 SECRET = "a-secret-of-the-tests-only"
@@ -250,11 +251,141 @@ def test_two_descriptions_of_the_machine_are_noticed(make):
     assert fingerprint(notes) != b.broker.machine
 
 
+# --- a broker that would refuse everything: the operator is told, by the command that checks and by the server
+
+
+@pytest.fixture
+def split(make, settings):
+    """A broker that listens, and the settings of a server that agrees with it."""
+    b = make()
+    server, url = serve(b.broker)
+    yield b, replace(settings, ai_models=MODEL, models_url=url, models_secret=SECRET)
+    server.should_exit = True
+
+
+# What differs, and the word that must be said.
+DIFFERENCES = [
+    ({"models_secret": "another-secret-of-24-characters"}, "HONEY_MODELS_SECRET"),
+    ({"hostname": "mail3"}, "HONEY_HOSTNAME"),
+    ({"extra_system_prompt": "Backups run at night."}, "HONEY_SYSTEM_PROMPT"),
+    ({"ai_models": f"{MODEL},openai:gpt-6-luna"}, "does not offer openai:gpt-6-luna"),
+    ({"experiment": f"a={MODEL};b=openai:gpt-6-luna;c=none"}, "does not offer openai:gpt-6-luna"),
+    ({"models_url": "http://127.0.0.1:9"}, "nobody answers"),
+]
+
+
+def test_a_broker_that_agrees_says_so_for_free(split, api):
+    b, exposed = split
+    assert ask_broker(exposed) == []
+    company = replace(exposed, hostname="mail3", world_seed="s" * 40)
+    assert ask_broker(company) == []  # the machine of the fictional company is known too
+    assert api.requests == [] and b.store.spent("global", "") == 0 and not b.broker.rate.times
+
+
+@pytest.mark.parametrize(("change", "said"), DIFFERENCES)
+def test_each_disagreement_is_named(split, api, change, said):
+    _b, exposed = split
+    found = ask_broker(replace(exposed, **change))
+    assert len(found) == 1 and said in found[0], found
+    assert api.requests == [] and SECRET not in found[0] and "another-secret" not in found[0]
+
+
+def test_everything_that_differs_is_told_at_once(split):
+    _b, exposed = split
+    found = ask_broker(replace(exposed, hostname="mail3", ai_models="openai:gpt-6-luna"))
+    assert len(found) == 2
+
+
+def test_something_else_answers_there(split, api):
+    """Another program on that port, or a broker from before this check."""
+    _b, exposed = split
+    for reply in ((404, {}), (200, {"hello": 1}), (200, ["x"])):
+        api.reply = reply if reply[1] != ["x"] else (200, {"machine": "yes", "missing": None})
+        found = ask_broker(replace(exposed, models_url=api.url))
+        assert len(found) == 1 and "not a broker" in found[0]
+
+
+def test_the_check_needs_the_secret_and_a_sound_request(make):
+    b = make()
+    data = json.dumps({"machine": b.broker.machine, "models": [MODEL]}).encode()
+
+    def post(data, secret=SECRET):
+        return b.client.post("/v1/check", content=data, headers={"x-seal": seal(secret, data)})
+
+    assert post(data).json() == {"machine": True, "missing": []}
+    assert post(data, "another-secret-of-24-characters").status_code == 401
+    for wrong in (b"[]", b"{}", b"x", json.dumps({"machine": 1, "models": []}).encode(), json.dumps({"machine": "a", "models": ["x"] * 51}).encode()):  # fmt: skip
+        assert post(wrong).status_code == 400
+
+
+@pytest.mark.parametrize(("change", "said"), [
+    ({"models_secret": "another-secret-of-24-characters"}, "seal refused"), ({"hostname": "mail3"}, "two different machines"), ({"ai_models": "openai:gpt-6-luna"}, "not on the list"),
+])  # fmt: skip
+def test_the_server_says_once_why_no_model_answers(split, store, make_shell, capsys, change, said):
+    _b, exposed = split
+    exposed = replace(exposed, **change)
+    store.settings = exposed
+    store.open_session("s1", "203.0.113.5", 1)
+    engine = Engine(exposed, Persona(exposed), store)
+    try:
+        for n in range(3):
+            runner, visitor = make_shell(), Visitor("s1", "203.0.113.5")
+            runner.shell.external = lambda sh, request, v=visitor: engine.answer(sh, request, v)
+            shown = runner(f"systemctl is-active nginx{n}")
+            assert visitor.source == "fallback" and "defect" not in shown and said not in shown
+    finally:
+        engine.close()
+    lines = [x for x in capsys.readouterr().out.splitlines() if x.startswith("[defect] models")]
+    assert len(lines) == 1 and said in lines[0]
+
+
+def test_an_ordinary_failure_is_no_defect(split, api, store, make_shell, capsys):
+    b, exposed = split
+    store.settings = exposed
+    store.open_session("s1", "203.0.113.5", 1)
+    engine, runner, visitor = Engine(exposed, Persona(exposed), store), make_shell(), Visitor("s1", "203.0.113.5")  # fmt: skip
+    runner.shell.external = lambda sh, request: engine.answer(sh, request, visitor)
+    try:
+        api.reply = (500, {})
+        runner("systemctl is-active nginx")
+        b.broker.rate.most = 0
+        runner("systemctl is-active ssh")
+    finally:
+        engine.close()
+    assert "[defect]" not in capsys.readouterr().out
+
+
+def test_the_server_warns_when_it_starts(tmp_path):
+    """The real command, with a broker that is not there yet: a warning, and it runs all the same."""
+    env = {"HONEY_MODELS_URL": "http://127.0.0.1:9", "HONEY_MODELS_SECRET": SECRET, "HONEY_AI_MODELS": MODEL}  # fmt: skip
+    process = start_command(tmp_path, "serve", **env)
+    try:
+        text = ""
+        while "retention:" not in text:
+            line = process.stdout.readline()
+            assert line, text + process.stderr.read()[-800:]
+            text += line
+        assert "WARNING: model broker: nobody answers at http://127.0.0.1:9" in text
+        assert process.poll() is None
+    finally:
+        process.kill()
+        process.communicate()
+
+
 def command(tmp_path, name: str, **env):
+    done = start_command(tmp_path, name, **env)
+    try:
+        out, err = done.communicate(timeout=30)
+    finally:
+        done.kill()
+    return subprocess.CompletedProcess(name, done.returncode, out, err)
+
+
+def start_command(tmp_path, name: str, **env) -> subprocess.Popen:
     import os
 
-    env = {k: v for k, v in os.environ.items() if not k.startswith("HONEY_")} | {"HONEY_DB_PATH": str(tmp_path / "x.db"), "HONEY_HOSTKEY_DIR": str(tmp_path / "k"), "HONEY_QUARANTINE_DIR": str(tmp_path / "q"), "HONEY_PORT": "0", "HONEY_ALLOW_ROOT": "1", "PYTHONPATH": str(ROOT), **env}  # fmt: skip
-    return subprocess.run([sys.executable, "-m", "ssh_ai_honeypot", name], capture_output=True, text=True, cwd=tmp_path, env=env, timeout=30)  # fmt: skip
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HONEY_") and not k.endswith("_API_KEY")} | {"HONEY_DB_PATH": str(tmp_path / "x.db"), "HONEY_HOSTKEY_DIR": str(tmp_path / "k"), "HONEY_QUARANTINE_DIR": str(tmp_path / "q"), "HONEY_PORT": "0", "HONEY_ALLOW_ROOT": "1", "PYTHONPATH": str(ROOT), **env}  # fmt: skip
+    return subprocess.Popen([sys.executable, "-u", "-m", "ssh_ai_honeypot", name], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=tmp_path, env=env)  # fmt: skip
 
 
 @pytest.mark.parametrize("where", ["environment", "file"])

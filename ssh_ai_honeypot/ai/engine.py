@@ -25,6 +25,7 @@ from .intent import CLEAR, HELD, KEPT, ORDER, judge_question
 from .pricing import Price, default_effort, price_of
 from .prompt import Alias, compose, facts, fingerprint, given, question, system_prompt
 from .providers import (
+    Misconfigured,
     ModelSpec,
     Provider,
     ProviderError,
@@ -32,6 +33,7 @@ from .providers import (
     Request,
     Result,
     build_provider,
+    disagreements,
     http_client,
     is_local,
 )
@@ -177,10 +179,23 @@ class Engine:
         self.machine = fingerprint(persona)
         self.busy: dict[str, int] = {}
         self.busy_lock = threading.Lock()
+        self.complained: set[str] = set()
         self.system = {flag: system_prompt(persona, self.canary, flag) for flag in (True, False)}
 
     def close(self) -> None:
         self.client.close()
+
+    def complain(self, why: str) -> None:
+        """Visitors only see ordinary errors: the operator must be told, once for each reason."""
+        with self.busy_lock:
+            if why in self.complained:
+                return
+            self.complained.add(why)
+        print(f"[defect] models: {why}. No model answers until this is settled: see check-prod", flush=True)  # fmt: skip
+
+    def disagreements(self) -> list[str]:
+        """What is wrong between this server and its broker. Empty without a broker."""
+        return disagreements(self.settings, self.machine, self.client) if self.settings.models_url else []  # fmt: skip
 
     def assign(self, ip: str) -> str | None:
         """Draw a group for a visitor. The draw is random between visitors and stable for one,
@@ -416,6 +431,8 @@ class Engine:
                     events.put(("text", piece), timeout=5)
                 events.put(("end", None), timeout=5)
             except ProviderError as exc:
+                if isinstance(exc, Misconfigured):
+                    self.complain(str(exc))
                 events.put(("refused" if isinstance(exc, Refused) else "error", str(exc)))
             except Exception as exc:  # a worker must always report back
                 try:

@@ -27,6 +27,10 @@ class Refused(ProviderError):
     """The provider or its safety layer declined to answer."""
 
 
+class Misconfigured(ProviderError):
+    """The broker will refuse everything until the operator changes a setting."""
+
+
 @dataclass
 class Usage:
     tokens_in: int = 0  # total prompt tokens, cached ones included
@@ -156,7 +160,7 @@ class Provider:
         try:
             with self.client.stream("POST", f"{self.base_url}/v1/ask", headers=headers, content=data) as response:  # fmt: skip
                 if response.status_code != 200:
-                    raise told(json.loads(response.read()[:2000]))
+                    raise told(json.loads(response.read()[:2000]), response.status_code)
                 for text in response.iter_lines():
                     size += len(text)
                     if cancelled.is_set():
@@ -364,9 +368,11 @@ class Provider:
         return (choices[0].get("delta") or {}).get("content") or ""
 
 
-def told(event: dict) -> ProviderError:
+def told(event: dict, status: int = 200) -> ProviderError:
     """What went wrong, in the words of the broker."""
     kind = Refused if event.get("kind") == "refused" else ProviderError
+    if kind is ProviderError and status in (401, 403, 409):
+        kind = Misconfigured
     return kind(f"broker: {str(event.get('why'))[:100]}")
 
 
@@ -386,6 +392,32 @@ def sse(response: httpx.Response, cancelled: threading.Event) -> Iterator[dict]:
             raise ProviderError("invalid stream") from exc
         if isinstance(event, dict):
             yield event
+
+
+def disagreements(settings: Settings, machine: str, client: httpx.Client) -> list[str]:
+    """What keeps the broker from answering this server, asked of the broker itself. No model is called."""
+    chains = [settings.ai_models, *(x.partition("=")[2] for x in settings.experiment.split(";"))]
+    texts = [m.strip() for chain in chains for m in chain.split(",") if m.strip() not in ("", "none")]  # fmt: skip
+    names = list(dict.fromkeys(ModelSpec.parse(m).name for m in texts))
+    data = json.dumps({"machine": machine, "models": names}).encode()
+    headers = {"content-type": "application/json", "x-seal": seal(settings.models_secret, data)}
+    url = settings.models_url.rstrip("/")
+    try:
+        response = client.post(f"{url}/v1/check", headers=headers, content=data)
+        if response.status_code == 401:
+            return ["HONEY_MODELS_SECRET is not the same on both sides, or their clocks differ by more than a minute"]  # fmt: skip
+        answer = response.json() if response.status_code == 200 else {}
+        same, missing = answer["machine"], [str(x)[:100] for x in answer["missing"]]
+    except httpx.HTTPError as exc:
+        return [f"nobody answers at {url} ({type(exc).__name__})"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return [f"{url} is not a broker of this version (HTTP {response.status_code})"]
+    out = []
+    if same is not True:
+        out.append("it describes another machine: give both the same HONEY_HOSTNAME, HONEY_DOMAIN, HONEY_SYSTEM_PROMPT and HONEY_WORLD_HOST")  # fmt: skip
+    if missing:
+        out.append(f"it does not offer {', '.join(missing)}: see its HONEY_AI_MODELS, keys and prices")  # fmt: skip
+    return out
 
 
 def is_local(url: str) -> bool:

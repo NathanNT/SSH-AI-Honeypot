@@ -107,11 +107,13 @@ class Broker:
         self.app = Starlette(
             routes=[
                 Route("/v1/ask", self.ask, methods=["POST"]),
+                Route("/v1/check", self.check, methods=["POST"]),
                 Route("/health", lambda request: Response(status_code=204)),
             ]
         )
 
-    async def ask(self, request: HttpRequest) -> Response:
+    async def sealed(self, request: HttpRequest) -> bytes | Response:
+        """The body of a request that the server signed, or the refusal."""
         data = b""
         async for chunk in request.stream():
             data += chunk
@@ -119,6 +121,27 @@ class Broker:
                 return refusal(413, "refused", "too large")
         if not self.seals.good(request.headers.get("x-seal", ""), data):
             return refusal(401, "error", "seal refused")
+        return data
+
+    async def check(self, request: HttpRequest) -> Response:
+        """Do we agree? Same secret, same machine, same models. No model is called, nothing is spent."""
+        data = await self.sealed(request)
+        if isinstance(data, Response):
+            return data
+        try:
+            body = json.loads(data)
+            machine, names = body["machine"], body["models"]
+            if not isinstance(machine, str) or not isinstance(names, list) or len(names) > 50:
+                raise ValueError("machine or models")
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return refusal(400, "refused", "malformed question")
+        missing = [str(n)[:100] for n in names if str(n) not in self.models]
+        return JSONResponse({"machine": (machine, False) in self.system, "missing": missing})
+
+    async def ask(self, request: HttpRequest) -> Response:
+        data = await self.sealed(request)
+        if isinstance(data, Response):
+            return data
         try:
             body = json.loads(data)
             question, visitor, name = valid(body["question"]), body["visitor"], body["model"]

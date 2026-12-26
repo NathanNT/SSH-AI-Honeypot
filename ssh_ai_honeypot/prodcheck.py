@@ -2,7 +2,8 @@
 
 Each check looks at the machine itself, not at what the settings claim. One that cannot be carried out
 counts as failed. Nothing outside is contacted, except the witness given by HONEY_CHECK_TARGET. The name server
-of this place is asked for `example.com`, a reserved name: names that resolve are a way out too.
+of this place is asked for `example.com`, a reserved name: names that resolve are a way out too. The broker of the
+models is asked whether it agrees with this server: no model is called, nothing is spent.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from importlib.metadata import version
 from itertools import pairwise
 from pathlib import Path
 
-from .ai.providers import PROVIDERS
+from .ai.providers import PROVIDERS, disagreements, http_client
 from .config import Settings, environment, words
 from .confine import LOOPBACK, status_of
 from .director import box
@@ -70,6 +71,7 @@ class Place(box.Probe):
     answers: Callable[[str, int], str] = answers
     workers: Callable[[Settings], list[dict[str, str]]] = start_workers
     writable: Callable[[str], bool] = lambda path: os.access(path, os.W_OK)
+    broker: Callable[[Settings], list[str]] = lambda settings: ask_broker(settings)
     library: Callable[[], str] = lambda: version("paramiko")
 
     def cgroup(self, name: str) -> str:
@@ -214,11 +216,20 @@ def library(p: Place) -> str:
     return "" if numbers >= PARAMIKO else f"version {found}"
 
 
+def ask_broker(settings: Settings) -> list[str]:
+    from .ai.prompt import fingerprint
+    from .persona import Persona
+    from .world import from_settings
+
+    with http_client(settings) as client:
+        return disagreements(settings, fingerprint(Persona(settings, from_settings(settings))), client)  # fmt: skip
+
+
 def broker(p: Place) -> str:
     s = p.settings
-    if not (s.ai_models or s.experiment) or s.models_url:
-        return ""
-    return "models are called from the exposed process"
+    if s.models_url:
+        return "; ".join(p.broker(s))
+    return "models are called from the exposed process" if s.ai_models or s.experiment else ""
 
 
 def trials(p: Place) -> str:
@@ -241,7 +252,7 @@ CHECKS: list[tuple[str, Callable[[Place], str], str]] = [
     ("identity", identity, "invent another machine"),
     ("limits", limits, "raise the limit of the container, or lower HONEY_SHELL_TOTAL_MB and HONEY_MAX_CONNECTIONS"),
     ("paramiko", library, f"install {'.'.join(map(str, PARAMIKO))} or later"),
-    ("broker", broker, "run `ssh-ai-honeypot models` apart, and set HONEY_MODELS_URL and HONEY_MODELS_SECRET"),
+    ("broker", broker, "run `ssh-ai-honeypot models` apart, with the same HONEY_MODELS_SECRET, machine and models as this server"),
     ("trials", trials, "turn them off: they are for a trial on your own network"),
 ]  # fmt: skip
 
