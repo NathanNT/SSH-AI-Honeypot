@@ -12,7 +12,7 @@ import socket
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import paramiko
@@ -723,6 +723,15 @@ def remember(history: list[str], line: str) -> None:
         size -= len(history.pop(0))
 
 
+def needless(settings: Settings) -> list[str]:
+    """Secrets of other processes. Told, not refused: one .env for everything is fine for a trial."""
+    unused = ["alerts_discord", "alerts_telegram", "enroll", "sensor_secret", "director_secret", "director_box_token", "dash_password_hash"]  # fmt: skip
+    if not settings.sandbox_enabled:
+        unused.append("proxmox_token_secret")
+    names = {f.name: f.metadata["env"] for f in fields(settings) if "env" in f.metadata}
+    return [names[x] for x in unused if getattr(settings, x)]
+
+
 def serve(settings: Settings) -> None:
     notes = harden(settings.allow_root)
     if settings.models_url:
@@ -753,6 +762,9 @@ def serve(settings: Settings) -> None:
     names = ", ".join(m.name for m in engine.models)
     if settings.models_url:
         print(f"  models behind {settings.models_url}: no key here")
+        spare = needless(settings)
+        if spare:
+            print(f"  WARNING: this process has no use for {', '.join(spare)}: remove them here, or whoever takes it over has them")  # fmt: skip
         for why in engine.disagreements():  # it may start after us: say it, and go on
             print(f"  WARNING: model broker: {why}")
     print(f"  models: {names or 'none (local emulation and fallback errors only)'}")

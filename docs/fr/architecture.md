@@ -73,7 +73,8 @@ compte les appels et l'argent dans sa propre base. Il n'accepte ni consigne, ni 
 
 Qui prend le contrôle du serveur exposé n'obtient donc pas les clés, et ne peut ni relever les plafonds ni changer les
 consignes. Ce qui reste : il peut mettre n'importe quel texte à la place de la commande, et dépenser jusqu'aux plafonds.
-Les filtres réduisent ce qui revient ; ce sont les plafonds qui tiennent. Sans `HONEY_MODELS_URL`, le serveur appelle
+Les filtres réduisent ce qui revient ; ce sont les plafonds qui tiennent, et seulement ceux de tous les visiteurs réunis :
+c'est le serveur exposé qui dit quel visiteur demande, il peut donc en inventer autant qu'il veut. Sans `HONEY_MODELS_URL`, le serveur appelle
 lui-même les fournisseurs : pour un essai local seulement.
 
 ## Les couches du décor

@@ -72,7 +72,8 @@ It accepts no instruction, no tool, no address and no image.
 
 So whoever takes over the exposed server does not get the keys, and cannot raise the caps or change the instructions. What
 remains: they can put any text in the field of the command, and spend up to the caps. The filters reduce what comes back;
-the caps are what holds. Without `HONEY_MODELS_URL`, the server calls the providers itself: for a local trial only.
+the caps are what holds, and only those for everybody: the exposed server says which visitor asks, so it can invent as
+many as it likes. Without `HONEY_MODELS_URL`, the server calls the providers itself: for a local trial only.
 
 ## The layers of the decor
 

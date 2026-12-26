@@ -94,6 +94,13 @@ def test_nothing_without_the_secret(make, api):
     assert b.ask(header=good, data=data).status_code == 400  # accepted, but not a question
     assert b.ask(header=good, data=data).status_code == 401  # good once
     assert opened(SECRET, good, data, time.time() + FRESH + 5) is None
+    # After a restart too: the new broker does not remember it, and refuses what is older than itself.
+    b.broker = Broker(b.settings, b.store)
+    b.client = TestClient(b.broker.app)
+    again = b.ask(header=good, data=data)
+    assert (again.status_code, again.json()["why"]) == (425, "sealed before the broker started")
+    assert b.ask().status_code == 200  # a new request is fine
+    api.requests.clear()
     assert api.requests == []
 
 
@@ -357,7 +364,7 @@ def test_an_ordinary_failure_is_no_defect(split, api, store, make_shell, capsys)
 
 def test_the_server_warns_when_it_starts(tmp_path):
     """The real command, with a broker that is not there yet: a warning, and it runs all the same."""
-    env = {"HONEY_MODELS_URL": "http://127.0.0.1:9", "HONEY_MODELS_SECRET": SECRET, "HONEY_AI_MODELS": MODEL}  # fmt: skip
+    env = {"HONEY_MODELS_URL": "http://127.0.0.1:9", "HONEY_MODELS_SECRET": SECRET, "HONEY_AI_MODELS": MODEL, "HONEY_ENROLL": "a:never-shown"}  # fmt: skip
     process = start_command(tmp_path, "serve", **env)
     try:
         text = ""
@@ -366,6 +373,7 @@ def test_the_server_warns_when_it_starts(tmp_path):
             assert line, text + process.stderr.read()[-800:]
             text += line
         assert "WARNING: model broker: nobody answers at http://127.0.0.1:9" in text
+        assert "no use for HONEY_ENROLL" in text and "never-shown" not in text
         assert process.poll() is None
     finally:
         process.kill()
@@ -409,6 +417,17 @@ def test_what_stops_the_broker_from_starting(tmp_path):
     ):
         done = command(tmp_path, "models", **env)
         assert done.returncode == 2 and why in done.stderr
+
+
+def test_secrets_that_the_server_has_no_use_for():
+    """A trial with one .env goes on: the operator is told which ones, never their values."""
+    from ssh_ai_honeypot.server import needless
+
+    env = {"HONEY_ENROLL": "a:b", "HONEY_SENSOR_SECRET": "x", "HONEY_PROXMOX_TOKEN_SECRET": "x", "HONEY_WORLD_SEED": "x" * 40, "HONEY_MODELS_SECRET": SECRET}  # fmt: skip
+    assert needless(Settings.from_env(env)) == ["HONEY_ENROLL", "HONEY_SENSOR_SECRET", "HONEY_PROXMOX_TOKEN_SECRET"]  # fmt: skip
+    env |= {"HONEY_SANDBOX_ENABLED": "1", "HONEY_SANDBOX_BACKEND": "proxmox"}
+    assert "HONEY_PROXMOX_TOKEN_SECRET" not in needless(Settings.from_env(env))
+    assert needless(Settings()) == []
 
 
 def test_where_the_broker_may_be():

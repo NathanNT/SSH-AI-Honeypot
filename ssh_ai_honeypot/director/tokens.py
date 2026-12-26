@@ -45,13 +45,14 @@ def _mac(secret: str, head: str, data: bytes) -> str:
 
 def seal(secret: str, data: bytes) -> str:
     """Proves who wrote a request to the model broker, and that nothing in it was changed."""
-    head = f"{int(time.time())}.{secrets.token_hex(16)}"
+    head = f"{round(time.time() * 1000)}.{secrets.token_hex(16)}"
     return f"{head}.{_mac(secret, head, data)}"
 
 
-def opened(secret: str, value: str, data: bytes, now: float) -> str | None:
-    """The number used once, for the caller to remember. None for every kind of failure."""
-    match = re.fullmatch(r"((\d{1,12})\.([0-9a-f]{32}))\.([0-9a-f]{64})", value or "", re.A)
-    if len(secret) < 24 or not match or abs(now - int(match[2])) > FRESH:
+def opened(secret: str, value: str, data: bytes, now: float) -> tuple[str, float] | None:
+    """The number used once, for the caller to remember, and when it was sealed. None for any failure."""
+    match = re.fullmatch(r"((\d{1,15})\.([0-9a-f]{32}))\.([0-9a-f]{64})", value or "", re.A)
+    if len(secret) < 24 or not match or abs(now - int(match[2]) / 1000) > FRESH:
         return None
-    return match[3] if hmac.compare_digest(_mac(secret, match[1], data), match[4]) else None
+    good = hmac.compare_digest(_mac(secret, match[1], data), match[4])
+    return (match[3], int(match[2]) / 1000) if good else None

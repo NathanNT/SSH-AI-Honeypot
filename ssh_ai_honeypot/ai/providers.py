@@ -407,6 +407,8 @@ def disagreements(settings: Settings, machine: str, client: httpx.Client) -> lis
         if response.status_code == 401:
             return ["HONEY_MODELS_SECRET is not the same on both sides, or their clocks differ by more than a minute"]  # fmt: skip
         answer = response.json() if response.status_code == 200 else {}
+        if response.status_code == 425:
+            return []  # it started this very second, and knows our secret
         same, missing = answer["machine"], [str(x)[:100] for x in answer["missing"]]
     except httpx.HTTPError as exc:
         return [f"nobody answers at {url} ({type(exc).__name__})"]
