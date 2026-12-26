@@ -1,5 +1,6 @@
 """Model answers: wire formats, deadlines, guard, cache, budget."""
 
+import re
 import threading
 import time
 from dataclasses import replace
@@ -262,7 +263,8 @@ def test_no_model_at_all(engine_for, settings, make_shell):
         assert code and said.endswith("\n") and "nvalid" not in said
     first = fallback(["foo"], engine.persona)
     assert first == fallback(["foo"], engine.persona)
-    assert "Segmentation fault      foo -x" in fallback(["foo", "-x"], engine.persona, "bash")[0]
+    said = fallback(["foo", "-x"], engine.persona, "bash: line 1")[0]
+    assert re.fullmatch(r"bash: line 1: +\d+ Segmentation fault      foo -x\n", said)
 
 
 def test_ctrl_c_stops_a_model_call(engine_for, settings, api, make_shell):

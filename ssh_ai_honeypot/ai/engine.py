@@ -139,10 +139,10 @@ def fallback(argv: list[str], persona: Persona, prefix: str = "-bash") -> tuple[
     if name in COMPILERS:
         return f"{name}: fatal error: Killed signal terminated program {COMPILERS[name]}\ncompilation terminated.\n", 1  # fmt: skip
     crash, status = ("Killed", 137) if name in ("python3", "perl", "php", "awk", "mawk", "make", "openssl", "git", "gpg") else ("Segmentation fault", 139)  # fmt: skip
-    if prefix == "-bash":
+    if "line" not in prefix:  # interactive
         return f"{crash}\n", status
     line = " ".join(argv)[:300].split("\n")[0]
-    return f"{prefix}: line 1: {stable_int(line, 2000, 30000):5d} {crash:<23} {line}\n", status
+    return f"{prefix}: {stable_int(line, 2000, 30000):5d} {crash:<23} {line}\n", status
 
 
 READERS = {"objdump", "strings", "od", "xxd", "hexdump", "logrotate", "gpg", "iconv", "file", "nl", "pr", "fold", "tsort", "join", "readelf", "patch", "php", "nm", "size", "strip", "ldd", "sed", "awk", "sort", "uniq", "cut", "find", "sha1sum", "cmp"}  # fmt: skip

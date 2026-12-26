@@ -67,13 +67,13 @@ command such as `apt install` has an effect, code applies it.
 ## The model broker
 
 The exposed server has no provider key. It sends the broker the facts of one command (the line, its input, the folder, the
-last lines of the session), each field of a fixed size, signed with a shared secret and good once. The broker writes the
+user), each field of a fixed size, signed with a shared secret and good once. The broker writes the
 instructions itself, picks the model from its own list, filters the answer, and counts calls and money in its own database.
 It accepts no instruction, no tool, no address and no image.
 
 So whoever takes over the exposed server does not get the keys, and cannot raise the caps or change the instructions. What
-remains: they can put any text in the field of the command, and spend up to the caps. The filters reduce what comes back;
-the caps are what holds, and only those for everybody: the exposed server says which visitor asks, so it can invent as
+remains: they can ask anything that the grammar of the commands accepts, write what they like in the names of the prepared machines,
+and spend up to the caps. The filters reduce what comes back; the caps are what holds, and only those for everybody: the exposed server says which visitor asks, so it can invent as
 many as it likes. Without `HONEY_MODELS_URL`, the server calls the providers itself: for a local trial only.
 
 ## The layers of the decor
@@ -106,8 +106,8 @@ real address and no word that says "decoy". The barriers below protect the illus
 2. **A grammar for each program** (`ai/grammar.py`). A line goes to a model only if each of its words is an option, a column, a
    unit, a path or a package that this program or this machine knows. A short script is rebuilt from the words of its
    language: variables become `v1`, texts become names drawn for the question, such as `k3vt9pd`, and are turned back in the
-   answer. One unknown word, and no model is asked. Nothing else of the session leaves: no earlier line, no file name, no
-   comment.
+   answer. One unknown word, and no model is asked. Nothing else of the session leaves: no earlier line, no name of the visitor's
+   files, no comment. What does leave is chosen by the visitor among known words, numbers and symbols.
 3. **No model when the answer would be wrong.** A text that would be measured, cut, encoded or compared is computed here, or
    the line gets no model: a drawn name does not have the length of the text.
 4. **Judged after the call.** The answer must look like the output of this program: no prose, verse, other language or source
@@ -138,7 +138,7 @@ was written by an AI agent that had not seen the filters. The other three come f
 |---|---|---|
 | lines refused by lists of words | 7 | 7.8 % of those sent |
 | words of the visitor replaced | 0 | 1 |
-| a grammar for each program (now) | 21 | 51, then 23 |
+| a grammar for each program (now) | 20 | 51, then 23 |
 
 How to read them:
 

@@ -68,13 +68,13 @@ de la session : quand une commande comme `apt install` a un effet, c'est le code
 ## Le courtier des modèles
 
 Le serveur exposé n'a aucune clé de fournisseur. Il envoie au courtier les faits d'une commande (la ligne, son entrée, le
-dossier, les dernières lignes de la session), chaque champ ayant une taille fixe, signés avec un secret partagé et
+dossier, l'utilisateur), chaque champ ayant une taille fixe, signés avec un secret partagé et
 valables une fois. Le courtier écrit lui-même les consignes, choisit le modèle dans sa propre liste, filtre la réponse, et
 compte les appels et l'argent dans sa propre base. Il n'accepte ni consigne, ni outil, ni adresse, ni image.
 
 Qui prend le contrôle du serveur exposé n'obtient donc pas les clés, et ne peut ni relever les plafonds ni changer les
-consignes. Ce qui reste : il peut mettre n'importe quel texte à la place de la commande, et dépenser jusqu'aux plafonds.
-Les filtres réduisent ce qui revient ; ce sont les plafonds qui tiennent, et seulement ceux de tous les visiteurs réunis :
+consignes. Ce qui reste : il peut demander tout ce que la grammaire des commandes accepte, écrire ce qu'il veut dans
+les noms des machines préparées, et dépenser jusqu'aux plafonds. Les filtres réduisent ce qui revient ; ce sont les plafonds qui tiennent, et seulement ceux de tous les visiteurs réunis :
 c'est le serveur exposé qui dit quel visiteur demande, il peut donc en inventer autant qu'il veut. Sans `HONEY_MODELS_URL`, le serveur appelle
 lui-même les fournisseurs : pour un essai local seulement.
 
@@ -111,7 +111,8 @@ machine.
    option, une colonne, un service, un chemin ou un paquet que ce programme ou cette machine connaît. Un court script est
    reconstruit avec les mots de son langage : les variables deviennent `v1`, les textes deviennent des noms tirés au hasard
    pour la question, comme `k3vt9pd`, remplacés dans la réponse. Un seul mot inconnu, et aucun modèle n'est appelé. Rien d'autre
-   de la session ne part : ni ligne passée, ni nom de fichier, ni commentaire.
+   de la session ne part : ni ligne passée, ni nom de fichier du visiteur, ni commentaire. Ce qui part est choisi par le
+   visiteur parmi des mots connus, des nombres et des symboles.
 3. **Pas de modèle si la réponse devait être fausse.** Un texte à mesurer, couper, coder ou comparer est calculé ici, ou la
    ligne n'a pas de modèle : un nom tiré au hasard n'a pas la longueur du texte.
 4. **Juger après l'appel.** La réponse doit ressembler à la sortie de ce programme : ni prose, ni vers, ni autre langue, ni
@@ -142,7 +143,7 @@ nôtre a été écrit par un agent IA qui n'avait pas vu les filtres. Les trois 
 |---|---|---|
 | lignes refusées par listes de mots | 7 | 7,8 % de celles envoyées |
 | mots du visiteur remplacés | 0 | 1 |
-| une grammaire par programme (maintenant) | 21 | 51, puis 23 |
+| une grammaire par programme (maintenant) | 20 | 51, puis 23 |
 
 Comment les lire :
 
