@@ -18,7 +18,7 @@
   <pre class="screen small" aria-hidden="true">{% for x in s.screen %}<span class="ask">$ </span><span class="typed">{{ x.line | visible }}</span>
 {% if x.output %}{{ x.output | visible }}
 {% endif %}{% endfor %}<span class="ask">$ </span><span class="caret"></span></pre>
-  <div class="card-foot">{{ m.rhythm(s.rhythm, num(s.commands) ~ ' ' ~ t('col.commands')) }}{{ m.severity(s.severity, t) }}</div>
+  <div class="card-foot">{{ m.rhythm(s.rhythm, num(s.commands) ~ ' ' ~ t('col.commands') | lower) }}{{ m.severity(s.severity, t) }}</div>
 </li>
 {% endfor %}
 </ul>

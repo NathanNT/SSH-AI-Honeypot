@@ -509,7 +509,7 @@ class Dashboard:
                 "level": t("severity." + s["severity"]),
                 "duration": i18n.duration(time.time() - s["started"]),
                 "rhythm": s["rhythm"],
-                "beats": f"{s['commands']} {t('col.commands')}",
+                "beats": f"{s['commands']} {t('col.commands').lower()}",
                 "screen": [{k: visible(v) for k, v in x.items()} for x in s["screen"]],
             }
 

@@ -25,7 +25,7 @@ quelques mots de passe, répond à leurs commandes et enregistre tout pour que v
 - **Qui et quoi.** Une estimation « script, personne ou agent IA », avec ses preuves. Des campagnes, exportées en
   STIX 2.1 et Sigma.
 
-![Vue d'ensemble du tableau de bord avec des données de démonstration](docs/images/overview-desktop.jpg)
+![La veille du tableau de bord, avec des données de démonstration](docs/images/overview-desktop.jpg)
 
 ## L'essayer en cinq minutes, sans rien exposer
 

@@ -93,7 +93,7 @@ section { margin-top: var(--s6); min-width: 0; }
 .tabs a[aria-current] { color: var(--ink); text-decoration: underline; text-decoration-color: var(--typed); text-decoration-thickness: 2px; text-underline-offset: 8px; }
 .tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s4) var(--s6); margin-bottom: var(--s5); }
 .filter { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.filter input:not([type=hidden]) { flex: 1 1 300px; min-width: 0; width: 340px; }
+.filter input:not([type=hidden]) { flex: 1 1 300px; min-width: 0; width: 340px; max-width: 460px; }
 .head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--s5); }
 .head > div:first-child { flex: 1 1 480px; }
 .meta { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s5); margin-top: var(--s4); color: var(--soft); }
@@ -187,7 +187,8 @@ table { border-collapse: collapse; }
 .n, .rows .n { text-align: right; white-space: nowrap; }
 .rows td.n { padding-right: var(--s5); }
 .rows tr > td.n:last-child { padding-right: 0; }
-.rows th.n { padding-right: var(--s5); }
+.rows th.n { padding-right: var(--s5); white-space: normal; }
+.rows th { vertical-align: bottom; }
 .clip { display: inline-block; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .key, .bars { width: 100%; }
 .key th, .key td { padding: var(--s2) 0; border-top: 1px solid var(--line); text-align: left; font-weight: 400; }

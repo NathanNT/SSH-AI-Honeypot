@@ -26,7 +26,7 @@ for (const here of document.querySelectorAll(".tabs [aria-current], .choices [ar
 
 // The page keeps what it shows when the dashboard stops answering, and says so.
 const offline = $("#offline");
-function every(delay, url, draw) {
+function every(delay, url, draw, first = delay) {
   let failed = 0;
   async function turn() {
     let again = true;
@@ -39,7 +39,7 @@ function every(delay, url, draw) {
     }
     if (again) setTimeout(turn, delay * Math.min(5, 1 + failed));
   }
-  setTimeout(turn, delay);
+  setTimeout(turn, first);
 }
 
 function drawRhythm(path, label) {
@@ -117,7 +117,7 @@ function watching(section) {
       others.replaceChildren(others.firstElementChild, ...data.others.flatMap((row) => [" ", node("a", { href: "/sessions/" + encodeURIComponent(row.id) }, row.ip)]), " ", others.lastElementChild);
     }
     bottom();
-  });
+  }, 0);  // at once: what the server drew is replaced before anybody has a hand on it
 }
 
 // A deliberately small terminal: newline, carriage return, backspace, tab, clear.

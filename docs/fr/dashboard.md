@@ -19,6 +19,12 @@ Chacune répond à une question.
 Une règle vaut partout : **en ambre, ce que le visiteur a tapé ; en gris, ce que le leurre a répondu.** Le seul autre
 usage de l'ambre signale la page ou l'élément choisi.
 
+« Dans le leurre » veut dire : connecté, ou en train de lire le site. Ceux qui essaient encore des mots de passe sont
+comptés à part.
+
+« Aucune alerte » porte sur la dépense, les appels aux modèles et les leurres distants. Le tableau de bord est un programme
+séparé : il ne voit pas si le leurre de la même machine s'est arrêté. La page *Leurre* donne la date de sa dernière visite.
+
 ## Ce qui mérite un regard
 
 La veille choisit par des règles fixes, sans modèle. Une visite y apparaît dès 2 points :
@@ -27,9 +33,9 @@ La veille choisit par des règles fixes, sans modèle. Une visite y apparaît d�
 |---|---|
 | gravité élevée, compte piège utilisé, décor préparé pour elle, consigne pour agents IA suivie | 3 |
 | gravité moyenne, probablement un agent IA | 2 |
-| probablement une personne, plus de dix minutes | 1 |
+| probablement un humain, plus de dix minutes | 1 |
 
-Les visites d'une même campagne comptent pour une. Une visite absente de cette liste reste dans *Visites* : une attaque
+Une visite en cours n'y figure pas : elle est au-dessus, avec son écran. Les visites d'une même campagne comptent pour une. Une visite absente de cette liste reste dans *Visites* : une attaque
 discrète peut y échapper. Au-delà de 1 000 visites avec commandes en un jour, les plus anciennes ne sont pas examinées, et
 la page le dit.
 

@@ -19,6 +19,11 @@ Each one answers a question.
 One rule holds everywhere: **amber is what the visitor typed, grey is what the decoy answered.** The only other use of amber
 marks the current page or item.
 
+"In the decoy" means signed in, or reading the site. Those who are still trying passwords are counted apart.
+
+"No alert" covers spending, model calls and remote decoys. The dashboard is a separate program: it cannot see whether the decoy of
+the same machine has stopped. The *Decoy* page gives the date of its last visit.
+
 ## What deserves a look
 
 The watch page chooses by fixed rules, without a model. A visit appears there from 2 points:
@@ -29,7 +34,7 @@ The watch page chooses by fixed rules, without a model. A visit appears there fr
 | medium severity, probably an AI agent | 2 |
 | probably a person, longer than ten minutes | 1 |
 
-Visits of one campaign count as one. A visit missing from this list is still in *Visits*: a discreet attack can escape it.
+A visit in progress is not there: it is above, with its screen. Visits of one campaign count as one. A visit missing from this list is still in *Visits*: a discreet attack can escape it.
 Beyond 1,000 visits with commands in a day, the oldest are not examined, and the page says so.
 
 ## The story of a session
