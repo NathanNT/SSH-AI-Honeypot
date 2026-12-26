@@ -350,6 +350,8 @@ class Shell:
         io = IO(io.source, Metered(io.out, self.meter), Metered(io.err, self.meter), io.piped, io.tty_in)  # fmt: skip
         try:
             return self.run_text(text, io)
+        except LoopControl:  # from a place that is not a loop after all
+            return 0
         except (LimitReached, MemoryError):  # the whole line ends, not only a part of it
             screen.write(f"{self.prefix}: fork: retry: Resource temporarily unavailable\n")
             self.status = 254
@@ -534,9 +536,9 @@ class Shell:
             return status
         for _ in range(MAX_LOOP):  # While
             self.tick()
-            if (self.script(node.test, io) == 0) == node.until:
-                return status
             try:
+                if (self.script(node.test, io) == 0) == node.until:
+                    return status
                 status = self.script(node.body, io)
             except LoopControl as exc:
                 if exc.kind == "break":

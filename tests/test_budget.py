@@ -295,7 +295,7 @@ def test_no_expression_runs_away(line):
 
 def test_break_outside_a_loop(shell):
     """It used to close the connection."""
-    for line in ("break", "continue 2", "echo a | break", "eval continue", "bash -c break", "(break)"):  # fmt: skip
+    for line in ("break", "continue 2", "echo a | break", "eval continue", "bash -c break", "(break)", "while break; do echo a; done"):  # fmt: skip
         assert run(shell, line)[0] == 0, line
     assert run(shell, "for i in 1 2 3; do echo $i; if [ $i = 2 ]; then break; fi; done") == (0, 4)
     assert run(shell, "for i in 1 2; do bash -c break 2> /dev/null; echo $i; done") == (0, 4)
