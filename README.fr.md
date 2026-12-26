@@ -5,6 +5,11 @@
 Un faux serveur SSH. Il ressemble à un petit serveur web Debian, laisse entrer les attaquants après
 quelques mots de passe, répond à leurs commandes et enregistre tout pour que vous puissiez l'étudier.
 
+> **Expérimental : ne l'exposez pas encore à Internet.** Il n'a tourné qu'en local, avec des visiteurs simulés. La partie
+> qui isole les commandes des visiteurs dans des processus séparés a des tests automatiques, mais aucune relecture
+> indépendante. Aucun vrai modèle, agent ni machine virtuelle n'a été essayé. Voir les
+> [limites connues](docs/fr/decisions.md#limites-connues).
+
 - **Rapide et crédible.** Une vraie grammaire de shell et quelque 180 commandes locales répondent à la
   plupart des lignes en quelques millisecondes. Un modèle de langage ne traite que le reste, au fil de
   l'eau, avec un délai strict.
