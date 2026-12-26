@@ -1,0 +1,16 @@
+# cp deploy/firewall.sh /usr/local/sbin/honeypot-firewall && cp deploy/honeypot-firewall.service /etc/systemd/system/
+# systemctl enable --now honeypot-firewall
+[Unit]
+Description=Firewall around the honeypot's containers
+Before=docker.service
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /usr/local/sbin/honeypot-firewall on
+ExecStop=/bin/sh /usr/local/sbin/honeypot-firewall off
+
+[Install]
+WantedBy=multi-user.target
+RequiredBy=docker.service

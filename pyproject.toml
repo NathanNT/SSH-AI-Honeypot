@@ -66,6 +66,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S"]
+"lab/*" = ["S"]
 "ssh_ai_honeypot/director/box.py" = ["S104", "S108"]
 "ssh_ai_honeypot/shell/commands.py" = ["B905", "S104", "S108"]
 "ssh_ai_honeypot/demo.py" = ["S108"]

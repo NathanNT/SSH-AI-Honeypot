@@ -68,12 +68,13 @@ ajoutez-le au service dans `deploy/docker-compose.yml`.
 | `HONEY_WORLD_SEED` | `web01-ssh`, `director`, `collector`, `dashboard` | même entreprise partout |
 | `HONEY_RETENTION_DAYS`, `HONEY_STORE_PASSWORDS`, `HONEY_ANONYMIZE_IP` | `web01-ssh`, `director`, `collector`, `dashboard`, `alerts` | mêmes règles pour les données personnelles |
 | `HONEY_WORLD_AGENT_MARKER` | `web01-ssh`, `director` | `files01` le reçoit par `world render` |
-| `HONEY_AI_MODELS`, `HONEY_EXPERIMENT`, `HONEY_BUDGET_GLOBAL_USD_PER_DAY`, `HONEY_BUDGET_GLOBAL_USD_PER_MONTH`, `HONEY_BUDGET_IP_USD_PER_DAY` | `web01-ssh` | les modèles qui répondent, et leurs plafonds |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY` | `web01-ssh` | clés de ces modèles |
+| `HONEY_AI_MODELS`, `HONEY_EXPERIMENT`, `HONEY_BUDGET_GLOBAL_USD_PER_DAY`, `HONEY_BUDGET_GLOBAL_USD_PER_MONTH`, `HONEY_BUDGET_IP_USD_PER_DAY` | `web01-ssh`, `models` | les modèles qui répondent, et leurs plafonds |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY` | `models` | clés de ces modèles, à démarrer avec `--profile models` |
+| `HONEY_MODELS_SECRET` | `web01-ssh`, `models` | mot de passe entre les deux |
 | `HONEY_CAPTURE_FILES` | `web01-ssh`, `dashboard` | [fichiers envoyés par les visiteurs](captures.md) ; le tableau de bord dit quand ils sont refusés |
 | `HONEY_CAPTURE_MAX_FILE_MB`, `HONEY_CAPTURE_MAX_TOTAL_MB` | `web01-ssh` | leurs limites ; les autres gardent leur valeur par défaut |
 | `HONEY_ALERTS_DISCORD_WEBHOOK`, `HONEY_ALERTS_TELEGRAM_TOKEN`, `HONEY_ALERTS_TELEGRAM_CHAT`, `HONEY_ALERTS_ON`, `HONEY_ALERTS_LONG_MINUTES`, `HONEY_ALERTS_PER_HOUR`, `HONEY_ALERTS_LANG` | `alerts` | [messages](captures.md#alertes) sur tous les leurres, lancés avec `--profile alerts` |
-| `HONEY_AI_PRICES` | `web01-ssh`, `director`, `director-relay` | prix absents du catalogue |
+| `HONEY_AI_PRICES` | `web01-ssh`, `models`, `director`, `director-relay` | prix absents du catalogue |
 | `HONEY_DASH_USER`, `HONEY_DASH_PASSWORD_HASH`, `HONEY_DASH_LANG` | `dashboard` | accès au tableau de bord |
 | `HONEY_DIRECTOR` | `web01-ssh`, `director`, `director-relay` | [le directeur](director.md) |
 | `HONEY_DIRECTOR_MODEL`, `HONEY_DIRECTOR_SECRET`, `HONEY_DIRECTOR_USD_PER_RUN`, `HONEY_DIRECTOR_USD_PER_DAY` | `director`, `director-relay` | son modèle et ses plafonds |

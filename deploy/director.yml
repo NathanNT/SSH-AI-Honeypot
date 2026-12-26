@@ -58,7 +58,7 @@ services:
     pids_limit: 100
     mem_limit: 256m
     tmpfs: [/tmp]
-    networks: [box, outside]
+    networks: [box, messages]
     environment:
       HONEY_DIRECTOR: ${HONEY_DIRECTOR}
       HONEY_DIRECTOR_MODEL: ${HONEY_DIRECTOR_MODEL:-}
@@ -101,6 +101,5 @@ networks:
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
       com.docker.network.bridge.gateway_mode_ipv6: isolated
-  outside: {}
 
 volumes: {relay: {}}

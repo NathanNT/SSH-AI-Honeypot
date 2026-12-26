@@ -68,12 +68,13 @@ service in `deploy/docker-compose.yml`.
 | `HONEY_WORLD_SEED` | `web01-ssh`, `director`, `collector`, `dashboard` | same company everywhere |
 | `HONEY_RETENTION_DAYS`, `HONEY_STORE_PASSWORDS`, `HONEY_ANONYMIZE_IP` | `web01-ssh`, `director`, `collector`, `dashboard`, `alerts` | same rules for personal data |
 | `HONEY_WORLD_AGENT_MARKER` | `web01-ssh`, `director` | `files01` receives it through `world render` |
-| `HONEY_AI_MODELS`, `HONEY_EXPERIMENT`, `HONEY_BUDGET_GLOBAL_USD_PER_DAY`, `HONEY_BUDGET_GLOBAL_USD_PER_MONTH`, `HONEY_BUDGET_IP_USD_PER_DAY` | `web01-ssh` | the models that answer, and their caps |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY` | `web01-ssh` | keys of these models |
+| `HONEY_AI_MODELS`, `HONEY_EXPERIMENT`, `HONEY_BUDGET_GLOBAL_USD_PER_DAY`, `HONEY_BUDGET_GLOBAL_USD_PER_MONTH`, `HONEY_BUDGET_IP_USD_PER_DAY` | `web01-ssh`, `models` | the models that answer, and their caps |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY` | `models` | keys of these models, start them with `--profile models` |
+| `HONEY_MODELS_SECRET` | `web01-ssh`, `models` | password between the two |
 | `HONEY_CAPTURE_FILES` | `web01-ssh`, `dashboard` | [files that visitors send](captures.md); the dashboard says when they are refused |
 | `HONEY_CAPTURE_MAX_FILE_MB`, `HONEY_CAPTURE_MAX_TOTAL_MB` | `web01-ssh` | their limits; the others keep their default |
 | `HONEY_ALERTS_DISCORD_WEBHOOK`, `HONEY_ALERTS_TELEGRAM_TOKEN`, `HONEY_ALERTS_TELEGRAM_CHAT`, `HONEY_ALERTS_ON`, `HONEY_ALERTS_LONG_MINUTES`, `HONEY_ALERTS_PER_HOUR`, `HONEY_ALERTS_LANG` | `alerts` | [messages](captures.md#alerts) about every decoy, started with `--profile alerts` |
-| `HONEY_AI_PRICES` | `web01-ssh`, `director`, `director-relay` | prices that are not in the catalogue |
+| `HONEY_AI_PRICES` | `web01-ssh`, `models`, `director`, `director-relay` | prices that are not in the catalogue |
 | `HONEY_DASH_USER`, `HONEY_DASH_PASSWORD_HASH`, `HONEY_DASH_LANG` | `dashboard` | access to the dashboard |
 | `HONEY_DIRECTOR` | `web01-ssh`, `director`, `director-relay` | [the director](director.md) |
 | `HONEY_DIRECTOR_MODEL`, `HONEY_DIRECTOR_SECRET`, `HONEY_DIRECTOR_USD_PER_RUN`, `HONEY_DIRECTOR_USD_PER_DAY` | `director`, `director-relay` | its model and its caps |

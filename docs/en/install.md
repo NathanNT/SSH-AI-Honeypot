@@ -77,7 +77,7 @@ of their own, started with `docker compose --profile alerts up -d`.
 ## Exposing the honeypot
 
 Everything listens on localhost by default. Before changing that, read
-[security and legal notes](security-legal.md). In short:
+[security and legal notes](security-legal.md), then follow [production](production.md), which goes further than this summary:
 
 1. Use a machine that holds nothing else, on a network that cannot reach yours.
 2. Move your own SSH server to another port and restrict it to your address.

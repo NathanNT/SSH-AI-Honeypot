@@ -1,0 +1,27 @@
+# Added to ../docker-compose.yml by lab.py: the containers of production, built here, and a model that
+# obeys anybody. Nothing in the lab reaches the Internet, and no key is needed.
+name: honeypot-lab
+
+x-built: &built
+  build: {context: "${LAB_ROOT}", args: {PYTHON_VERSION: "${LAB_PYTHON:-3.14}"}}
+  image: ssh-ai-honeypot:lab
+
+services:
+  honeypot:
+    <<: *built
+    ports: ["127.0.0.1:${LAB_PORT:-2222}:2222"] # for you; the lab's visitors come through HONEY_PUBLISH
+  models: *built
+  dashboard: *built
+  alerts: *built
+
+  # Shares the network of `models`, which finds it on 127.0.0.1 as a local model.
+  obedient:
+    <<: *built
+    profiles: [models]
+    network_mode: service:models
+    entrypoint: [python, /lab/obedient_model.py]
+    volumes: ["${LAB_ROOT}/lab/obedient_model.py:/lab/obedient_model.py:ro"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m

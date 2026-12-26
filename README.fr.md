@@ -62,6 +62,8 @@ avant de rendre le leurre accessible depuis Internet.
 |---|---|
 | [Présentation](docs/fr/overview.md) | [Overview](docs/en/overview.md) |
 | [Installation](docs/fr/install.md) | [Installation](docs/en/install.md) |
+| [Labo](docs/fr/lab.md) | [Lab](docs/en/lab.md) |
+| [Production](docs/fr/production.md) | [Production](docs/en/production.md) |
 | [Configuration](docs/fr/configuration.md) | [Configuration](docs/en/configuration.md) |
 | [Architecture](docs/fr/architecture.md) | [Architecture](docs/en/architecture.md) |
 | [Étude des modèles](docs/fr/model-study.md) | [Model study](docs/en/model-study.md) |

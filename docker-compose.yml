@@ -1,4 +1,11 @@
-# Two processes that share a database. Only the honeypot ever needs to be reachable from outside.
+# The honeypot, ready to be exposed on a machine of its own. Read docs/en/production.md first.
+#
+#   honeypot   the only one that strangers reach. Holds no key and has no way out.
+#   models     the only one that knows the keys of the model providers (profile `models`).
+#   dashboard  reads the database, published on localhost only.
+#   alerts     messages to Discord or Telegram (profile `alerts`).
+#
+# deploy/firewall.sh closes what Docker leaves open. The names of the bridges below are the ones it knows.
 x-common: &common
   build: .
   image: ssh-ai-honeypot:3
@@ -6,10 +13,13 @@ x-common: &common
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
-  pids_limit: 400
+  pids_limit: 100
   mem_limit: 512m
-  tmpfs: [/tmp]
-  volumes: ["data:/data"]
+  memswap_limit: 512m
+  ulimits: {core: 0}
+  tmpfs: ["/tmp:size=32m,mode=1777,noexec,nosuid,nodev"]
+  # What the programs print holds addresses: three files of 10 MB at most, gone with the container.
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
 
 services:
   honeypot:
@@ -17,26 +27,70 @@ services:
     command: serve
     # The server, and up to 512 MB of processes for the visitors' lines (HONEY_SHELL_TOTAL_MB).
     mem_limit: 1g
+    memswap_limit: 1g
     pids_limit: 600
-    env_file: .env
+    cpus: ${HONEY_CPUS:-1.5}
+    env_file: ["${HONEY_ENV_FILE:-.env}"]
     environment:
       HONEY_HOST: 0.0.0.0 # inside the container; the line below decides who can connect
       HONEY_PORT: "2222"
       HONEY_DB_PATH: /data/honeypot.db
       HONEY_HOSTKEY_DIR: /data/hostkeys
       HONEY_QUARANTINE_DIR: /quarantine
-      # The exposed process does not need them: see the service below.
+      # The answers of a model go through the service `models`, when there is one.
+      HONEY_MODELS_URL: ${HONEY_AI_MODELS:+http://models:8792}
+      # The exposed process must not hold what it does not need.
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      GEMINI_API_KEY: ""
+      GROQ_API_KEY: ""
+      CEREBRAS_API_KEY: ""
+      FIREWORKS_API_KEY: ""
+      TOGETHER_API_KEY: ""
+      COMPAT_API_KEY: ""
+      HONEY_DIRECTOR_API_KEY: ""
+      HONEY_DASH_PASSWORD_HASH: ""
       HONEY_ALERTS_DISCORD_WEBHOOK: ""
       HONEY_ALERTS_TELEGRAM_TOKEN: ""
+    networks: [front, inside]
+    dns: [127.0.0.1] # nobody there: Docker would otherwise ask the Internet for it, which is a way out
     # What visitors sent, encoded. No other container sees it.
     volumes: ["data:/data", "quarantine:/quarantine"]
     ports:
       - "${HONEY_PUBLISH:-127.0.0.1}:${HONEY_PORT:-2222}:2222"
 
+  # Keys, spending caps and the way out to the providers: docker compose --profile models up -d
+  models:
+    <<: *common
+    profiles: [models]
+    command: models
+    environment:
+      HONEY_MODELS_HOST: 0.0.0.0
+      HONEY_MODELS_ALLOW_REMOTE: "1" # the network `inside`, closed
+      HONEY_MODELS_SECRET: ${HONEY_MODELS_SECRET:-}
+      HONEY_DB_PATH: /data/models.db
+      HONEY_AI_MODELS: ${HONEY_AI_MODELS:-}
+      HONEY_AI_PRICES: ${HONEY_AI_PRICES:-}
+      HONEY_EXPERIMENT: ${HONEY_EXPERIMENT:-}
+      HONEY_BUDGET_GLOBAL_USD_PER_DAY: ${HONEY_BUDGET_GLOBAL_USD_PER_DAY:-1}
+      HONEY_BUDGET_GLOBAL_USD_PER_MONTH: ${HONEY_BUDGET_GLOBAL_USD_PER_MONTH:-10}
+      HONEY_BUDGET_IP_USD_PER_DAY: ${HONEY_BUDGET_IP_USD_PER_DAY:-0.05}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
+      FIREWORKS_API_KEY: ${FIREWORKS_API_KEY:-}
+      TOGETHER_API_KEY: ${TOGETHER_API_KEY:-}
+      COMPAT_API_KEY: ${COMPAT_API_KEY:-}
+      COMPAT_BASE_URL: ${COMPAT_BASE_URL:-}
+    networks: [inside, out]
+    volumes: ["models:/data"]
+
   dashboard:
     <<: *common
     command: dashboard
-    # No env_file: the dashboard does not need the provider keys.
+    # No env_file: the dashboard needs none of the keys.
     environment:
       HONEY_DB_PATH: /data/honeypot.db
       HONEY_DASH_HOST: 0.0.0.0 # inside the container; published on localhost only
@@ -51,6 +105,9 @@ services:
       HONEY_ANONYMIZE_IP: ${HONEY_ANONYMIZE_IP:-0}
       HONEY_BUDGET_GLOBAL_USD_PER_DAY: ${HONEY_BUDGET_GLOBAL_USD_PER_DAY:-1}
       HONEY_BUDGET_GLOBAL_USD_PER_MONTH: ${HONEY_BUDGET_GLOBAL_USD_PER_MONTH:-10}
+    networks: [desk]
+    dns: [127.0.0.1]
+    volumes: ["data:/data"]
     ports:
       - "127.0.0.1:${HONEY_DASH_PORT:-8787}:8787"
 
@@ -72,7 +129,34 @@ services:
       HONEY_ALERTS_LONG_MINUTES: ${HONEY_ALERTS_LONG_MINUTES:-10}
       HONEY_ALERTS_PER_HOUR: ${HONEY_ALERTS_PER_HOUR:-6}
       HONEY_ALERTS_LANG: ${HONEY_ALERTS_LANG:-fr}
+    networks: [out]
+    volumes: ["data:/data"]
+
+networks:
+  # Visitors arrive here. What leaves keeps a private address, which the Internet does not answer.
+  front:
+    driver_opts:
+      com.docker.network.bridge.name: hp-front
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.enable_icc: "false"
+  desk:
+    driver_opts:
+      com.docker.network.bridge.name: hp-desk
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.enable_icc: "false"
+  # Between the honeypot and `models` only. The host itself has no address on it (Docker 28 or later).
+  inside:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.name: hp-inside
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
+  out:
+    driver_opts:
+      com.docker.network.bridge.name: hp-out
+      com.docker.network.bridge.enable_icc: "false"
 
 volumes:
   data:
   quarantine:
+  models:

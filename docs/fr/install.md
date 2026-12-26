@@ -78,7 +78,7 @@ alertes tournent dans leur propre conteneur, lancé avec `docker compose --profi
 ## Exposer le leurre
 
 Tout écoute sur localhost par défaut. Avant de changer cela, lisez les
-[notes de sécurité et de droit](security-legal.md). En bref :
+[notes de sécurité et de droit](security-legal.md), puis suivez [production](production.md), qui va plus loin que ce résumé :
 
 1. Utilisez une machine qui ne contient rien d'autre, sur un réseau qui ne peut pas joindre le vôtre.
 2. Déplacez votre propre serveur SSH sur un autre port, réservé à votre adresse.

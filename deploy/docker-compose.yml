@@ -24,7 +24,9 @@ x-ours: &ours
   security_opt: ["no-new-privileges:true"]
   pids_limit: 400
   mem_limit: 512m
-  tmpfs: [/tmp]
+  memswap_limit: 512m
+  ulimits: {core: 0}
+  tmpfs: ["/tmp:size=32m,mode=1777,noexec,nosuid,nodev"]
 
 x-forwarder: &forwarder
   <<: *ours
@@ -83,12 +85,13 @@ services:
       - ./generated/beelzebub/services:/configurations/services:ro
       - beelzebub:/logs
 
-  # web01: SSH, by this project's engine. The only decoy with a way out, for the model provider.
+  # web01: SSH, by this project's engine. No key and no way out: `models` asks the providers for it.
   web01-ssh:
     <<: *ours
     command: serve
     # The server, and up to 512 MB of processes for the visitors' lines (HONEY_SHELL_TOTAL_MB).
     mem_limit: 1g
+    memswap_limit: 1g
     pids_limit: 600
     # Listed one by one: the exposed process must not know the console's secrets.
     environment:
@@ -98,11 +101,8 @@ services:
       HONEY_BUDGET_GLOBAL_USD_PER_DAY: ${HONEY_BUDGET_GLOBAL_USD_PER_DAY:-1}
       HONEY_BUDGET_GLOBAL_USD_PER_MONTH: ${HONEY_BUDGET_GLOBAL_USD_PER_MONTH:-10}
       HONEY_BUDGET_IP_USD_PER_DAY: ${HONEY_BUDGET_IP_USD_PER_DAY:-0.05}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GROQ_API_KEY: ${GROQ_API_KEY:-}
-      CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
+      HONEY_MODELS_URL: ${HONEY_AI_MODELS:+http://models:8792}
+      HONEY_MODELS_SECRET: ${HONEY_MODELS_SECRET:-}
       HONEY_WORLD_SEED: ${HONEY_WORLD_SEED:?ssh-ai-honeypot world seed}
       HONEY_WORLD_AGENT_MARKER: ${HONEY_WORLD_AGENT_MARKER:-1}
       HONEY_RETENTION_DAYS: ${HONEY_RETENTION_DAYS:-30}
@@ -117,9 +117,34 @@ services:
       HONEY_CAPTURE_MAX_FILE_MB: ${HONEY_CAPTURE_MAX_FILE_MB:-10}
       HONEY_CAPTURE_MAX_TOTAL_MB: ${HONEY_CAPTURE_MAX_TOTAL_MB:-1024}
       HONEY_QUARANTINE_DIR: /quarantine
-    networks: [public]
+    networks: [public, inside]
+    dns: [127.0.0.1] # nobody there: Docker would otherwise ask the Internet for it, which is a way out
     ports: ["${HONEY_PUBLISH:-127.0.0.1}:${HONEY_PORT:-2222}:2222"]
     volumes: ["native:/data", "quarantine:/quarantine"]
+
+  # The only one that knows the keys of the model providers, their spending caps and the way out to them.
+  models:
+    <<: *ours
+    profiles: [models]
+    command: models
+    networks: [inside, messages]
+    environment:
+      HONEY_MODELS_HOST: 0.0.0.0
+      HONEY_MODELS_ALLOW_REMOTE: "1" # the network `inside`, closed
+      HONEY_MODELS_SECRET: ${HONEY_MODELS_SECRET:-}
+      HONEY_DB_PATH: /data/models.db
+      HONEY_AI_MODELS: ${HONEY_AI_MODELS:-}
+      HONEY_AI_PRICES: ${HONEY_AI_PRICES:-}
+      HONEY_EXPERIMENT: ${HONEY_EXPERIMENT:-}
+      HONEY_BUDGET_GLOBAL_USD_PER_DAY: ${HONEY_BUDGET_GLOBAL_USD_PER_DAY:-1}
+      HONEY_BUDGET_GLOBAL_USD_PER_MONTH: ${HONEY_BUDGET_GLOBAL_USD_PER_MONTH:-10}
+      HONEY_BUDGET_IP_USD_PER_DAY: ${HONEY_BUDGET_IP_USD_PER_DAY:-0.05}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
+    volumes: ["models:/data"]
 
   collector:
     <<: *ours
@@ -222,12 +247,30 @@ services:
     volumes: ["cowrie:/source/cowrie", "beelzebub:/source/beelzebub"]
 
 networks:
-  public: {}
-  desk: {}
-  messages: {}
+  # The names are those that firewall.sh knows. What leaves the first two keeps a private address,
+  # which the Internet does not answer.
+  public:
+    driver_opts: &closed
+      com.docker.network.bridge.name: hp-front
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.enable_icc: "false"
+  desk:
+    driver_opts:
+      <<: *closed
+      com.docker.network.bridge.name: hp-desk
+  messages:
+    driver_opts:
+      com.docker.network.bridge.name: hp-out
+      com.docker.network.bridge.enable_icc: "false"
+  inside:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.name: hp-inside
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
   console: {internal: true}
   decoys:
     internal: true
     ipam: {config: [{subnet: 172.31.250.0/24}]}
 
-volumes: {cowrie: {}, beelzebub: {}, native: {}, quarantine: {}, console: {}, cursors: {}}
+volumes: {cowrie: {}, beelzebub: {}, native: {}, quarantine: {}, models: {}, console: {}, cursors: {}}

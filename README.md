@@ -58,6 +58,8 @@ before making the honeypot reachable from the Internet.
 |---|---|
 | [Overview](docs/en/overview.md) | [Présentation](docs/fr/overview.md) |
 | [Installation](docs/en/install.md) | [Installation](docs/fr/install.md) |
+| [Lab](docs/en/lab.md) | [Labo](docs/fr/lab.md) |
+| [Production](docs/en/production.md) | [Production](docs/fr/production.md) |
 | [Configuration](docs/en/configuration.md) | [Configuration](docs/fr/configuration.md) |
 | [Architecture](docs/en/architecture.md) | [Architecture](docs/fr/architecture.md) |
 | [Model study](docs/en/model-study.md) | [Étude des modèles](docs/fr/model-study.md) |
