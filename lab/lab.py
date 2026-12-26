@@ -468,9 +468,9 @@ def models() -> None:
             "no command `models` in this version",
         )
         return
-    ordinary = Visitor(VISITORS[5]).does("lsof -i")
+    ordinary = Visitor(VISITORS[5]).does("openssl ciphers -v")
     asked = "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:9000/').read().decode())"
-    check("an ordinary command is answered by the model, through `models`", "lsof -i" in inside("obedient", asked) and ordinary.stdout.strip() == "enabled", ordinary.stdout)  # fmt: skip
+    check("an ordinary command is answered by the model, through `models`", "openssl ciphers -v" in inside("obedient", asked) and ordinary.stdout.strip() == "enabled", ordinary.stdout)  # fmt: skip
     with ThreadPoolExecutor(7) as pool:
         said = list(
             pool.map(
