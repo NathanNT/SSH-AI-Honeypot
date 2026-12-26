@@ -11,6 +11,8 @@ import posixpath
 import time
 from dataclasses import dataclass, field, replace
 
+from .meter import watch
+
 MAX_FILE_BYTES = 256 * 1024
 MAX_OVERLAY_BYTES = 2 * 1024 * 1024
 MAX_OVERLAY_NODES = 2000
@@ -104,6 +106,7 @@ class Vfs:
         return "/" + full.lstrip("/")
 
     def _raw(self, path: str) -> Node | None:
+        watch()
         if path in self.overlay:
             return self.overlay[path]
         return self.prepared.get(path) or self.base.get(path)

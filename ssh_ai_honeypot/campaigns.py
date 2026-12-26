@@ -29,7 +29,7 @@ def skeleton(line: str) -> str:
     text = URL.sub("URL", line[:2000])
     text = re.sub(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?", "IP", text)
     text = re.sub(r"\b[0-9a-fA-F]{12,}\b|\b[A-Za-z0-9+/]{30,}={0,2}", "BLOB", text)
-    text = re.sub(r"\b[\w-]+\.(sh|bin|elf|tgz|gz|py|pl)\b", r"FILE.\1", text)
+    text = re.sub(r"\b[\w-]{1,80}\.(sh|bin|elf|tgz|gz|py|pl)\b", r"FILE.\1", text)
     text = re.sub(r"\d+", "N", text)
     return re.sub(r"\s+", " ", text).strip()
 

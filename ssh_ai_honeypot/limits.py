@@ -93,6 +93,27 @@ class RateLimiter:
             return True
 
 
+class CpuShare:
+    """Processor time of the local emulation, by visitor: a reserve, refilled slowly.
+
+    All visitors share one interpreter. Somebody who uses up their reserve waits, as on a slow machine.
+    """
+
+    def __init__(self, burst: float = 6.0, rate: float = 0.15, clock: Callable[[], float] = time.time):  # fmt: skip
+        self.burst, self.rate, self.clock = burst, rate, clock
+        self.lock = threading.Lock()
+        self.reserve: Table = Table()
+
+    def spend(self, unit: str, seconds: float) -> float:
+        """Count what was used. Returns how long this visitor has to wait."""
+        now = self.clock()
+        with self.lock:
+            state = self.reserve.touch(unit, lambda: [self.burst, now])
+            left = min(self.burst, state[0] + (now - state[1]) * self.rate) - seconds
+            state[0], state[1] = left, now
+        return max(0.0, -left / self.rate)
+
+
 class BanList:
     def __init__(self, clock: Callable[[], float] = time.time):
         self.clock, self.lock = clock, threading.Lock()

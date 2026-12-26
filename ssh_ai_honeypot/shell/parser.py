@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from ..meter import Control
+
 MAX_INPUT = 64 * 1024
 MAX_DEPTH = 24
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -18,10 +20,6 @@ OPERATORS = ("&>>", "<<<", "<<-", "&&", "||", ";;", "<<", ">>", ">&", "<&", "&>"
 SINGLE = "|&;()<>"
 REDIRECTS = {"<", ">", ">>", ">&", "<&", "&>", "&>>", ">|", "<<", "<<-", "<<<", "<>"}
 RESERVED = {"if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while", "until", "{", "}", "!", "case", "esac", "function", "select", "[["}  # fmt: skip
-
-
-class Control(Exception):
-    """Exceptions the shell uses on purpose. Any other one is a defect of ours."""
 
 
 class ShellSyntaxError(Control):

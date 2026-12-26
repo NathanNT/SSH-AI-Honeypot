@@ -9,6 +9,7 @@ import re
 import secrets
 import signal
 import socket
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -22,7 +23,7 @@ from .ai.engine import Engine, Visitor
 from .config import ConfigError, Settings
 from .director.actor import Wings
 from .geo import GeoLookup
-from .limits import AuthGate, BanList, ConnectionSlots, RateLimiter, Table, ip_unit
+from .limits import AuthGate, BanList, ConnectionSlots, CpuShare, RateLimiter, Table, ip_unit
 from .persona import Persona
 from .sandbox.manager import Sandbox
 from .shell import IO, ExitShell, Incomplete, Interrupted, Shell
@@ -39,6 +40,9 @@ MAX_CHANNELS = 10
 MAX_COMMANDS = 2000
 MAX_TUNNELS = 30
 MAX_EVENTS = 500
+MAX_HISTORY = 200_000  # characters, for one visitor
+MAX_PAUSE = 20.0
+MAX_LINES = 6  # running at the same time for one visitor
 USERNAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 KEX = ("curve25519-sha256@libssh.org", "ecdh-sha2-nistp256", "ecdh-sha2-nistp384", "ecdh-sha2-nistp521", "diffie-hellman-group16-sha512", "diffie-hellman-group14-sha256")  # fmt: skip
 CIPHERS = ("aes128-ctr", "aes192-ctr", "aes256-ctr", "aes128-gcm@openssh.com", "aes256-gcm@openssh.com")  # fmt: skip
@@ -216,6 +220,8 @@ class HoneypotServer:
         self.wings = Wings(settings, self.store, self.persona) if settings.director and self.world else None  # fmt: skip
         self.rate = RateLimiter(settings.rate_max_commands, settings.rate_window)
         self.bans = BanList()
+        self.share = CpuShare()
+        self.lines = ConnectionSlots(1 << 30, MAX_LINES)
         self.slots = ConnectionSlots(settings.max_connections, settings.max_connections_per_ip)
         self.geo = GeoLookup(settings.geoip_db)
         self.states: Table = Table()
@@ -393,6 +399,7 @@ class HoneypotServer:
         )
         if self.settings.anonymize_ip:
             term.mask = (address[0].removeprefix("::ffff:"), self.store.ip(address[0]))
+        term.on_work = lambda seconds: self.pace(visitor, term, seconds)
         count = [0]
 
         def emit(kind: str, data: dict) -> None:
@@ -413,6 +420,7 @@ class HoneypotServer:
             check_cancel=term.poll,
             ask=lambda prompt: term.read_line(prompt, echo=False),
             readline=term.read_line,
+            pace=lambda seconds: self.pace(visitor, term, seconds),
             client=address[0].removeprefix("::ffff:"),
             client_port=address[1],
             started=started,
@@ -484,6 +492,12 @@ class HoneypotServer:
                 text, shell.status = "", 130
         return shell.status
 
+    def pace(self, visitor: Visitor, term: Terminal, seconds: float) -> None:
+        """A visitor who asks for too much work waits: the others share the same processor."""
+        wait = self.share.spend(ip_unit(visitor.ip), seconds)
+        if wait > 0.5:
+            term.sleep(min(wait, MAX_PAUSE))
+
     def backstage(self, action: str, *args) -> None:
         """The visitor is served whatever happens to the director."""
         try:
@@ -509,7 +523,9 @@ class HoneypotServer:
             raise Disconnected  # as a dropped connection: a message would give the game away
         if self.wings:
             self.backstage("refresh", shell.vfs, visitor.ip)
-        status = 130
+        status, unit = 130, ip_unit(visitor.ip)
+        while not self.lines.enter(unit):
+            term.sleep(0.1)
         io = IO(term.read_all, term, term.err, piped=not term.pty, tty_in=term.pty)
         try:
             status = shell.run_line(text, io)
@@ -527,11 +543,11 @@ class HoneypotServer:
             status = exc.status
             raise
         finally:
+            self.lines.leave(unit)
             if logged:
                 took, output = (time.time() - start) * 1000, term.take_captured()
                 if mode == "shell":
-                    shell.history.append(text)
-                    del shell.history[:-1000]
+                    remember(shell.history, text)
                 if visitor.source == "local":
                     shell.transcript.append((text[:500], output[:1000]))
                     del shell.transcript[:-20]
@@ -556,10 +572,19 @@ class HoneypotServer:
             self.store.add_event(sid, data["kind"], data["content"])
 
 
+def remember(history: list[str], line: str) -> None:
+    """What `history` shows. Kept for an hour for every address, hence bounded in size too."""
+    history.append(line[:2000])
+    del history[:-1000]
+    size = sum(map(len, history))
+    while size > MAX_HISTORY:
+        size -= len(history.pop(0))
+
+
 def complete(shell: Shell, text: str) -> str:
     """Tab: finish a command name or a path when there is a single candidate."""
     word = re.split(r"[\s;|&<>]", text)[-1]
-    first = re.fullmatch(r".*[;|&]\s*\S*|\S*", text) is not None
+    first = len(re.split(r"[;|&]", text)[-1].split()) == (1 if word else 0)
     try:
         if first and "/" not in word:
             if not word:
@@ -596,6 +621,7 @@ def serve(settings: Settings) -> None:
     engine = Engine(settings, persona, store, sandbox=sandbox)
     server = HoneypotServer(settings, store, engine, sandbox)
     port = server.bind()
+    sys.setswitchinterval(0.001)  # a busy visitor gives way to the others five times sooner
     print(f"SSH honeypot on {settings.host}:{port} as {persona.hostname}")
     for note in engine.notes:
         print(f"  model {note}")

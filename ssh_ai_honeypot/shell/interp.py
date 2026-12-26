@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import fnmatch
 import hashlib
 import os
 import re
@@ -13,8 +12,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from ..meter import LimitReached, Meter, Metered, active
 from ..persona import BASE_USERS, Persona
 from ..vfs import Vfs, VfsError
+from . import globs
 from . import parser as P
 
 MAX_STEPS = 3000
@@ -24,6 +25,10 @@ MAX_LOOP = 500
 MAX_VAR = 32 * 1024
 MAX_VARS = 1000
 MAX_ENV = 256 * 1024
+MAX_WORD = 128 * 1024  # as Linux: one argument cannot be longer
+MAX_ARGV = 512 * 1024
+MAX_ARGS = 16384
+MAX_ARITH = 2000
 
 
 class ExitShell(P.Control):
@@ -34,10 +39,6 @@ class ExitShell(P.Control):
 
 class Interrupted(P.Control):
     """Ctrl-C, or the visitor left."""
-
-
-class LimitReached(P.Control):
-    pass
 
 
 class LoopControl(P.Control):
@@ -62,12 +63,15 @@ def binary_content(path: str, node) -> str:
 
 
 class Buffer:
-    def __init__(self, limit: int = MAX_OUTPUT):
+    def __init__(self, limit: int = MAX_OUTPUT, meter: Meter | None = None):
         self.parts: list[str] = []
         self.size = 0
         self.limit = limit
+        self.meter = meter
 
     def write(self, text: str) -> None:
+        if self.meter:
+            self.meter.charge(len(text))
         room = self.limit - self.size
         if room > 0:
             self.parts.append(text[:room])
@@ -77,11 +81,27 @@ class Buffer:
         return "".join(self.parts)
 
 
+def replace(value: str, old: str, new: str, every: bool) -> str:
+    """${value//old/new}, cut at the size of a variable while it is being built."""
+    out, size, at = [], 0, 0
+    while size < MAX_VAR:
+        found = value.find(old, at)
+        if found < 0:
+            break
+        out += (value[at:found], new)
+        size += found - at + len(new)
+        at = found + len(old)
+        if not every:
+            break
+    out.append(value[at:])
+    return "".join(out)[:MAX_VAR]
+
+
 class FileSink:
     """Collects a redirection, then writes the file once."""
 
-    def __init__(self) -> None:
-        self.buffer = Buffer()
+    def __init__(self, meter: Meter | None = None) -> None:
+        self.buffer = Buffer(meter=meter)
 
     def write(self, text: str) -> None:
         self.buffer.write(text)
@@ -177,10 +197,13 @@ class Shell:
     status: int = 0
     steps: int = 0
     depth: int = 0
+    loops: int = 0  # around the current command, in the same process
     stack: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
     args: list[str] = field(default_factory=lambda: ["-bash"])
     line_no: int = 1
     current: str = ""  # the line being run, which `history` shows too
+    meter: Meter = field(default_factory=Meter)
+    pace: Callable[[float], None] = lambda seconds: None  # told the processor time of each line
 
     def __post_init__(self) -> None:
         if not self.env:
@@ -279,6 +302,7 @@ class Shell:
     def read(self, name: str) -> str:
         path = self.vfs.resolve(self.path(name))
         node = self.vfs.read(path, self.user)
+        self.meter.charge(min(node.length, 512 * 1024) if node.binary else len(node.content))
         dynamic = self.persona.dynamic_file(path)
         if dynamic is not None:
             return dynamic
@@ -305,8 +329,14 @@ class Shell:
         return None
 
     # --- entry points
+    def renew(self) -> None:
+        """The end of a line, or of a statement typed in a client: tell its time, start a new budget."""
+        self.steps = 0
+        self.pace(self.meter.renew())
+
     def tick(self) -> None:
         self.steps += 1
+        self.meter.charge()
         if self.steps > MAX_STEPS:
             raise LimitReached
         self.check_cancel()
@@ -314,8 +344,16 @@ class Shell:
     def run_line(self, text: str, io: IO) -> int:
         """Run one line typed by the visitor. May raise Incomplete, ExitShell or Interrupted."""
         self.steps = 0
+        before, active.meter = getattr(active, "meter", None), self.meter
+        self.meter.renew()
+        screen = io.err
+        io = IO(io.source, Metered(io.out, self.meter), Metered(io.err, self.meter), io.piped, io.tty_in)  # fmt: skip
         try:
             return self.run_text(text, io)
+        except (LimitReached, MemoryError):  # the whole line ends, not only a part of it
+            screen.write(f"{self.prefix}: fork: retry: Resource temporarily unavailable\n")
+            self.status = 254
+            return 254
         except P.ShellSyntaxError as exc:  # found late, inside a here-document or ${x:-...}
             io.err.write(f"{self.prefix}: syntax error near unexpected token `{exc.token}'\n")
         except P.Unsupported:
@@ -324,7 +362,10 @@ class Shell:
             raise
         except Exception as exc:
             self.defect("line", exc)
-            io.err.write(f"{self.prefix}: bad substitution\n")
+            screen.write(f"{self.prefix}: bad substitution\n")
+        finally:
+            active.meter = before
+            self.renew()
         self.status = 1
         return 1
 
@@ -340,10 +381,8 @@ class Shell:
             return self.status
         try:
             return self.script(script, io)
-        except (LimitReached, RecursionError, MemoryError):
-            io.err.write(f"{self.prefix}: fork: retry: Resource temporarily unavailable\n")
-            self.status = 254
-            return 254
+        except (RecursionError, MemoryError):
+            raise LimitReached from None
 
     def script(self, script: P.Script, io: IO) -> int:
         for item in script.lists:
@@ -376,7 +415,7 @@ class Shell:
                 step = IO(stdin, io.out, io.err, io.piped, tty)
                 status = self.command(command, step, len(node.commands) > 1)
             else:
-                buffer = Buffer()
+                buffer = Buffer(meter=self.meter)
                 saved = (self.cwd, dict(self.env), self.user)
                 self.command(command, IO(stdin, buffer, io.err, True, tty), True)
                 self.cwd, self.env, self.user = saved  # each stage runs in a subshell
@@ -420,7 +459,7 @@ class Shell:
                         self.vfs.write(path, "", self.user, append=True) if (
                             append or node and path.startswith("/dev/")
                         ) else self.vfs.write(path, "", self.user)
-                        opened[path] = FileSink()
+                        opened[path] = FileSink(self.meter)
                         files.append((opened[path], path, append))
                     sink = opened[path]
                     if r.op in (">&", "&>", "&>>"):
@@ -474,6 +513,13 @@ class Shell:
                     return self.script(body, io)
             self.status = 0
             return self.script(node.otherwise, io) if node.otherwise else 0
+        self.loops += 1
+        try:
+            return self.loop(node, io)
+        finally:
+            self.loops -= 1
+
+    def loop(self, node, io: IO) -> int:
         status = 0
         if isinstance(node, P.For):
             values = [v for w in node.words for v in self.expand(w)]
@@ -501,6 +547,8 @@ class Shell:
 
     def simple(self, node: P.Simple, io: IO, in_pipe: bool) -> int:
         argv = [value for word in node.words for value in self.expand(word)]
+        if len(argv) > MAX_ARGS or sum(map(len, argv)) > MAX_ARGV:
+            raise LimitReached
         assigns = {}
         for name, append, word in node.assigns:
             value = "".join(self.expand(word, split=False))[:MAX_VAR]
@@ -512,7 +560,7 @@ class Shell:
         literal = all(p.kind == "lit" for w in node.words for p in w.parts)
         simple = not tricky and literal
         # The model has no access to variables: it must see their values, and so must the cache.
-        line = node.source if literal else shlex.join(argv)
+        line = node.source if literal else ""  # then written from argv, if somebody needs it
         saved = {k: self.env.get(k) for k in assigns}
         self.assign(assigns)
         try:
@@ -531,6 +579,7 @@ class Shell:
         from .commands import BUILTINS, COMMANDS
 
         self.tick()
+        self.meter.charge(8 * len(argv))
         name = argv[0]
         if not name:
             io.err.write(f"{self.prefix}: : command not found\n")
@@ -555,7 +604,7 @@ class Shell:
             except VfsError as exc:
                 io.err.write(f"{name}: {exc.message}\n")
                 return 1
-            except (P.Control, OSError):
+            except (P.Control, OSError, RecursionError, MemoryError):
                 raise
             except Exception as exc:  # a defect in one command must not close the session
                 self.defect(name, exc)
@@ -563,7 +612,10 @@ class Shell:
                 return 1
             if result is not DELEGATE:
                 return int(result or 0)
-        return self.delegate(argv, line or " ".join(argv), io, simple)
+        if not line:
+            self.meter.charge(sum(map(len, argv)))
+            line = shlex.join(argv) if len(argv) > 1 else argv[0]
+        return self.delegate(argv, line, io, simple)
 
     def delegate(self, argv: list[str], line: str, io: IO, simple: bool) -> int:
         if self.external is None:
@@ -606,11 +658,11 @@ class Shell:
 
     def run_script(self, text: str, argv: list[str], io: IO) -> int:
         self.depth += 1
-        saved = (self.cwd, dict(self.env), self.user, self.args, self.interactive)
+        saved = (self.cwd, dict(self.env), self.user, self.args, self.interactive, self.loops)
         try:
             if self.depth > MAX_CALL_DEPTH:
                 raise LimitReached
-            self.args, self.interactive = list(argv), False
+            self.args, self.interactive, self.loops = list(argv), False, 0
             return self.run_text(text, io)
         except P.Incomplete:
             io.err.write(f"{argv[0]}: line 1: syntax error: unexpected end of file\n")
@@ -618,14 +670,15 @@ class Shell:
         except ExitShell as exc:
             return exc.status
         finally:
-            self.cwd, self.env, self.user, self.args, self.interactive = saved
+            self.cwd, self.env, self.user, self.args, self.interactive, self.loops = saved
             self.depth -= 1
 
     def capture(self, text: str) -> str:
         """$(...) and backquotes."""
         self.depth += 1
-        saved = (self.cwd, dict(self.env), self.user)
-        buffer = Buffer()
+        saved = (self.cwd, dict(self.env), self.user, self.loops)
+        self.loops = 0
+        buffer = Buffer(meter=self.meter)
         try:
             if self.depth > MAX_CALL_DEPTH:
                 raise LimitReached
@@ -635,7 +688,7 @@ class Shell:
         except ExitShell as exc:
             self.status = exc.status
         finally:
-            self.cwd, self.env, self.user = saved
+            self.cwd, self.env, self.user, self.loops = saved
             self.depth -= 1
         return buffer.value().rstrip("\n")
 
@@ -650,7 +703,7 @@ class Shell:
         if name == "#":
             return str(len(self.args) - 1)
         if name in "@*":
-            return " ".join(self.args[1:])
+            return " ".join(self.args[1 : MAX_VAR // 2])[:MAX_VAR]
         if name == "-":
             return "himBHs" if self.interactive else "hBc"
         if name.isdigit():
@@ -677,6 +730,7 @@ class Shell:
         if part.kind == "arith":
             return self.arith(part.text)
         value = self.variable(part.text)
+        self.meter.charge(len(value))
         op = part.op
         if not op:
             return value
@@ -693,17 +747,10 @@ class Shell:
         if op in (":+", "+"):
             return arg if value else ""
         if op in ("#", "##", "%", "%%"):
-            cuts = range(len(value) + 1)
-            if op in ("##", "%"):
-                cuts = reversed(cuts)
-            for cut in list(cuts)[:1024]:
-                piece = value[:cut] if op[0] == "#" else value[cut:]
-                if fnmatch.fnmatchcase(piece, arg):
-                    return value[cut:] if op[0] == "#" else value[:cut]
-            return value
+            return globs.cut(value, arg, op)
         if op in ("/", "//"):
             old, _, new = arg.partition("/")
-            return value.replace(old, new, -1 if op == "//" else 1) if old else value
+            return replace(value, old, new, op == "//") if old else value
         if op == ":":
             nums = arg.split(":")
             try:
@@ -717,14 +764,18 @@ class Shell:
 
     def expand_text(self, text: str) -> str:
         """Expansions inside a here-document or ${x:-default}: no splitting, no globbing."""
-        out, i = [], 0
-        while i < len(text):
+        if "$" not in text and "\\" not in text:
+            return text[:MAX_VAR]
+        self.meter.charge(len(text))
+        out, i, size = [], 0, 0
+        while i < len(text) and size < MAX_VAR:
             if text[i] == "\\" and text[i + 1 : i + 2] in ("$", "`", "\\"):
                 out.append(text[i + 1])
                 i += 2
             elif text[i] == "$":
                 part, i = P.parse_dollar(text, i, True)
                 out.append(part.text if part.kind == "lit" else self.part_value(part))
+                size += len(out[-1])
             else:
                 out.append(text[i])
                 i += 1
@@ -732,19 +783,32 @@ class Shell:
 
     def expand(self, word: P.Word, split: bool = True) -> list[str]:
         fields: list[tuple[str, str]] = []  # (text, glob pattern)
-        current, pattern, open_field = "", "", False
+        current: list[str] = []
+        pattern: list[str] = []
+        open_field, size = False, 0
         # Brace expansion only applies when the braces themselves are unquoted literals.
         bracey = any(p.kind == "lit" and not p.quoted and "{" in p.text for p in word.parts)
         bracey = bracey and not any("{" in p.text for p in word.parts if p.quoted)
 
         def close() -> None:
-            nonlocal current, pattern, open_field
+            nonlocal open_field, size
             if open_field:
-                fields.append((current, pattern))
-            current, pattern, open_field = "", "", False
+                self.meter.charge(size + 16)
+                fields.append(("".join(current), "".join(pattern)))
+            current.clear()
+            pattern.clear()
+            open_field, size = False, 0
 
         def escape(text: str) -> str:
-            return re.sub(r"([*?\[])", r"[\1]", text)
+            return re.sub(r"([*?\[])", r"[\1]", text) if globs.special(text) else text
+
+        def add(text: str, glob: str) -> None:
+            nonlocal size
+            size += len(text)
+            if size > MAX_WORD:
+                raise LimitReached
+            current.append(text)
+            pattern.append(glob)
 
         for index, part in enumerate(word.parts):
             if part.kind == "lit":
@@ -755,14 +819,12 @@ class Shell:
                         text = self.env.get("HOME", "/") + slash + tail
                     elif self.ids(head[1:]):
                         text = self.home_of(head[1:]) + slash + tail
-                current += text
-                pattern += escape(text) if part.quoted else text
+                add(text, escape(text) if part.quoted else text)
                 open_field = open_field or bool(text) or part.quoted
                 continue
             value = self.part_value(part)[:MAX_VAR]
             if part.quoted or not split:
-                current += value
-                pattern += escape(value)
+                add(value, escape(value))
                 open_field = open_field or part.quoted or bool(value)
                 continue
             pieces = re.split(r"[ \t\n]+", value)
@@ -770,8 +832,7 @@ class Shell:
                 if i:
                     close()
                 if piece:
-                    current += piece
-                    pattern += piece
+                    add(piece, piece)
                     open_field = True
         close()
         if not split:
@@ -780,6 +841,7 @@ class Shell:
         for text, pat in fields:
             self.tick()
             braces = self.braces(text) if bracey and text == pat else [text]
+            self.meter.charge(sum(map(len, braces)))
             for item in braces:
                 if text == pat and re.search(r"[*?\[]", item):
                     out.extend(self.glob(item) or [item])
@@ -829,17 +891,19 @@ class Shell:
                 folder = self.path(prefix or ".")
                 if not self.vfs.is_dir(folder):
                     continue
-                for name in self.vfs.listdir(folder):
-                    if name.startswith(".") and not part.startswith("."):
-                        continue
-                    if fnmatch.fnmatchcase(name, part):
-                        after.append(prefix + name + "/")
+                names = self.vfs.listdir(folder)
+                if not part.startswith("."):
+                    names = [n for n in names if not n.startswith(".")]
+                self.meter.charge(sum(map(len, names)))
+                after += [prefix + name + "/" for name in globs.select(names, part)]
             found = after
         return sorted(f.rstrip("/") or "/" for f in found)
 
     def arith(self, text: str) -> str:
         """Integer arithmetic through a whitelisted syntax tree, never eval()."""
         text = self.expand_text(text)
+        if len(text) > MAX_ARITH:
+            raise LimitReached
         step = re.fullmatch(
             r"\s*(?:(\+\+|--)\s*([A-Za-z_]\w*)|([A-Za-z_]\w*)\s*(\+\+|--))\s*", text
         )
@@ -853,7 +917,7 @@ class Shell:
             value = self.arith(f"{change[1]}{change[2]}({change[3]})" if change[2] else change[3])
             self.assign({change[1]: value})
             return value
-        text = re.sub(r"(?<!\w)[A-Za-z_]\w*", lambda m: self.variable(m[0]) or "0", text)
+        text = re.sub(r"(?<!\w)[A-Za-z_]\w*", lambda m: self.variable(m[0])[:64] or "0", text)
         text = re.sub(r"\b0([0-7]+)\b", r"0o\1", text)
         text = text.replace("&&", " and ").replace("||", " or ")
         if len(text) > 200:

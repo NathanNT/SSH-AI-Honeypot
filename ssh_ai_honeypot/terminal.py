@@ -14,6 +14,7 @@ WRITE_TIMEOUT = 10
 MAX_UPLOAD = 64 * 1024 * 1024
 MAX_PENDING = 256 * 1024
 MAX_STDIN = 1024 * 1024
+WORK_SHARE = 0.1  # seconds of editing between two reports
 
 
 class Disconnected(Control):
@@ -73,6 +74,7 @@ class Terminal:
         self.captured: list[str] = []
         self.captured_size = 0
         self.skip_lf = False
+        self.on_work = lambda seconds: None  # told the processor time that editing a line takes
         self.on_upload = lambda sha256, size: None  # bytes piped to a command, e.g. `cat > x`
         self.mask: tuple[str, str] | None = None  # (address, what to record instead)
         self.err = _ErrorStream(self)
@@ -232,9 +234,14 @@ class Terminal:
             del chars[a:b]
             redraw(a, old)
 
+        began, keys = time.thread_time(), 0
         while True:
             if not self.pending and not self._wait():
                 return None
+            keys += 1
+            if not keys & 15 and time.thread_time() - began > WORK_SHARE:
+                self.on_work(time.thread_time() - began)
+                began = time.thread_time()
             byte = self.pending.pop(0)
             if byte == 0x1B:
                 key = self._escape()

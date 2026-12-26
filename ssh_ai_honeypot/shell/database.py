@@ -6,16 +6,16 @@ in a lost connection, as an overloaded server would do.
 
 from __future__ import annotations
 
-import fnmatch
 import hashlib
 import re
 from functools import cmp_to_key
 
+from . import globs
 from .commands import cmd, neighbour, resolves
 from .interp import DELEGATE
 
 VERSION = "10.11.14-MariaDB-0+deb12u2"
-MAX_STATEMENT, MAX_STATEMENTS, MAX_SHOWN = 4000, 200, 400
+MAX_STATEMENT, MAX_STATEMENTS, MAX_SHOWN, MAX_PICKED = 4000, 200, 400, 24
 TOKEN = re.compile(r"\s*(?:('(?:[^'\\]|\\.|'')*'|\"(?:[^\"\\]|\\.|\"\")*\")|(`[^`]*`|@@[\w.]+|[A-Za-z_][\w$]*)|(-?\d+(?:\.\d+)?)|(<>|!=|<=|>=|[=<>(),.*]))")  # fmt: skip
 KNOWN_VERBS = ("select", "show", "describe", "desc", "explain", "use", "insert", "update", "delete", "drop", "create", "alter", "truncate", "grant", "revoke", "set", "replace", "load", "call", "with", "flush", "lock", "handler", "status", "exit", "quit", "help")  # fmt: skip
 
@@ -240,6 +240,8 @@ class Session:
             return ["".join(w for _k, w in wanted[0])], [[len(rows)]]
         if any(len(item) != 1 for item in wanted):
             raise LostConnection
+        if len(wanted) > MAX_PICKED:
+            raise LostConnection
         picked = [column(item[0]) for item in wanted]
         return [columns[i] for i in picked], [[r[i] for i in picked] for r in rows]
 
@@ -275,7 +277,7 @@ def matches(text, pattern: str | None) -> bool:
     if pattern is None:
         return True
     glob = pattern[:200].replace("[", "[[]").replace("*", "[*]").replace("?", "[?]")
-    return fnmatch.fnmatchcase(str(text).lower(), glob.replace("%", "*").replace("_", "?").lower())
+    return globs.matches(str(text).lower(), glob.replace("%", "*").replace("_", "?").lower())
 
 
 def order(a, b) -> int:
@@ -308,9 +310,11 @@ def show_cell(value) -> str:
     return "NULL" if value is None else str(value)
 
 
-def as_table(columns, rows) -> str:
+def as_table(columns, rows, meter=None) -> str:
     shown = [[show_cell(v) for v in r] for r in rows[:MAX_SHOWN]]
     widths = [max(len(c), *(len(r[i]) for r in shown)) if shown else len(c) for i, c in enumerate(columns)]  # fmt: skip
+    if meter:
+        meter.charge((sum(widths) + 3 * len(widths)) * (len(shown) + 4))
     rule = "+" + "+".join("-" * (w + 2) for w in widths) + "+\n"
     numeric = [bool(rows) and all(isinstance(r[i], int | float) or r[i] is None for r in rows) for i in range(len(columns))]  # fmt: skip
     head = "|" + "|".join(f" {c:<{w}} " for c, w in zip(columns, widths, strict=True)) + "|\n"
@@ -391,14 +395,14 @@ def connect(sh, io, o) -> Session | int:
     return Session(mine, user, host, sh.persona.private_ip, wanted)
 
 
-def show_result(io, result, table: bool, names: bool) -> None:
+def show_result(io, result, table: bool, names: bool, meter) -> None:
     if isinstance(result, str):
         io.out.write(result if table else "")
         return
     columns, rows = result
     if table:
         if rows:
-            io.out.write(as_table(columns, rows))
+            io.out.write(as_table(columns, rows, meter))
     elif rows:
         if names:
             io.out.write("\t".join(columns) + "\n")
@@ -423,7 +427,7 @@ def mysql(sh, argv, io):
         for statement in statements(text):
             sh.tick()
             try:
-                show_result(io, session.run(statement), table, o["names"])
+                show_result(io, session.run(statement), table, o["names"], sh.meter)
             except SqlError as exc:
                 io.err.write(str(exc).replace("): ", ") at line 1: ", 1) + "\n")
                 return 1
@@ -451,6 +455,7 @@ def interact(sh, io, session: Session) -> int:
     for _ in range(MAX_STATEMENTS):
         sh.tick()
         line = sh.readline(f"MariaDB [{session.current or '(none)'}]> " if not buffer else "    -> ")  # fmt: skip
+        sh.renew()  # each statement is a line of its own
         if line is None or not buffer and re.fullmatch(r"\s*(?:exit|quit|\\q)\s*;?\s*", line):
             break
         if line.rstrip().endswith("\\c"):
@@ -472,7 +477,7 @@ def interact(sh, io, session: Session) -> int:
                     io.out.write("ERROR 2006 (HY000): Server has gone away\nNo connection. Trying to reconnect...\nConnection id:    42\n" f"Current database: {session.current or '*** NONE ***'}\n\n")  # fmt: skip
                     lost = False
                 result = session.run(statement)
-                show_result(io, result, True, True)
+                show_result(io, result, True, True, sh.meter)
                 if isinstance(result, tuple):
                     n = len(result[1])
                     io.out.write(f"{n} row{'s' if n != 1 else ''} in set (0.001 sec)\n\n" if n else "Empty set (0.001 sec)\n\n")  # fmt: skip

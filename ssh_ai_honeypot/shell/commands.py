@@ -26,6 +26,7 @@ from ..persona import (
     stable_int,
 )
 from ..vfs import VfsError
+from . import globs
 from .interp import DELEGATE, IO, ExitShell, LoopControl
 from .parser import byte_char
 
@@ -36,6 +37,15 @@ BUILTINS: dict = {}
 def is_number(text: str) -> bool:
     """Plain digits, of a reasonable length: `str.isdigit` also accepts characters like ²."""
     return text.isascii() and text.isdigit() and len(text) < 10
+
+
+def is_address(host: str) -> bool:
+    return len(host) < 50 and re.fullmatch(r"[\d.]+|[0-9a-fA-F:]*:[0-9a-fA-F:]+", host) is not None
+
+
+def has_flag(arg: str, letter: str) -> bool:
+    """`-lc` has the flag `c`. No expression with two stars: the visitor chooses the length."""
+    return letter in arg and re.fullmatch(r"-\w+", arg) is not None
 
 
 def to_bytes(text: str) -> bytes:
@@ -76,11 +86,16 @@ def opts(argv, short, longs=()):
 def inputs(sh, names, io, tool):
     """Yield (name, text) for each operand, or stdin. Errors are printed as the tool would."""
     if not names:
-        yield "-", io.stdin or ""
+        text = io.stdin or ""
+        sh.meter.charge(len(text))
+        yield "-", text
         return
     for name in names:
+        sh.meter.charge()
         if name == "-":
-            yield name, io.stdin or ""
+            text = io.stdin or ""
+            sh.meter.charge(len(text))
+            yield name, text
             continue
         try:
             yield name, sh.read(name)
@@ -210,7 +225,7 @@ def printf(sh, argv, io):
         return 2
     fmt, _ = unescape(argv[1])
     args, out, first = argv[2:], [], True
-    spec = re.compile(r"%(%|[-+ 0#]*\d{0,4}(?:\.\d{1,4})?[sdiuxXocbfq])")
+    spec = re.compile(r"%(%|[-+ 0#]*(\d{0,4})(?:\.(\d{1,4}))?[sdiuxXocbfq])")
     while first or args:
         first, before = False, len(args)
 
@@ -219,16 +234,19 @@ def printf(sh, argv, io):
             if conv == "%":
                 return "%"
             value = args.pop(0) if args else ""
+            sh.meter.charge(int(m[2] or 0) + int(m[3] or 0) + len(value))
             flags = m[1][:-1]
             if conv in "sbqc":
                 value = unescape(value)[0] if conv == "b" else value
                 return f"%{flags}s" % (value[:1] if conv == "c" else value)
             try:
                 number = float(value or 0) if conv == "f" else int(value or "0", 0)
+                number = number if conv == "f" else max(-(2**63), min(number, 2**63 - 1))
             except ValueError:
                 number = 0
             return f"%{flags}{'d' if conv in 'iu' else conv}" % number
 
+        sh.meter.charge(len(fmt))
         out.append(spec.sub(sub, fmt))
         if len(args) == before or len(out) > 500:
             break
@@ -257,6 +275,11 @@ def false(sh, argv, io):
 
 @cmd("break", "continue", builtin=True)
 def loop_control(sh, argv, io):
+    if not sh.loops:
+        io.err.write(
+            f"{sh.prefix}: {argv[0]}: only meaningful in a `for', `while', or `until' loop\n"
+        )
+        return 0
     raise LoopControl(argv[0])
 
 
@@ -440,7 +463,7 @@ def bash(sh, argv, io):
         io.out.write("GNU bash, version 5.2.15(1)-release (x86_64-pc-linux-gnu)\n")
         return 0
     for i, arg in enumerate(args):
-        if re.fullmatch(r"-[a-z]*c[a-z]*", arg):
+        if has_flag(arg, "c"):
             if i + 1 >= len(args):
                 io.err.write(f"{argv[0]}: -c: option requires an argument\n")
                 return 2
@@ -707,7 +730,10 @@ def ls(sh, argv, io):
         columns(labels, io)
 
     def columns(labels, io, width=80):
-        for rows_n in range(1, len(labels) + 1):
+        most = max(1, (width + 2) // (min(map(len, labels)) + 2))  # columns that could fit
+        first = len(labels) if max(map(len, labels)) > width else -(-len(labels) // most)
+        for rows_n in range(max(1, first), len(labels) + 1):
+            sh.meter.charge(len(labels))
             cols = [labels[i : i + rows_n] for i in range(0, len(labels), rows_n)]
             widths = [max(map(len, c)) for c in cols]
             if sum(widths) + 2 * (len(cols) - 1) <= width or rows_n == len(labels):
@@ -781,19 +807,16 @@ def head_tail(sh, argv, io):
         if len(names) > 1 and "q" not in flags:
             io.out.write(("" if first else "\n") + f"==> {name} <==\n")
         first = False
-        data = (
-            [from_raw(bytes([b])) for b in to_bytes(text)]
-            if size
-            else text.splitlines(keepends=True)
-        )
+        data = to_bytes(text) if size else text.splitlines(keepends=True)
         raw = str(size or count)
         n = int(raw)
         if argv[0] == "head":
-            io.out.write("".join(data[:n]))
+            part = data[:n]
         elif raw.startswith("+"):
-            io.out.write("".join(data[max(0, n - 1) :]))
+            part = data[max(0, n - 1) :]
         else:
-            io.out.write("".join(data[-abs(n) :] if n else ""))
+            part = data[-abs(n) :] if n else data[:0]
+        io.out.write(from_raw(part) if size else "".join(part))
     return status
 
 
@@ -897,6 +920,7 @@ def cp(sh, argv, io):
                             stack.append(pair)
             for a, b in pairs:
                 item = sh.vfs.get(a)
+                sh.meter.charge(len(item.content))
                 if item.kind == "dir":
                     sh.vfs.mkdir(b, sh.user, True)
                     continue
@@ -1042,13 +1066,13 @@ def find(sh, argv, io):
     while args and not args[0].startswith(("-", "(", "!")):
         roots.append(args.pop(0))
     tests, i = [], 0
-    import fnmatch
 
     while i < len(args):
         key, value = args[i], args[i + 1] if i + 1 < len(args) else ""
         if key in ("-name", "-iname"):
             low = key == "-iname"
-            tests.append(lambda p, n, v=value, low=low: fnmatch.fnmatchcase(p.rsplit("/", 1)[1].lower() if low else p.rsplit("/", 1)[1], v.lower() if low else v))  # fmt: skip
+            wanted = value.lower() if low else value
+            tests.append(lambda p, n, v=wanted, low=low: globs.matches(p.rsplit("/", 1)[1].lower() if low else p.rsplit("/", 1)[1], v))  # fmt: skip
         elif key == "-type" and value in ("f", "d", "l"):
             kind = {"f": "file", "d": "dir", "l": "link"}[value]
             tests.append(lambda p, n, k=kind: n.kind == k)
@@ -1077,6 +1101,7 @@ def find(sh, argv, io):
         while stack and seen < 5000:
             label, path, node, level = stack.pop()
             seen += 1
+            sh.meter.charge(len(tests))
             if all(t(path if path != "/" else "//", node) for t in tests):
                 io.out.write(label + "\n")
             if node.kind == "dir" and level < depth:
@@ -1205,7 +1230,7 @@ def uniq(sh, argv, io):
 
     def run(text):
         rows = []
-        for line in lines_of(text):
+        for line in sh.meter.each(lines_of(text)):
             if rows and rows[-1][1] == line:
                 rows[-1][0] += 1
             else:
@@ -1234,6 +1259,13 @@ def cut(sh, argv, io):
         if not a and not b:
             return DELEGATE
         ranges.append((int(a or 1), int(b) if b else (10**9 if dash else int(a))))
+    # The tool prints in the order of the input, each part once, whatever the order of the list.
+    merged: list[list[int]] = []
+    for a, b in sorted(ranges):
+        if merged and a <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], b)
+        elif a <= b:
+            merged.append([a, b])
     delim = flags.get("d", "\t")
     if len(delim) != 1:
         io.err.write("cut: the delimiter must be a single character\n")
@@ -1241,17 +1273,22 @@ def cut(sh, argv, io):
 
     def run(text):
         out = []
-        for line in lines_of(text):
+        for line in sh.meter.each(lines_of(text)):
             if "f" in flags and delim not in line:
                 if "s" not in flags:
                     out.append(line)
                 continue
-            cells = line.split(delim) if "f" in flags else list(line)
-            keep = [c for i, c in enumerate(cells, 1) if any(a <= i <= b for a, b in ranges)]
-            out.append((delim if "f" in flags else "").join(keep))
+            if "f" in flags:
+                cells = line.split(delim)
+                out.append(delim.join(c for a, b in merged for c in cells[max(0, a - 1) : b]))
+            else:
+                out.append("".join(line[max(0, a - 1) : b] for a, b in merged))
         return joined(out)
 
     return names, run
+
+
+MAX_SET = 300
 
 
 @cmd("tr")
@@ -1262,14 +1299,16 @@ def tr(sh, argv, io):
     flags, sets = parsed
 
     def expand(text):
-        text = unescape(text)[0]
+        text = unescape(text[:MAX_SET])[0]
         for name, chars in (("lower", "a-z"), ("upper", "A-Z"), ("digit", "0-9"), ("space", " \t\n\r"), ("alnum", "a-zA-Z0-9"), ("alpha", "a-zA-Z")):  # fmt: skip
             text = text.replace(f"[:{name}:]", chars)
         return re.sub(r"(.)-(.)", lambda m: "".join(map(chr, range(ord(m[1]), min(ord(m[2]), ord(m[1]) + 300) + 1))), text, flags=re.S)  # fmt: skip
 
     text, first = io.stdin or "", expand(sets[0])
+    sh.meter.charge(len(text))
     if "d" in flags:
-        text = "".join(c for c in text if (c in first) == ("c" in flags))
+        members = set(first)
+        text = "".join(c for c in text if (c in members) == ("c" in flags))
     elif len(sets) > 1:
         second = expand(sets[1])
         if not second:
@@ -1278,7 +1317,8 @@ def tr(sh, argv, io):
         text = text.translate({ord(a): b for a, b in zip(first, second, strict=False)})
         first = second
     if "s" in flags:
-        text = re.sub(r"(.)\1+", lambda m: m[1] if m[1] in first else m[0], text, flags=re.S)
+        members = set(first)
+        text = re.sub(r"(.)\1+", lambda m: m[1] if m[1] in members else m[0], text, flags=re.S)
     io.out.write(text)
 
 
@@ -1304,6 +1344,9 @@ def wc(sh, argv, io):
     return status
 
 
+MAX_PROGRAM = 2000  # characters of a sed or awk program
+
+
 class Pattern:
     """A pattern typed by a visitor, run by RE2: its time is linear, `re` can take hours."""
 
@@ -1319,8 +1362,17 @@ class Pattern:
     def pieces(self, line: str) -> list[str]:
         return [m[0] for m in self.compiled.finditer(encodable(line[:4000])) if m[0]]
 
-    def sub(self, replacement: str, line: str, count: int) -> str:
-        return self.compiled.sub(replacement, encodable(line[:4000]), count) + line[4000:]
+    def replace(self, pieces: list, line: str, every: bool, meter) -> str:
+        """Substitution whose size is counted before it is built."""
+        head, out, last = encodable(line[:4000]), [], 0
+        for m in self.compiled.finditer(head):
+            groups = [m[p] or "" if isinstance(p, int) else p for p in pieces]
+            meter.charge(sum(map(len, groups)) + len(groups))
+            out += (head[last : m.start()], *groups)
+            last = m.end()
+            if not every:
+                break
+        return "".join(out) + head[last:] + line[4000:]
 
     def split(self, line: str) -> list[str]:
         cells, last = [], 0
@@ -1368,7 +1420,10 @@ def grep(sh, argv, io):
     if regex is None:
         return DELEGATE
     if "w" in flags:
-        regex = Pattern(rf"\b(?:{regex.source})\b", regex.ignore)
+        try:
+            regex = Pattern(rf"\b(?:{regex.source})\b", regex.ignore)
+        except re2.error:
+            return DELEGATE
     if "r" in flags or "R" in flags:
         roots, names = names or ["."], []
         for root in roots:
@@ -1385,7 +1440,8 @@ def grep(sh, argv, io):
         if text is None:
             continue
         tag = f"{name}:" if many and "h" not in flags else ""
-        found = [(n, line) for n, line in enumerate(lines_of(text), 1) if bool(regex.search(line)) != ("v" in flags)]  # fmt: skip
+        rows = enumerate(sh.meter.each(lines_of(text)), 1)
+        found = [(n, line) for n, line in rows if bool(regex.search(line)) != ("v" in flags)]
         hit = hit or bool(found)
         if "q" in flags:
             continue
@@ -1402,6 +1458,22 @@ def grep(sh, argv, io):
     return 0 if hit else 1
 
 
+def substitution(program: str) -> tuple[str, str, str] | None:
+    """s/old/new/flags, read once from left to right."""
+    if program[:1] != "s" or program[1:2] not in tuple("/|#,:@"):
+        return None
+    parts, start, i = [], 2, 2
+    while i < len(program) and len(parts) < 2:
+        if program[i] == "\\":
+            i += 1
+        elif program[i] == program[1]:
+            parts.append(program[start:i])
+            start = i + 1
+        i += 1
+    flags = program[start:]
+    return (*parts, flags) if len(parts) == 2 and set(flags) <= {"g", "I"} else None
+
+
 @cmd("sed")
 def sed(sh, argv, io):
     parsed = opts(argv, "nrEie:")
@@ -1409,16 +1481,22 @@ def sed(sh, argv, io):
         return DELEGATE
     flags, names = parsed
     program = flags.get("e") or (names.pop(0) if names else "")
-    m = re.fullmatch(r"s([/|#,:@])((?:\\.|(?!\1).)*)\1((?:\\.|(?!\1).)*)\1([gI]*)", program)
+    if len(program) > MAX_PROGRAM:
+        io.err.write(
+            f"{argv[0]}: -e expression #1, char {len(program)}: unterminated `s' command\n"
+        )
+        return 1
+    m = substitution(program)
     line_range = re.fullmatch(r"(\d+)(?:,(\d+|\$))?p", program) if "n" in flags else None
     if m and "n" not in flags:
-        regex = safe_regex(m[2], "r" in flags or "E" in flags, "I" in m[4])
+        regex = safe_regex(m[0], "r" in flags or "E" in flags, "I" in m[2])
         if regex is None:
             return DELEGATE
-        repl = re.sub(r"\\(\d)|&|\\(.)", lambda x: rf"\g<{x[1]}>" if x[1] else r"\g<0>" if x[0] == "&" else re.escape(x[2]).replace("\\/", "/"), m[3])  # fmt: skip
+        # The replacement in pieces: text, or the number of a group.
+        pieces = [int(x[1]) if x[1] else 0 if x[0] == "&" else x[2] or x[0] for x in re.finditer(r"\\(\d)|&|\\(.)|[^\\&]+", m[1], re.S)]  # fmt: skip
 
         def run(line, _n):
-            return regex.sub(repl, line, 0 if "g" in m[4] else 1)
+            return regex.replace(pieces, line, "g" in m[2], sh.meter)
     elif line_range:
         first = int(line_range[1])
         last = first if not line_range[2] else 10**9 if line_range[2] == "$" else int(line_range[2])
@@ -1433,7 +1511,7 @@ def sed(sh, argv, io):
             status = 2
             continue
         try:
-            rows = [run(line, n) for n, line in enumerate(lines_of(text), 1)]
+            rows = [run(line, n) for n, line in enumerate(sh.meter.each(lines_of(text)), 1)]
         except (re2.error, IndexError):
             return DELEGATE
         io.out.write(joined(r for r in rows if r is not None))
@@ -1447,7 +1525,10 @@ def awk(sh, argv, io):
     if parsed is None or "v" in parsed[0] or not parsed[1]:
         return DELEGATE
     flags, names = parsed
-    m = re.fullmatch(r"\s*(?:/((?:\\.|[^/])*)/|NR\s*==\s*(\d+))?\s*\{\s*print\b([^{}]*?);?\s*\}\s*", names.pop(0))  # fmt: skip
+    if len(names[0]) > MAX_PROGRAM:
+        io.err.write(f"{argv[0]}: line 1: syntax error at or near end of file\n")
+        return 2
+    m = re.fullmatch(r"\s*(?:/((?:\\.|[^/\\])*)/|NR\s*==\s*(\d+))?\s*\{\s*print\b([^{}]*?);?\s*\}\s*", names.pop(0))  # fmt: skip
     if not m:
         return DELEGATE
     token = re.compile(r'\s*(?:(\$NF|\$\d{1,3}|NF|NR)|"((?:\\.|[^"\\])*)"|(,))')
@@ -1466,7 +1547,7 @@ def awk(sh, argv, io):
     if fs == "" or fs and len(fs) > 1 and splitter is None:
         return DELEGATE
     for _name, text in inputs(sh, names, io, argv[0]):
-        for n, line in enumerate(lines_of(text or ""), 1):
+        for n, line in enumerate(sh.meter.each(lines_of(text or "")), 1):
             if regex and not regex.search(line) or m[2] and int(m[2]) != n:
                 continue
             cells = line.split() if fs in (None, " ") else splitter.split(line) if splitter else line.split(fs)  # fmt: skip
@@ -1479,13 +1560,16 @@ def awk(sh, argv, io):
                 index = len(cells) if v == "$NF" else int(v[1:])
                 return line if index == 0 else cells[index - 1] if index <= len(cells) else ""
 
-            io.out.write(("".join(value(k, v) for k, v in items) if items else line) + "\n")
+            shown = [value(k, v) for k, v in items] if items else [line]
+            sh.meter.charge(sum(map(len, shown)))
+            io.out.write("".join(shown) + "\n")
 
 
 @cmd("tee")
 def tee(sh, argv, io):
     text = io.stdin or ""
     for name in [a for a in argv[1:] if not a.startswith("-")]:
+        sh.meter.charge(len(text))
         try:
             sh.vfs.write(sh.path(name), text, sh.user, append="-a" in argv)
         except VfsError as exc:
@@ -1514,8 +1598,9 @@ def seq(sh, argv, io):
 
 @cmd("yes")
 def yes(sh, argv, io):
+    line = (" ".join(argv[1:]) or "y") + "\n"
     for _ in range(200):
-        io.out.write((" ".join(argv[1:]) or "y") + "\n")
+        io.out.write(line)
 
 
 @cmd("base64")
@@ -2091,7 +2176,7 @@ def parse_url(text):
 
 def resolves(host: str) -> bool:
     """Names that no resolver answers must fail here too (RFC 2606, RFC 6761), or it shows."""
-    if re.fullmatch(r"[\d.]+|[0-9a-fA-F:]*:[0-9a-fA-F:]+", host) or host == "localhost":
+    if is_address(host) or host == "localhost":
         return True
     return "." in host.strip(".") and not host.lower().rstrip(".").endswith(
         (".invalid", ".test", ".local", ".localhost", ".internal")
@@ -2152,7 +2237,7 @@ def own_page(sh, url) -> str | None:
 
 
 def fake_address(host):
-    if re.fullmatch(r"[\d.]+|[0-9a-fA-F:]*:[0-9a-fA-F:]+", host):
+    if is_address(host):
         return host
     first = (23, 45, 51, 80, 91, 104, 141, 151, 185, 193)[stable_int(host, 0, 9)]
     return f"{first}." + ".".join(str(stable_int(host + k, 2, 253)) for k in "abc")
@@ -2396,7 +2481,7 @@ def prepared_client(sh, argv, io, words, host, found) -> int:
         if tool in ("ssh", "scp", "sftp", "rsync"):
             io.err.write(f"ssh: connect to host {name} port {port}: Connection timed out\n")
             return 255
-        if tool not in ("nc", "ncat") or any(re.fullmatch(r"-\w*v\w*", a) for a in argv):
+        if tool not in ("nc", "ncat") or any(has_flag(a, "v") for a in argv):
             io.err.write(f"{name}.{sh.persona.domain} [{address}] {port} (?) : Connection timed out\n" if tool in ("nc", "ncat") else f"{tool}: connect: Connection timed out\n")  # fmt: skip
         return 1
     sh.sleep(0.1)
@@ -2415,7 +2500,7 @@ def prepared_client(sh, argv, io, words, host, found) -> int:
         io.err.write(f"{user}@{name}: Permission denied (publickey,password).\n")
         return 255
     if tool in ("nc", "ncat"):
-        verbose = "-v" in argv or any(re.fullmatch(r"-\w*v\w*", a) for a in argv)
+        verbose = "-v" in argv or any(has_flag(a, "v") for a in argv)
         label = (
             f"{name}.{sh.persona.domain} [{address}] {port} ({service['name'] if service else '?'})"
         )
@@ -2423,7 +2508,7 @@ def prepared_client(sh, argv, io, words, host, found) -> int:
             io.err.write(f"{label} : Connection refused\n" if verbose else "")
             return 1
         io.err.write(f"{label} open\n" if verbose else "")
-        if not any(re.fullmatch(r"-\w*z\w*", a) for a in argv) and service["banner"]:
+        if not any(has_flag(a, "z") for a in argv) and service["banner"]:
             io.out.write(service["banner"].rstrip("\n") + "\n")
         return 0
     if service is None:
