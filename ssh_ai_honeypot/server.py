@@ -489,6 +489,7 @@ class HoneypotServer:
         def emit(kind: str, data: dict) -> None:
             count[0] += 1
             if count[0] <= MAX_EVENTS:
+                data = described(kind, data, state.vfs.private)
                 self.on_event(visitor.sid, kind, data)
                 if kind == "taken":
                     self.on_taken(visitor.sid, state.vfs, data)
@@ -655,7 +656,7 @@ class HoneypotServer:
                     self.world.on_text(self.store, visitor.sid, None, text, output)
                 if shell.vfs.stage:
                     shell.vfs.stage.track(self.store, visitor.sid, text, output)
-                if self.wings:
+                if self.wings and not shell.vfs.private:
                     self.backstage("report", visitor.sid, shell.vfs, visitor.ip)
                 self.store.add_command(visitor.sid, mode, text, status, visitor.source, took, output)  # fmt: skip
                 term.recorder.flush()
@@ -682,6 +683,27 @@ class HoneypotServer:
             self.store.add_event(sid, "execute", data["path"], data["origin"])
         elif kind == "persistence":
             self.store.add_event(sid, data["kind"], data["content"])
+
+
+TOLD = ("url", "path", "username", "password", "content")  # what a visitor writes in an event
+
+
+def described(kind: str, data: dict, private: bool) -> dict:
+    """An event without the content of a file that was sent: a fingerprint stands for it.
+
+    `quoted`: said by the process of the visitor, of a line that read such a file. After that line, a
+    schedule or a password may still come from it, through a variable or another file.
+    """
+    hide = set(TOLD) if data.get("quoted") else {"content", "password"} if private else set()
+    if kind == "persistence" and data.get("kind") == "account" and not data.get("quoted"):
+        hide = set()  # a name typed in a command
+    out = {}
+    for key, value in data.items():
+        if key in hide and value:
+            digest = hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
+            value = f"SHA-256 {digest}, {len(value)} characters: not kept, may quote a file that was sent"  # fmt: skip
+        out[key] = value
+    return out
 
 
 def remember(history: list[str], line: str) -> None:

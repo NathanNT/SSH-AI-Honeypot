@@ -279,7 +279,7 @@ TEXT = {
     # files
     "files.sub": ("Ce que des visiteurs ont envoyé par scp ou sftp. Rien n'est ouvert ni lancé : le contenu reste codé sur le leurre, et n'est pas accessible d'ici.", "What visitors sent with scp or sftp. Nothing is opened or run: the content stays encoded on the decoy, and cannot be reached from here."),
     "files.none": ("Aucun fichier reçu pour l'instant.", "No file received yet."),
-    "files.off": ("La réception de fichiers est coupée (HONEY_CAPTURE_FILES).", "File reception is turned off (HONEY_CAPTURE_FILES)."),
+    "files.off": ("La réception de fichiers est coupée (HONEY_CAPTURE_FILES=0) : scp et sftp sont refusés.", "File reception is turned off (HONEY_CAPTURE_FILES=0): scp and sftp are refused."),
     "files.extract": ("Pour étudier un fichier, sur une machine isolée :", "To study a file, on an isolated machine:"),
     "files.times": ("reçu {n} fois", "received {n} times"),
     "files.taken": ("Fichiers échangés", "Files exchanged"),

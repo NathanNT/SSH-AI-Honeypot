@@ -78,7 +78,12 @@ CREATE TABLE IF NOT EXISTS ai_cache(
 CREATE TABLE IF NOT EXISTS sensors(
   name TEXT PRIMARY KEY, secret TEXT NOT NULL, created REAL NOT NULL, last_seen REAL,
   received INTEGER NOT NULL DEFAULT 0, rejected INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1);
-CREATE TABLE IF NOT EXISTS alerts_sent(key TEXT PRIMARY KEY, ts REAL NOT NULL);
+-- What deserves an alert, noted once by `key`, and when a message told it: `said` is empty while it waits.
+CREATE TABLE IF NOT EXISTS alerts(
+  key TEXT PRIMARY KEY, session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE, reason TEXT,
+  ts REAL NOT NULL, said REAL);
+CREATE INDEX IF NOT EXISTS alerts_session ON alerts(session_id);
+CREATE INDEX IF NOT EXISTS alerts_said ON alerts(said);
 CREATE TABLE IF NOT EXISTS seen_events(id TEXT PRIMARY KEY, ts REAL NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS lure_uses(
   id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

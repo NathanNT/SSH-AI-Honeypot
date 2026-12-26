@@ -199,3 +199,7 @@ def test_memory_is_bounded(sh):
         sh(f"cat > /tmp/b{i}", stdin=big)
     assert sh.shell.vfs.used <= 4 * 1024 * 1024 and len(sh.shell.vfs.overlay) <= 2000
     assert "No space left on device" in sh("cat > /tmp/zz", stdin=big)
+
+
+def test_a_zero_byte_from_printf(sh):
+    assert sh(r"printf 'a\0' | wc -c") == "2\n" and sh(r"printf 'a\0b' | wc -c") == "3\n"

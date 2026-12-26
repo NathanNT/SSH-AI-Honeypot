@@ -148,6 +148,7 @@ services:
       HONEY_DASH_USER: ${HONEY_DASH_USER:-admin}
       HONEY_DASH_PASSWORD_HASH: ${HONEY_DASH_PASSWORD_HASH:?ssh-ai-honeypot hash-password}
       HONEY_DASH_LANG: ${HONEY_DASH_LANG:-fr}
+      HONEY_CAPTURE_FILES: ${HONEY_CAPTURE_FILES:-1} # to say so when they are off
     ports: ["127.0.0.1:${HONEY_DASH_PORT:-8787}:8787"]
     volumes: ["console:/data"]
 

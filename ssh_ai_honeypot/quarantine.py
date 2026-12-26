@@ -33,13 +33,8 @@ PIECE = 256 * 1024
 SUFFIX = ".quarantine"
 OWNER = ".owner"  # names the database whose sessions refer to the files of the folder
 SEALED = re.compile(r"[0-9a-f]{64}\.quarantine")
-PRINTS = (
-    "md5",
-    "sha1",
-    "sha224",
-    "sha256",
-    "sha512",
-)  # what the visitor can ask the fake shell for
+# What the visitor can ask the invented shell for.
+PRINTS = ("md5", "sha1", "sha224", "sha256", "sha512")
 MAX_OPEN = 64  # transfers at the same moment, all visitors
 MAX_OPEN_CHANNEL = 8  # and on one channel
 MAX_REFUSALS = 20  # refusals noted for one session: past them, only the first ones tell something

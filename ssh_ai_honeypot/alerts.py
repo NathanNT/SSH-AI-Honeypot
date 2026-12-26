@@ -32,7 +32,7 @@ GATHER = 20  # seconds during which what a visit does goes into the same message
 ENOUGH = 4  # commands before saying who it may be
 BUSY = 40  # commands that make a visit active, however short
 PER_MESSAGE = 5  # visits described in one message
-WAITING = 50  # visits waiting for their message; past it, they are only counted
+WAITING = 50  # messages that a silent service has not taken yet; past it, the oldest go
 TRIES = 5  # for one message
 TIMEOUT = 5.0  # seconds for the service to answer
 LONGEST = 900  # seconds that we accept to wait when a service asks for it
@@ -74,7 +74,6 @@ class Visit:
     sid: str
     ip: str
     sensor: str
-    first: float
     reasons: list[str] = field(default_factory=list)
     files: list[dict] = field(default_factory=list)
 
@@ -175,47 +174,44 @@ def make_client() -> httpx.Client:
 
 
 class Watcher:
-    """Looks at the database, decides, writes, sends. Remembers in the database what was said."""
+    """Looks at the database, decides, writes, sends. What waits and what was said stay in the database."""
 
     def __init__(self, settings: Settings, store: Store, targets: list[Channel], clock: Callable[[], float] = time.time):  # fmt: skip
         self.settings, self.store, self.targets, self.clock = settings, store, targets, clock
         self.words = WORDS[settings.alerts_lang]
         self.wanted = words(settings.alerts_on)
-        self.since = (
-            clock() - 600
-        )  # a restart catches up a little, a first start does not tell the past
-        self.waiting: dict[str, Visit] = {}
-        self.uncounted = 0  # visits past the queue
+        # A restart goes on from the last look; a first start does not tell the past.
+        self.looked = float(store.meta("alerts") or clock() - 600)
         self.known: set[str] = set()  # spares the database a question
         self.judged: dict[str, tuple[int, str]] = {}  # session -> (commands, who), read once
-        self.outbox: list[
-            tuple[Channel, list, int, float]
-        ] = []  # target, message, tries, not before
+        # (target, message, tries, not before): in memory, for a message is sent once at most.
+        self.outbox: list[tuple[Channel, list, int, float]] = []
         self.stop = threading.Event()
         self.said = ""
 
     # --- what to tell
-    def claim(self, key: str) -> bool:
-        """False if this was told already, even before a restart or by another process."""
-        return bool(self.store.write("INSERT OR IGNORE INTO alerts_sent VALUES(?,?)", (key, self.clock())))  # fmt: skip
-
     def look(self) -> None:
-        """What is new since the last look. Each reason is told once per visit, each file once."""
+        """What is new since the last look: each file, and once per visit for the other reasons."""
         now = self.clock()
-        since = max(self.since, now - WINDOW)
+        since = max(self.looked - 60, now - WINDOW)
         if "file" in self.wanted:
-            for f in self.store.rows("SELECT * FROM files f WHERE way='in' AND state!='interrupted' AND ts>? AND NOT EXISTS(SELECT 1 FROM alerts_sent a WHERE a.key='file:'||f.id||':'||f.session_id) ORDER BY id LIMIT 500", (since,)):  # fmt: skip
-                self.add(f["session_id"], "file", f"file:{f['id']}:{f['session_id']}", f)
+            for f in self.store.rows("SELECT f.id, f.session_id FROM files f JOIN sessions s ON s.id=f.session_id WHERE s.demo=0 AND way='in' AND state!='interrupted' AND ts>? AND NOT EXISTS(SELECT 1 FROM alerts a WHERE a.key='file:'||f.id||':'||f.session_id) ORDER BY f.id LIMIT 500", (since,)):  # fmt: skip
+                self.add(f["session_id"], "file", f"file:{f['id']}:{f['session_id']}")
         if "lure" in self.wanted:
-            for u in self.store.rows("SELECT DISTINCT session_id FROM lure_uses WHERE action!='seen' AND ts>? AND lure NOT LIKE 'scene:%' AND lure!='agent-marker' LIMIT 500", (since,)):  # fmt: skip
+            for u in self.store.rows("SELECT DISTINCT session_id FROM lure_uses u JOIN sessions s ON s.id=u.session_id WHERE s.demo=0 AND action!='seen' AND ts>? AND lure NOT LIKE 'scene:%' AND lure!='agent-marker' LIMIT 500", (since,)):  # fmt: skip
                 self.add(u["session_id"], "lure", f"lure:{u['session_id']}")
         if {"person", "long"} & set(self.wanted):
             self.visits(now, since)
+        if now - self.looked > 30:
+            self.looked = now
+            self.store.set_meta("alerts", str(now))
 
     def visits(self, now: float, since: float) -> None:
+        """Those who came in, even if they typed nothing: somebody may only look at files, or wait."""
         rows = self.store.rows(
-            "SELECT s.id, s.started, s.ended, COUNT(c.id) AS n FROM sessions s JOIN commands c ON c.session_id=s.id "
-            "WHERE s.demo=0 AND (s.ended IS NULL OR s.ended>?) AND s.started>? GROUP BY s.id ORDER BY s.started DESC LIMIT 300",
+            "SELECT s.id, s.started, s.ended, (SELECT COUNT(*) FROM commands c WHERE c.session_id=s.id) AS n FROM sessions s "
+            "WHERE s.demo=0 AND (s.ended IS NULL OR s.ended>?) AND s.started>? AND (EXISTS(SELECT 1 FROM commands c WHERE c.session_id=s.id) "
+            "OR EXISTS(SELECT 1 FROM auth a WHERE a.session_id=s.id AND a.accepted=1)) ORDER BY s.started DESC LIMIT 300",
             (since, now - 86400),
         )
         for s in rows:
@@ -231,41 +227,29 @@ class Watcher:
         if len(self.judged) > 2000:
             self.judged.clear()
 
-    def add(self, sid: str, reason: str, key: str, file: dict | None = None) -> None:
+    def add(self, sid: str, reason: str, key: str) -> None:
+        """Waits for its message from now on, whatever happens to this process."""
         if key in self.known:
             return
-        self.known.add(key)
         if len(self.known) > 20000:
             self.known.clear()
-        if not self.claim(key):
-            return
-        visit = self.waiting.get(sid)
-        if visit is None:
-            s = self.store.one("SELECT ip, sensor, demo FROM sessions WHERE id=?", (sid,))
-            if s is None or s["demo"]:  # invented visitors wake nobody up
-                return
-            if len(self.waiting) >= WAITING:
-                self.uncounted += 1
-                return
-            visit = self.waiting[sid] = Visit(sid, s["ip"], s["sensor"], self.clock())
-        if reason not in visit.reasons:
-            visit.reasons.append(reason)
-        if file and len(visit.files) < 200:
-            visit.files.append(file)
+        self.known.add(key)
+        self.store.write("INSERT OR IGNORE INTO alerts VALUES(?,?,?,?,NULL)", (key, sid, reason, self.clock()))  # fmt: skip
 
     # --- how to tell it
     def left(self) -> int:
         """Messages that this hour still allows, counted in the database: a restart changes nothing."""
-        used = self.store.one("SELECT COUNT(*) AS n FROM alerts_sent WHERE key LIKE 'message:%' AND ts>?", (self.clock() - 3600,))["n"]  # fmt: skip
+        used = self.store.one("SELECT COUNT(*) AS n FROM alerts WHERE session_id IS NULL AND said>?", (self.clock() - 3600,))["n"]  # fmt: skip
         return self.settings.alerts_per_hour - used
 
-    def due(self) -> list[Visit]:
-        """The visits to tell now: gathered long enough, best first, if the hour allows a message."""
-        now = self.clock()
-        ready = [v for v in self.waiting.values() if now - v.first >= GATHER]
-        if not ready or self.left() <= 0:
-            return []
-        return sorted(ready, key=lambda v: (-len(v.reasons), v.first))
+    def visit(self, sid: str) -> Visit:
+        s = self.store.one("SELECT ip, sensor FROM sessions WHERE id=?", (sid,))
+        told = self.store.rows("SELECT key, reason FROM alerts WHERE session_id=? AND said IS NULL ORDER BY ts", (sid,))  # fmt: skip
+        reasons = list(dict.fromkeys(a["reason"] for a in told))
+        wanted = [int(a["key"].split(":")[1]) for a in told if a["reason"] == "file"]
+        files = [f for n in wanted if (f := self.store.one("SELECT name,size,sha256,state FROM files WHERE id=?", (n,)))]  # fmt: skip
+        # The setting of this process counts too: the addresses may have been stored whole.
+        return Visit(sid, self.store.ip(s["ip"]), s["sensor"], reasons, files)
 
     def message(self, visits: list[Visit], more: int) -> list[tuple[str, bool]]:
         w, count = self.words, len(visits) + more
@@ -293,20 +277,24 @@ class Watcher:
         return out
 
     def write(self) -> bool:
-        """One message for everything that waits. True if there was one."""
-        ready = self.due()
-        if not ready:
-            return False
-        shown, more = ready[:PER_MESSAGE], len(ready[PER_MESSAGE:]) + self.uncounted
-        text = self.message(shown, more)
-        while len("".join(x for x, _ in text)) > MAX_TEXT and len(shown) > 1:
-            shown, more = shown[:-1], more + 1
-            text = self.message(shown, more)
+        """One message for every visit that waited long enough, best first, if the hour allows it.
+
+        Written and marked as told in one step: another process, or this one after a restart, has nothing
+        left to tell twice.
+        """
         now = self.clock()
-        self.claim(f"message:{now:.6f}")
-        for v in ready:
-            del self.waiting[v.sid]
-        self.uncounted = 0
+        with self.store.exclusive():
+            waiting = self.store.rows("SELECT session_id FROM alerts WHERE said IS NULL GROUP BY session_id HAVING MIN(ts)<=? ORDER BY COUNT(DISTINCT reason) DESC, MIN(ts)", (now - GATHER,))  # fmt: skip
+            if not waiting or self.left() <= 0:
+                return False
+            shown = [self.visit(w["session_id"]) for w in waiting[:PER_MESSAGE]]
+            text = self.message(shown, len(waiting) - len(shown))
+            while len("".join(x for x, _ in text)) > MAX_TEXT and len(shown) > 1:
+                shown.pop()
+                text = self.message(shown, len(waiting) - len(shown))
+            db = self.store.db
+            db.executemany("UPDATE alerts SET said=? WHERE session_id=? AND said IS NULL", [(now, w["session_id"]) for w in waiting])  # fmt: skip
+            db.execute("INSERT INTO alerts VALUES(?,NULL,'message',?,?)", (f"message:{now:.6f}", now, now))  # fmt: skip
         self.post(text)
         return True
 
@@ -355,7 +343,7 @@ class Watcher:
                 self.turn()
                 if self.clock() - purged > 3600:
                     purged = self.clock()
-                    self.store.write("DELETE FROM alerts_sent WHERE ts<?", (purged - 2 * 86400,))
+                    self.store.write("DELETE FROM alerts WHERE said<?", (purged - 2 * 86400,))
             except Exception as exc:  # a locked database, an odd row: the next look may do better
                 self.say(f"{type(exc).__name__}, next look in a moment")
 

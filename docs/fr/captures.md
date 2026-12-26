@@ -27,7 +27,13 @@ C'est la seule chose nouvelle qu'il fait : aucun analyseur n'y a été ajouté.
 - **Peu de droits.** Le dossier est réservé au compte du serveur, les fichiers sont en lecture seule sous Linux et jamais
   exécutables. Le dossier dit à git de l'ignorer.
 - **Tout ou rien.** Un envoi qui s'arrête ne laisse rien sur le disque. Un plantage laisse un fichier `.part` illisible,
-  effacé au démarrage suivant ou en quelques minutes.
+  effacé en quelques minutes.
+- **Un fichier renvoyé est un nouveau fichier.** Réécrit, continué par `reput` ou coupé : ce qui est gardé est le fichier
+  tel qu'il finit, avec sa propre empreinte. Ce qui reste de l'ancien contenu est recopié dans le serveur, et compte comme
+  envoyé de nouveau.
+- **Un dossier, une base.** `.owner` nomme la base à laquelle appartiennent les fichiers. Avec une autre, le serveur refuse
+  de démarrer et `purge` s'arrête, sans rien effacer. Une base remise depuis une sauvegarde garde ses fichiers : ceux
+  qu'elle ne connaît pas restent jusqu'à ce que leur âge dépasse `HONEY_RETENTION_DAYS`.
 - **La même fin que la session.** Effacer une session, une adresse, ou dépasser `HONEY_RETENTION_DAYS` efface ses
   fichiers, sauf si une autre session a apporté le même contenu. Le serveur le fait en moins d'une minute ; `purge` et
   `forget` le font tout de suite.
@@ -52,6 +58,10 @@ ou à l'agent du directeur pour ce visiteur : seule l'émulation locale répond,
 (`HONEY_STATE_TTL_SEC`). Les empreintes, les tailles et les noms ne comptent pas comme du contenu. La sortie montrée au
 visiteur reste enregistrée, et transmise à la console, comme n'importe quel écran.
 
+Les événements ne citent jamais un tel fichier : quand une ligne en lit un, ce qu'elle dit, comme une tâche donnée à
+`crontab`, un mot de passe donné à `chpasswd` ou une adresse donnée à `wget`, est remplacé par une empreinte. Pour le reste
+de la visite, les tâches et les mots de passe aussi, car ils pourraient venir du fichier par une variable.
+
 ### Étudier un fichier
 
 ```bash
@@ -59,8 +69,17 @@ ssh-ai-honeypot files list
 ssh-ai-honeypot files extract <SHA-256> --to echantillon.bin
 ```
 
-`extract` écrit le vrai contenu, après un avertissement et une question. Faites-le seulement sur une machine isolée. Le
-tableau de bord ne propose jamais le contenu. Pour savoir si un fichier est déjà connu, cherchez son empreinte : envoyer le
+`extract` écrit le vrai contenu, après un avertissement et une question. Faites-le seulement sur une machine isolée :
+portez-y le fichier scellé, pas le vrai. Il n'y faut ni la base, ni le reste du dossier.
+
+```bash
+cp data/quarantine/<SHA-256>.quarantine /media/usb/                         # avec Python
+docker compose cp honeypot:/quarantine/<SHA-256>.quarantine .               # avec Docker
+ssh-ai-honeypot files extract <SHA-256>.quarantine --to echantillon.bin     # sur la machine isolée
+```
+
+N'extrayez pas dans le conteneur : son système est en lecture seule, et ce qui est écrit dans `/tmp` ne peut pas en être
+copié. Le tableau de bord ne propose jamais le contenu. Pour savoir si un fichier est déjà connu, cherchez son empreinte : envoyer le
 fichier lui-même à un service en ligne peut prévenir son auteur, et partager les données de quelqu'un.
 
 ## Alertes
@@ -78,11 +97,12 @@ ssh-ai-honeypot alerts run    # à laisser tourner
 | `file` | un visiteur a envoyé un fichier, ou s'en est vu refuser un |
 | `person` | le visiteur est probablement une vraie personne, voir [attaquants](attackers.md) |
 | `lure` | un compte piège a été utilisé |
-| `long` | une visite dure, ou compte 40 commandes ou plus |
+| `long` | une visite dure `HONEY_ALERTS_LONG_MINUTES`, même sans commande, ou compte 40 commandes |
 
-Rien n'est envoyé pour un essai de mot de passe. Chaque raison est dite une fois par visite. Ce qui se passe en 20 secondes
+Rien n'est envoyé pour un essai de mot de passe. Chaque fichier est annoncé une fois, et chaque autre raison une fois par
+visite : quelqu'un qui envoie des fichiers pendant une heure peut faire l'objet de plusieurs messages. Ce qui se passe en 20 secondes
 va dans un seul message, avec cinq visites au plus et « et N autres visites » pour le reste. `HONEY_ALERTS_PER_HOUR` plafonne
-les messages, même après un redémarrage ; ce qui attend va dans le suivant.
+les messages ; ce qui attend va dans le suivant. Un redémarrage ne perd rien de ce qui attend, et ne répète rien.
 
 **Discord.** Paramètres du serveur, Intégrations, Webhooks : créez-en un et mettez son adresse dans
 `HONEY_ALERTS_DISCORD_WEBHOOK`.
@@ -98,12 +118,14 @@ empreintes, nettoyés, coupés, placés dans un extrait de code, pour qu'ils n'a
 n'ouvrent rien. Un message ne contient aucun mot de passe. Il contient l'adresse du visiteur, tronquée si
 `HONEY_ANONYMIZE_IP=1` : Discord et Telegram reçoivent alors des données personnelles.
 
-Si un service est lent, saturé ou absent, le processus attend comme on le lui demande, essaie cinq fois, puis abandonne le
-message. Les visites n'en souffrent pas.
+Si un service est lent, saturé ou absent, le processus attend comme le service le demande, 15 minutes au plus, essaie cinq
+fois, puis abandonne le message. Un message déjà écrit est perdu si le processus s'arrête avant son départ. Les visites n'en
+souffrent pas.
 
 ## Non vérifié
 
-- Cette partie a des tests automatiques, mais aucune relecture indépendante pour l'instant.
+- Une relecture automatisée indépendante a porté sur l'exactitude, la vie privée et la perte de données, et ses constats sont
+  corrigés. La résistance aux attaques n'en faisait pas partie.
 - Aucun message n'a été envoyé aux vrais Discord ou Telegram : les tests utilisent un serveur local qui joue leur rôle.
 - Aucun vrai programme malveillant n'a été reçu : tous les fichiers des tests sont inoffensifs, et fabriqués par eux.
 - Les conteneurs n'ont pas été lancés avec le nouveau volume et le service `alerts`.

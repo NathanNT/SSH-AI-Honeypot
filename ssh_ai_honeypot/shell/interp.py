@@ -237,6 +237,7 @@ class Shell:
     current: str = ""  # the line being run, which `history` shows too
     meter: Meter = field(default_factory=Meter)
     raw: object | None = None  # the bytes of the channel, for a file transfer: see transfer.py
+    channel: IO | None = None  # the streams of this line, when they are the channel itself
     touched: bool = False  # this line read a file that the visitor had sent
     # Told when it does: from then on, nothing of the session goes to a model.
     private: Callable[[], None] = lambda: None
@@ -382,7 +383,7 @@ class Shell:
     def disclose(self, node) -> str:
         """The content of a file, about to be used or shown. Every command that reads one comes here."""
         if node.sent and not self.touched:
-            self.touched = True
+            self.touched = self.vfs.mixing = True
             self.private()
         return node.content
 
@@ -415,11 +416,12 @@ class Shell:
 
     def run_line(self, text: str, io: IO) -> int:
         """Run one line typed by the visitor. May raise Incomplete, ExitShell or Interrupted."""
-        self.steps, self.touched = 0, False
+        self.steps, self.touched, self.vfs.mixing = 0, False, False
         before, active.meter = getattr(active, "meter", None), self.meter
         self.meter.renew()
         screen = io.err
         io = IO(io.source, Metered(io.out, self.meter), Metered(io.err, self.meter), io.piped, io.tty_in)  # fmt: skip
+        self.channel = None if io.tty_in else io
         try:
             status = self.run_text(text, io)
             if self.halted:  # rebooted from a subshell

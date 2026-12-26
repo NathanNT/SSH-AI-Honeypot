@@ -11,6 +11,7 @@ from __future__ import annotations
 import posixpath
 import re
 import struct
+from contextlib import contextmanager
 
 from ..meter import LimitReached
 from ..vfs import MAX_FILE_BYTES, SENT, Node, VfsError
@@ -28,6 +29,34 @@ NEVER = 2**64
 
 def text_of(data: bytes) -> str:
     return data.decode("utf-8", "surrogateescape")
+
+
+class Piped:
+    """`echo x | scp -t y`: the command talks to its pipe, not to the visitor's keyboard."""
+
+    def __init__(self, raw, io):
+        self.io, self.over = io, False
+        self.begin, self.chunk, self.resize = raw.begin, raw.chunk, raw.resize
+        self.graft, self.finish, self.drop = raw.graft, raw.finish, raw.drop
+
+    def read(self) -> bytes:
+        data, self.over = b"" if self.over else to_bytes(self.io.stdin or ""), True
+        return data
+
+    def write(self, data: bytes) -> None:
+        self.io.out.write(text_of(data))
+
+
+@contextmanager
+def connected(sh, io):
+    """Reads the channel itself, or the pipe that the command was put in."""
+    channel, raw = sh.channel, sh.raw
+    direct = channel is not None and io.source is channel.source and io.out is channel.out
+    sh.raw = raw if direct else Piped(raw, io)
+    try:
+        yield
+    finally:
+        sh.raw = raw
 
 
 class Stream:
@@ -703,7 +732,8 @@ def name_of(sh, number: int, file: str) -> str:
 def sftp_server(sh, argv, io):
     if sh.raw is None or io.tty_in:
         return 1 if sh.raw is None else 0
-    return Sftp(sh).serve()
+    with connected(sh, io):
+        return Sftp(sh).serve()
 
 
 # ------------------------------------------------------------------------------- scp
@@ -918,8 +948,9 @@ def scp(sh, argv, io):
     if sh.raw is None or io.tty_in or not names:
         io.err.write("scp: ambiguous target\n" if not names else f"scp: {names[0][:200]}: Permission denied\n")  # fmt: skip
         return 1
-    side = Scp(sh, flags)
-    return side.receive(names[-1]) if "t" in flags else side.send(names)
+    with connected(sh, io):
+        side = Scp(sh, flags)
+        return side.receive(names[-1]) if "t" in flags else side.send(names)
 
 
 assert COMMANDS["scp"] is scp  # registered after the client, which it falls back on

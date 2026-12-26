@@ -186,7 +186,86 @@ def test_a_flood_becomes_a_few_messages(watching, store, service):
     assert len(service.got) == 2  # the cap survives a restart
     watcher.clock.now += 3600
     watcher.turn()
-    assert len(service.got) == 3 and "9 visites à regarder" in service.got[2][1]["content"]
+    assert len(service.got) == 3 and "10 visites à regarder" in service.got[2][1]["content"]
+
+
+def test_visits_are_counted_and_not_their_files(watching, store, service):
+    watcher = watching()
+    for n in range(60):
+        visit(store, f"s{n}", f"192.0.2.{n}")
+        for k in range(3):
+            store.add_file(f"s{n}", "in", "sftp", f"/tmp/{k}", 1, "ab" * 32, "kept")
+    later(watcher)
+    said = service.got[0][1]["content"]
+    assert "60 visites à regarder" in said and "et 55 autres visites" in said
+
+
+def test_a_restart_loses_nothing_and_repeats_nothing(watching, store, service):
+    """Stopped while visits are gathered, then while the hour allows no message any more."""
+
+    def again(old):
+        return Watcher(old.settings, store, old.targets, old.clock)
+
+    watcher = watching(alerts_per_hour=1)
+    visit(store, "first")
+    store.add_file("first", "in", "sftp", "/x", 1, "ab" * 32, "kept")
+    watcher.turn()
+    assert not service.got
+    watcher = again(watcher)  # within the 20 seconds
+    watcher.clock.now += alerts.GATHER + 1
+    watcher.turn()
+    assert len(service.got) == 1 and "`first`" in service.got[0][1]["content"]
+    for sid in ("second", "third"):
+        visit(store, sid, started=watcher.clock())
+        store.add_file(sid, "in", "sftp", "/x", 1, "ab" * 32, "kept", ts=watcher.clock())
+        later(watcher)
+        watcher = again(watcher)  # the cap is reached
+    watcher.clock.now += 3000
+    watcher = again(watcher)
+    watcher.turn()
+    assert len(service.got) == 1
+    watcher.clock.now += 700
+    watcher.turn()
+    assert len(service.got) == 2
+    said = service.got[1][1]["content"]
+    assert "2 visites à regarder" in said and "`second`" in said and "`third`" in said
+    watcher.clock.now += 3700
+    again(watcher).turn()
+    assert len(service.got) == 2
+
+
+def test_two_processes_tell_it_once(watching, store, service):
+    first, second = watching(), watching()
+    visit(store)
+    store.add_file("s1", "in", "sftp", "/x", 1, "ab" * 32, "kept")
+    for watcher in (first, second):
+        watcher.look()
+    for watcher in (first, second):
+        watcher.clock.now += alerts.GATHER + 1
+        watcher.turn()
+    assert len(service.got) == 1
+
+
+def test_an_erased_visit_is_not_told(watching, store, service):
+    watcher = watching()
+    visit(store)
+    store.add_file("s1", "in", "sftp", "/x", 1, "ab" * 32, "kept")
+    watcher.turn()
+    store.delete_session("s1")
+    later(watcher)
+    assert not service.got
+
+
+def test_somebody_who_stays_without_a_command(watching, store, service):
+    watcher = watching()
+    now = time.time()
+    visit(store, "silent", started=now - 900)
+    store.add_auth("silent", "password", "root", "x", None, True)
+    visit(store, "outside", started=now - 900)
+    store.add_auth("outside", "password", "root", "x", None, False)
+    later(watcher)
+    said = service.got[0][1]["content"]
+    assert "`silent`" in said and "visite longue" in said and "outside" not in said
 
 
 def test_many_files_of_one_visit_are_one_message(watching, store, service):
@@ -211,7 +290,7 @@ def test_hostile_text_stays_text(watching, store, service, target):
         visit(store, f"s{n}", sensor="@everyone.example")
         store.add_file(f"s{n}", "in", "sftp", name, 1, "ab" * 32, "kept")
         watcher.look()
-        body = watcher.targets[0].request(watcher.message([watcher.waiting.pop(f"s{n}")], 0))[1]
+        body = watcher.targets[0].request(watcher.message([watcher.visit(f"s{n}")], 0))[1]
         said = body.get("content") or body.get("text")
         assert len(said) < 2000 and "@" not in said and "\u202e" not in said and "\x1b" not in said
         assert "https://" not in said and "evil.example" not in said and "evil.sh" not in said
@@ -246,6 +325,23 @@ def test_the_address_follows_the_setting(settings, tmp_path, service):
     assert "`198.51.100.0`" in service.got[0][1]["content"] and "77" not in service.got[0][1]["content"]  # fmt: skip
     client.close()
     store.close()
+
+
+def test_the_address_is_cut_even_if_it_was_stored_whole(settings, store, service):
+    """The setting was turned on afterwards, or for the alerts only."""
+    from ssh_ai_honeypot.store import Store
+
+    visit(store, ip="198.51.100.77")
+    visit(store, "s2", ip="2001:db8:1:2::77")
+    for sid in ("s1", "s2"):
+        store.add_file(sid, "in", "sftp", "/x", 1, "ab" * 32, "kept")
+    chosen = replace(settings, anonymize_ip=True)
+    mine, client = Store(chosen), alerts.make_client()
+    later(Watcher(chosen, mine, [Discord(client, WEBHOOK, service.url)], Clock()))
+    said = service.got[0][1]["content"]
+    assert "`198.51.100.0`" in said and "`2001:db8:1::`" in said and "77" not in said
+    client.close()
+    mine.close()
 
 
 # --- a service that is slow, full, wrong or gone

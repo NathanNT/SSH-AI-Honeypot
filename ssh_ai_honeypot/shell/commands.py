@@ -205,9 +205,9 @@ def unescape(text, octal_zero=True):
             out.append(text[i])
             i += 1
             continue
-        m = re.compile(r"\\x([0-9a-fA-F]{1,2})|\\0([0-7]{1,3})|\\([0-7]{3})").match(text, i)
+        m = re.compile(r"\\x([0-9a-fA-F]{1,2})|\\0([0-7]{0,3})|\\([0-7]{3})").match(text, i)
         if m:
-            out.append(byte_char(int(m[1], 16) if m[1] else int(m[2] or m[3], 8)))
+            out.append(byte_char(int(m[1], 16) if m[1] else int(m[2] or m[3] or "0", 8)))
             i = m.end()
         elif text[i + 1] == "c":
             return "".join(out), True

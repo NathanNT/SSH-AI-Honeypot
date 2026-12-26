@@ -239,7 +239,9 @@ class Engine:
         text, status = fallback(request.argv, self.persona, shell.prefix)
         visitor.source = "fallback"
         request.io.err.write(text)
-        self.store.add_answer(visitor.sid, request.line, "fallback")
+        # The line has its variables and $(...) written out: it may quote a file that was sent.
+        line = request.argv[0] if shell.vfs.private else request.line
+        self.store.add_answer(visitor.sid, line, "fallback")
         return self.finish(shell, request, text, status, visitor)
 
     def enter(self, unit: str) -> bool:

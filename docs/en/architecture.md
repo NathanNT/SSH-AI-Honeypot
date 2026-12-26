@@ -126,5 +126,5 @@ without a worker.
 
 One SQLite file in WAL mode, written by the honeypot and read by the dashboard. Tables: `sessions`,
 `auth`, `commands`, `answers`, `frames` (replay), `events` (addresses, tunnels, persistence),
-`files` (what was sent or taken, without the content), `decisions` (VM), `spend`, `ai_cache`, `alerts_sent`, `meta`, and `director_*` (runs, actions, versions, what was seen, requests for
+`files` (what was sent or taken, without the content), `decisions` (VM), `spend`, `ai_cache`, `alerts`, `meta`, and `director_*` (runs, actions, versions, what was seen, requests for
 the VM). Deleting a session deletes everything attached to it.

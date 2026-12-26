@@ -24,7 +24,7 @@ import paramiko
 import pytest
 from test_answers import WIRE, configured
 from test_dashboard import XSS, assert_inert, client, signed  # noqa: F401
-from test_ssh import connect, login, run, start, wait_rows  # noqa: F401
+from test_ssh import Terminal, connect, login, run, start, wait_rows  # noqa: F401
 from watch import MB, Watched
 
 from ssh_ai_honeypot import analysis
@@ -241,6 +241,55 @@ def test_the_content_goes_to_no_model(start, api, settings):
     assert all(s["private"] for s in server.store.rows("SELECT private FROM sessions"))
 
 
+def test_no_event_quotes_a_file_that_was_sent(start):
+    """Neither the line that reads it, nor a later one that carries it in a variable or another file."""
+    server = start()
+    secret = "SENT-BY-A-VISITOR"
+    job, users = f"* * * * * curl http://{secret}.example/x\n", f"root:{secret}\n"
+    lines = [
+        "crontab /tmp/job",
+        "crontab < /tmp/job",
+        "cat /tmp/job | crontab -",
+        "cat /tmp/job > /tmp/copy",
+        "crontab /tmp/copy",
+        "chpasswd < /tmp/users",
+        "wget http://$(cat /tmp/word).example/a",
+        "nc $(cat /tmp/word).example 80",
+        "su $(cat /tmp/word) -c id",
+        'systemctl "$(cat /tmp/word)"',
+        'x=$(cat /tmp/job); echo "$x" | crontab -',
+        "bash /tmp/copy",
+    ]
+    for n in range(0, len(lines), 6):
+        client = login(server)
+        sftp = client.open_sftp()
+        put(sftp, job.encode(), "/tmp/job")
+        put(sftp, users.encode(), "/tmp/users")
+        put(sftp, secret.encode(), "/tmp/word")
+        for line in lines[n : n + 6]:
+            run(client, line)
+        client.close()
+    events = server.store.rows("SELECT kind,value,detail FROM events")
+    assert {e["kind"] for e in events} >= {"crontab", "credential", "url", "execute"}
+    assert secret not in json.dumps(events)
+    assert secret not in json.dumps(server.store.rows("SELECT * FROM answers"))
+    whole = hashlib.sha256(job.encode()).hexdigest()
+    assert any(whole in e["value"] for e in events if e["kind"] == "crontab")
+    sent, _ = NativeReader(server.store.path, "web01-ssh").read({})
+    assert secret not in json.dumps([e for e in sent if e["type"] not in ("command", "output")])
+
+
+def test_what_is_typed_is_still_recorded(start):
+    server = start()
+    client = login(server)
+    put(client.open_sftp(), SCRIPT, "/tmp/s")
+    run(client, "echo '* * * * * typed' | crontab -; echo 'root:typed' | chpasswd; wget http://typed.example/a")  # fmt: skip
+    client.close()
+    events = {e["kind"]: e["value"] for e in server.store.rows("SELECT kind,value FROM events")}
+    assert events["crontab"] == "* * * * * typed\n" and events["credential"] == "root:typed"
+    assert events["url"] == "http://typed.example/a"
+
+
 PATHS = {
     "/tmp/a": ["cat /tmp/a", "head -1 /tmp/a", "grep SENT /tmp/a", "grep -r SENT /tmp", "base64 /tmp/a", "wc -l < /tmp/a", "x=$(cat /tmp/a)", "while read l; do echo $l; done < /tmp/a", "cp /tmp/a /tmp/b; cat /tmp/b", "mv /tmp/a /tmp/c; cat /tmp/c", "echo x >> /tmp/a; cat /tmp/a", "touch /tmp/a; cat /tmp/a", "ln -s /tmp/a /tmp/l; cat /tmp/l", "dd if=/tmp/a", "tee /tmp/z < /tmp/a", "sort /tmp/a", "sed s/a/b/ /tmp/a", "awk '{print}' /tmp/a", "xargs echo < /tmp/a", "tail -f /tmp/a"],
     "/var/spool/cron/crontabs/root": ["crontab -l"],
@@ -422,7 +471,34 @@ def test_scp_refuses_what_openssh_refuses(start, line):
     client.close()
 
 
+def test_scp_in_a_pipe_reads_its_pipe(start):
+    """In a terminal, or not: what the visitor types next is a command, not a file."""
+    server = start()
+    client = login(server)
+    t = Terminal(client)
+    said = t("echo hi | scp -t /tmp/zz\r")
+    assert "protocol error" in said and said.endswith("# ")
+    assert "\r\nnext\r\n" in t("echo next\r")
+    said = t("printf 'C0644 2 a\\nok\\0' | scp -t /tmp/zz\r")
+    assert "ok" in t("cat /tmp/zz\r")
+    t.channel.close()
+    assert run(client, "echo hi | scp -t /tmp/yy")[0] == 1
+    assert run(client, "scp -f /etc/hostname | cat")[0] == 0  # nobody answers: it stops
+    client.close()
+    assert [r["path"] for r in rows(server)] == ["/tmp/zz"]
+
+
+def test_a_name_that_is_not_text(start):
+    server = start()
+    client = login(server)
+    channel = raw_sftp(client)
+    channel.sendall(HELLO + opening(b"/tmp/photo\xe9.jpg") + packet(4, struct.pack(">I", 3) + text(b"\0\0\0\0")))  # fmt: skip
+    assert wait_rows(server, "SELECT * FROM files")[0]["name"] == "photo\\xe9.jpg"
+    client.close()
+
+
 def test_clean_names():
+    assert clean_name("/a\\b/photo\udce9.jpg") == "photo\\xe9.jpg"
     assert clean_name("/a/b/c.sh") == "c.sh" and clean_name("C:\\x\\y.exe") == "y.exe"
     assert clean_name("") == clean_name("/") == "-"
     assert clean_name("a\u202eb\nc") == "a<U+202E>b<0A>c" and len(clean_name("x" * 5000)) == 200
@@ -827,6 +903,21 @@ def test_starting_what_was_sent_is_told_as_such(store):
     told = story.chapters(analysis.analyse(store, "s1"))
     assert [c["key"] for c in told] == ["arrival.in", "phase.drop", "phase.look", "phase.run"]
     assert story.opening(told) == pytest.approx(2, abs=0.01)  # a command, never the file
+
+
+def test_the_page_says_when_files_are_refused(settings, store):
+    from starlette.testclient import TestClient
+    from test_dashboard import PASSWORD
+
+    from ssh_ai_honeypot.dashboard.app import Dashboard
+
+    for on in (True, False):
+        app = Dashboard(replace(settings, capture_files=on), store, PASSWORD).app
+        with TestClient(app, base_url="http://127.0.0.1", follow_redirects=False) as browser:
+            browser.post("/login", data={"user": "admin", "password": PASSWORD})
+            for lang, words in (("fr", "est coupée"), ("en", "is turned off")):
+                browser.cookies.set("lang", lang)
+                assert (words in browser.get("/files").text) is not on
 
 
 def test_the_content_cannot_be_downloaded(signed, store, settings):

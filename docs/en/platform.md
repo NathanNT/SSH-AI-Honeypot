@@ -70,7 +70,8 @@ service in `deploy/docker-compose.yml`.
 | `HONEY_WORLD_AGENT_MARKER` | `web01-ssh`, `director` | `files01` receives it through `world render` |
 | `HONEY_AI_MODELS`, `HONEY_EXPERIMENT`, `HONEY_BUDGET_GLOBAL_USD_PER_DAY`, `HONEY_BUDGET_GLOBAL_USD_PER_MONTH`, `HONEY_BUDGET_IP_USD_PER_DAY` | `web01-ssh` | the models that answer, and their caps |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY` | `web01-ssh` | keys of these models |
-| `HONEY_CAPTURE_FILES`, `HONEY_CAPTURE_MAX_FILE_MB`, `HONEY_CAPTURE_MAX_TOTAL_MB` | `web01-ssh` | [files that visitors send](captures.md); the other limits keep their default |
+| `HONEY_CAPTURE_FILES` | `web01-ssh`, `dashboard` | [files that visitors send](captures.md); the dashboard says when they are refused |
+| `HONEY_CAPTURE_MAX_FILE_MB`, `HONEY_CAPTURE_MAX_TOTAL_MB` | `web01-ssh` | their limits; the others keep their default |
 | `HONEY_ALERTS_DISCORD_WEBHOOK`, `HONEY_ALERTS_TELEGRAM_TOKEN`, `HONEY_ALERTS_TELEGRAM_CHAT`, `HONEY_ALERTS_ON`, `HONEY_ALERTS_LONG_MINUTES`, `HONEY_ALERTS_PER_HOUR`, `HONEY_ALERTS_LANG` | `alerts` | [messages](captures.md#alerts) about every decoy, started with `--profile alerts` |
 | `HONEY_AI_PRICES` | `web01-ssh`, `director`, `director-relay` | prices that are not in the catalogue |
 | `HONEY_DASH_USER`, `HONEY_DASH_PASSWORD_HASH`, `HONEY_DASH_LANG` | `dashboard` | access to the dashboard |

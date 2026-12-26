@@ -139,6 +139,7 @@ class Worker:
         self.vfs: Vfs | None = None
         self.sent = 0  # the changes of files up to this one are known to the server
         self.nodes: dict = {}
+        self.running: Shell | None = None  # the shell of this line
         self.cpu = 3.0  # seconds for a line, told by the server
 
     def loop(self) -> None:
@@ -224,10 +225,13 @@ class Worker:
         )  # fmt: skip
         wire.unpack_state(made, m["state"])
         made.line_no, made.current = m["line_no"], m["text"]
-        self.vfs.seen.on = m["seen"]
+        self.vfs.seen.on, self.vfs.mixing = m["seen"], False
+        self.running = made
         return made
 
     def emit(self, kind: str, data: dict) -> None:
+        if self.running.touched:  # this line read a file that was sent, and may quote it anywhere
+            data = data | {"quoted": "yes"}
         self.link.flush()  # in the order of what happened
         self.link.send("event", kind=kind, data=data)
 

@@ -117,7 +117,12 @@ def test_banner_keys_and_attempts(start):
 
 def test_host_keys_are_stable(start, settings):
     first = {k.fingerprint for k in start().host_keys}
-    assert {k.fingerprint for k in start(db_path=settings.db_path + "2").host_keys} == first
+    assert {
+        k.fingerprint
+        for k in start(
+            db_path=settings.db_path + "2", quarantine_dir=settings.quarantine_dir + "2"
+        ).host_keys
+    } == first
 
 
 def test_odd_usernames_and_public_keys_are_refused(start):

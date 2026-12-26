@@ -25,8 +25,13 @@ thing it does: no parser was added to it.
 - **Our name, not theirs.** `<SHA-256>.quarantine`, computed by the server. The same content sent twice is kept once.
 - **Few rights.** The folder is private to the account of the server, the files are read-only on Linux and never
   executable. The folder tells git to ignore it.
-- **All or nothing.** A transfer that stops leaves nothing on disk. A crash leaves an unreadable `.part` file, erased at
-  the next start or within minutes.
+- **All or nothing.** A transfer that stops leaves nothing on disk. A crash leaves an unreadable `.part` file, erased
+  within minutes.
+- **A file sent again is a new file.** Written over, continued with `reput`, or cut: what is kept is the file as it ends,
+  with its own fingerprint. What remains of the old content is copied inside the server, and counts as sent again.
+- **One folder, one database.** `.owner` names the database that the files belong to. With another one, the server refuses
+  to start and `purge` stops, without erasing anything. A database put back from a backup keeps its files: those it does
+  not know stay until their own age passes `HONEY_RETENTION_DAYS`.
 - **Same end as the session.** Erasing a session, an address, or passing `HONEY_RETENTION_DAYS` erases its files, unless
   another session brought the same content. The server does it within a minute; `purge` and `forget` do it at once.
 
@@ -50,6 +55,10 @@ for this visitor: only the local emulation answers, until the visitor's files ar
 (`HONEY_STATE_TTL_SEC`). Fingerprints, sizes and names do not count as content. The output shown to the visitor is
 still recorded, and forwarded to the console, like any screen.
 
+Events never quote such a file: when a line reads one, what it tells, such as a schedule given to `crontab`, a password
+given to `chpasswd` or an address given to `wget`, is replaced with a fingerprint. For the rest of the visit, so are
+schedules and passwords, which could come from the file through a variable.
+
 ### Studying a file
 
 ```bash
@@ -57,8 +66,17 @@ ssh-ai-honeypot files list
 ssh-ai-honeypot files extract <SHA-256> --to sample.bin
 ```
 
-`extract` writes the real content, after a warning and a question. Do it on an isolated machine only. The dashboard never
-offers the content. To find out whether a file is already known, search for its fingerprint: sending the file itself to an
+`extract` writes the real content, after a warning and a question. Do it on an isolated machine only: carry the sealed
+file there, not the real one. It needs neither the database nor the rest of the folder.
+
+```bash
+cp data/quarantine/<SHA-256>.quarantine /media/usb/                         # with Python
+docker compose cp honeypot:/quarantine/<SHA-256>.quarantine .               # with Docker
+ssh-ai-honeypot files extract <SHA-256>.quarantine --to sample.bin          # on the isolated machine
+```
+
+Do not extract inside the container: its system is read-only, and what is written in `/tmp` cannot be copied out. The
+dashboard never offers the content. To find out whether a file is already known, search for its fingerprint: sending the file itself to an
 online service may warn its author, and may share somebody's data.
 
 ## Alerts
@@ -76,11 +94,12 @@ ssh-ai-honeypot alerts run    # keep it running
 | `file` | a visitor sent a file, or had one refused |
 | `person` | the visitor is probably a real person, see [attackers](attackers.md) |
 | `lure` | a planted account was used |
-| `long` | a visit lasts, or counts 40 commands or more |
+| `long` | a visit lasts `HONEY_ALERTS_LONG_MINUTES`, even without a command, or counts 40 commands |
 
-Nothing is sent for a password attempt. Each reason is told once per visit. What happens within 20 seconds goes into one
-message, with five visits at most and "and N more visits" for the others. `HONEY_ALERTS_PER_HOUR` caps the messages, even
-after a restart; what waits goes into the next one.
+Nothing is sent for a password attempt. Each file is told once, and each other reason once per visit: somebody who sends
+files all along an hour can be the subject of several messages. What happens within 20 seconds goes into one
+message, with five visits at most and "and N more visits" for the others. `HONEY_ALERTS_PER_HOUR` caps the messages; what waits goes into the
+next one. A restart loses nothing of what waits, and repeats nothing.
 
 **Discord.** Server settings, Integrations, Webhooks: create one and put its address in
 `HONEY_ALERTS_DISCORD_WEBHOOK`.
@@ -95,12 +114,13 @@ What a visitor wrote is hostile in a message too. Little of it is quoted: file n
 inside a code span, so that they call nobody, format nothing and open nothing. A message holds no password. It holds the
 visitor's address, truncated if `HONEY_ANONYMIZE_IP=1`: Discord and Telegram then receive personal data.
 
-If a service is slow, full or gone, the process waits as it is told, tries five times, then drops the message. Visits
-are not affected.
+If a service is slow, full or gone, the process waits as the service asks, 15 minutes at most, tries five times, then drops
+the message. A message already written is lost if the process stops before it leaves. Visits are not affected.
 
 ## Not verified
 
-- This part has automated tests, but no independent review yet.
+- An independent automated review looked at correctness, privacy and loss of data, and its findings are fixed. Resistance
+  to attacks was not part of it.
 - No message was ever sent to the real Discord or Telegram: the tests use a local server that plays them.
 - No real malware was received: all the files of the tests are harmless, and made by the tests.
 - The containers were not started with the new volume and the `alerts` service.

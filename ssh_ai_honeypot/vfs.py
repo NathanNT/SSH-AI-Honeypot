@@ -124,9 +124,10 @@ class Vfs:
     stage: object | None = None
     prepared: dict[str, Node] = field(default_factory=dict)
     seen: Seen = field(default_factory=Seen)
-    private: bool = (
-        False  # this visitor displayed a file they had sent: no model sees the session again
-    )
+    # The line being run read a file that was sent: what it writes may hold it.
+    mixing: bool = False
+    # This visitor displayed a file they had sent: no model sees the session again.
+    private: bool = False
 
     # --- paths
     @staticmethod
@@ -280,6 +281,8 @@ class Vfs:
         size: int | None = None,
         binary: bool = False,
     ) -> Node:
+        if self.mixing and origin == "attacker":
+            origin = SENT
         path = self.resolve(path)
         node = self._raw(path)
         if node and node.kind == "dir":

@@ -5,8 +5,9 @@
 {{ m.visits_tabs(path, t) }}
 <h1>{{ t('nav.files') }}</h1>
 <p class="note">{{ t('files.sub') }}</p>
+{% if not settings.capture_files %}<p class="notice">{{ t('files.off') }}</p>{% endif %}
 {% if files %}
 {{ m.file_table(files, t, bytes, why, true) }}
 <p class="note under">{{ t('files.extract') }}<br><code>ssh-ai-honeypot files extract SHA-256 --to sample.bin</code></p>
-{% else %}<p class="empty">{{ t('files.none') }}</p>{% endif %}
+{% elif settings.capture_files %}<p class="empty">{{ t('files.none') }}</p>{% endif %}
 {% endblock %}

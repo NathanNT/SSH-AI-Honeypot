@@ -129,5 +129,5 @@ dans son propre processus, sans exécutant.
 
 Un fichier SQLite en mode WAL, écrit par le leurre et lu par le tableau de bord. Tables : `sessions`,
 `auth`, `commands`, `answers`, `frames` (relecture), `events` (adresses, tunnels, persistance),
-`files` (ce qui a été envoyé ou emporté, sans le contenu), `decisions` (VM), `spend`, `ai_cache`, `alerts_sent`, `meta`, et `director_*` (préparations, actions, versions, ce qui a été vu,
+`files` (ce qui a été envoyé ou emporté, sans le contenu), `decisions` (VM), `spend`, `ai_cache`, `alerts`, `meta`, et `director_*` (préparations, actions, versions, ce qui a été vu,
 demandes pour la VM). Supprimer une session supprime tout ce qui s'y rattache.
