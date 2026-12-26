@@ -132,4 +132,5 @@ souffrent pas.
 - Aucun message n'a été envoyé aux vrais Discord ou Telegram : les tests utilisent un serveur local qui joue leur rôle.
 - Aucun vrai programme malveillant n'a été reçu : tous les fichiers des tests sont inoffensifs, et fabriqués par eux.
 - Les conteneurs n'ont pas été lancés avec le nouveau volume et le service `alerts`.
-- `scp` et `sftp` ont été essayés avec OpenSSH 10.5 sous Windows, l'OpenSSH d'Ubuntu 24.04 et paramiko. Aucun autre client.
+- `scp` et `sftp` ont été essayés sous Windows avec OpenSSH 9.5 (Microsoft) et 10.5 (Git), avec l'OpenSSH d'Ubuntu 24.04
+  et avec paramiko. Aucun autre client.

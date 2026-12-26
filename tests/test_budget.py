@@ -402,7 +402,8 @@ def test_enter_during_cat_is_linear_and_counted(start):  # noqa: F811
     text = ""
     while "\r\ndone\r\n" not in text:
         text = (text + t.channel.recv(65536).decode())[-200:]
-    assert 0.2 < sum(spent) < 6
+    # About 5.5 on a recent computer: the limit is for a cost that explodes, not for a slower machine.
+    assert 0.2 < sum(spent) < 12
     t.channel.close()
 
 

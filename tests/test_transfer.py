@@ -1221,6 +1221,9 @@ def test_sftp_of_openssh(openssh):
     (work / "batch").write_text("pwd\nput x /tmp/x\nchmod 700 /tmp/x\nrename /tmp/x /tmp/y\nls -l /tmp\ndf\nmkdir /tmp/z\nrmdir /tmp/z\nln -s /etc/passwd /tmp/l\nget /etc/hostname\nget /tmp/y back\n")  # fmt: skip
     done = call("sftp", "-o", "BatchMode=no", "-b", "batch", "root@127.0.0.1")
     assert done.returncode == 0, done.stderr
-    assert "Remote working directory: /root" in done.stdout and "-rwx------" in done.stdout
+    assert "Remote working directory: /root" in done.stdout
+    assert (
+        "-rwx------" in done.stdout or "-rwx******" in done.stdout
+    )  # as Microsoft's client shows it
     assert (work / "hostname").read_bytes() == b"web01\n"
     assert (work / "back").read_bytes() == b"content" == content(server, digest(b"content"))

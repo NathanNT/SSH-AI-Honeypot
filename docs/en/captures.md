@@ -126,4 +126,5 @@ the message. A message already written is lost if the process stops before it le
 - No message was ever sent to the real Discord or Telegram: the tests use a local server that plays them.
 - No real malware was received: all the files of the tests are harmless, and made by the tests.
 - The containers were not started with the new volume and the `alerts` service.
-- `scp` and `sftp` were tried with OpenSSH 10.5 on Windows, the OpenSSH of Ubuntu 24.04, and paramiko. No other client.
+- `scp` and `sftp` were tried on Windows with OpenSSH 9.5 (Microsoft) and 10.5 (Git), with the OpenSSH of Ubuntu 24.04, and
+  with paramiko. No other client.
