@@ -31,8 +31,8 @@ G = [
             ),
             (
                 "HONEY_CHECK_TARGET",
-                "`check-prod` tries to connect to these `host:port`, separated by commas, and fails if one answers. Give a witness of your own that answers from elsewhere",
-                "`check-prod` essaie de se connecter à ces `hôte:port`, séparés par des virgules, et échoue si l'un répond. Donnez un témoin à vous, qui répond depuis ailleurs",
+                "`check-prod` tries to connect to these `address:port`, IP addresses separated by commas, and fails if one answers. Give a witness of your own that answers from elsewhere",
+                "`check-prod` essaie de se connecter à ces `adresse:port`, des adresses IP séparées par des virgules, et échoue si l'une répond. Donnez un témoin à vous, qui répond depuis ailleurs",
             ),
         ],
     ),

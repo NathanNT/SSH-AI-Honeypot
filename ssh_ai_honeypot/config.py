@@ -49,6 +49,15 @@ def environment(dotenv: Path | None = None) -> dict[str, str]:
     return {**read_dotenv(dotenv or Path(".env")), **os.environ}
 
 
+def numbered(text: str) -> bool:
+    """An IP address and a port: 192.0.2.1:443, [2001:db8::1]:443."""
+    match = re.fullmatch(r"(?:\[([0-9a-fA-F:.]+)\]|([0-9.]+)):(\d{1,5})", text, re.A)
+    try:
+        return bool(match and ipaddress.ip_address(match[1] or match[2]) and 0 < int(match[3]) < 65536)  # fmt: skip
+    except ValueError:
+        return False
+
+
 def inside(url: str) -> bool:
     """HTTPS, or a host that is on this machine or on a private network: nothing readable goes further."""
     parts = urlsplit(url)
@@ -285,7 +294,7 @@ class Settings:
                 raise ConfigError(message)
 
         need(0 <= self.port <= 65535, "HONEY_PORT must be between 0 and 65535")
-        need(all(re.fullmatch(r"[\w.\-\[\]:]+:\d{1,5}", x) for x in words(self.check_target)), "HONEY_CHECK_TARGET must look like host:port")  # fmt: skip
+        need(all(map(numbered, words(self.check_target))), "HONEY_CHECK_TARGET must look like 192.0.2.1:443 or [2001:db8::1]:443: a name that does not resolve would prove nothing")  # fmt: skip
         need(self.ssh_version.startswith("SSH-2.0-"), "HONEY_SSH_VERSION must start with SSH-2.0-")
         need(
             self.store_passwords in {"clear", "hash", "none"},

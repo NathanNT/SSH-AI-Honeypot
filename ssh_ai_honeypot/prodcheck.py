@@ -1,7 +1,8 @@
 """`check-prod`: is this place fit to receive strangers? To run where the server will run, before it does.
 
 Each check looks at the machine itself, not at what the settings claim. One that cannot be carried out
-counts as failed. Nothing outside is contacted, except the witness given by HONEY_CHECK_TARGET. The name server
+counts as failed. Nothing outside is contacted, except the witness given by HONEY_CHECK_TARGET. The machine
+that hosts this place is knocked at, on each network: it must not answer, not even to refuse. The name server
 of this place is asked for `example.com`, a reserved name: names that resolve are a way out too. The broker of the
 models is asked whether it agrees with this server: no model is called, nothing is spent.
 """
@@ -11,8 +12,10 @@ from __future__ import annotations
 import os
 import socket
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from importlib.metadata import version
+from ipaddress import ip_address
 from itertools import pairwise
 from pathlib import Path
 
@@ -46,6 +49,21 @@ def answers(host: str, port: int) -> str:
     return "open"
 
 
+def answers_udp(host: str, port: int) -> str:
+    """The same with one datagram: a closed port says so, unless something throws the question away."""
+    try:
+        with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_DGRAM) as s:  # fmt: skip
+            s.settimeout(1.5)
+            s.connect((host, port))
+            s.send(b"\0")
+            s.recv(1)
+    except ConnectionRefusedError:
+        return "refused"
+    except OSError:
+        return ""
+    return "open"
+
+
 def start_workers(settings: Settings) -> list[dict[str, str]]:
     """What the kernel says of real workers, of the kind that serve visitors."""
     from .persona import Persona
@@ -69,6 +87,7 @@ class Place(box.Probe):
 
     settings: Settings = field(default_factory=Settings)
     answers: Callable[[str, int], str] = answers
+    answers_udp: Callable[[str, int], str] = answers_udp
     workers: Callable[[Settings], list[dict[str, str]]] = start_workers
     writable: Callable[[str], bool] = lambda path: os.access(path, os.W_OK)
     broker: Callable[[Settings], list[str]] = lambda settings: ask_broker(settings)
@@ -142,17 +161,53 @@ def keys(p: Place) -> str:
     return box.no_secret(replace(p, env={"HOME": p.env.get("HOME", "/")}))
 
 
+def first_answer(p: Place, tcp: list[tuple[str, int]], udp: list[tuple[str, int]]) -> str:
+    """The first of these doors that says anything, open or not. All are tried at the same time."""
+
+    def knock(job) -> str:
+        ask, kind, host, port = job
+        got = ask(host, port)
+        how = "reaches" if got == "open" else "gets an answer, a refusal, from"
+        return f"{how} {host}:{port}{kind}" if got else ""
+
+    jobs = [(p.answers, "", *x) for x in tcp] + [(p.answers_udp, "/udp", *x) for x in udp]
+    with ThreadPoolExecutor(16) as pool:
+        return next(filter(None, pool.map(knock, jobs)), "")
+
+
+def hosts(p: Place) -> list[str]:
+    """Where the machine that hosts this place stands on each network: the gateway, the first address."""
+    found = []
+    for line in p.text("/proc/net/route").splitlines()[1:]:
+        cells = line.split()
+        network, gateway, mask = (int.from_bytes(bytes.fromhex(cells[i])[::-1], "big") for i in (1, 2, 7))  # fmt: skip
+        found += [gateway] if gateway else []
+        found += [(network & mask) + 1] if mask not in (0, 0xFFFFFFFF) else []
+    mine = local_addresses(p)
+    return [h for h in dict.fromkeys(str(ip_address(n)) for n in found) if h not in mine]
+
+
+def local_addresses(p: Place) -> list[str]:
+    lines = p.text("/proc/net/fib_trie").splitlines()
+    mine = [a.split()[-1] for a, b in pairwise(lines) if "/32 host LOCAL" in b]
+    return [a for a in dict.fromkeys(mine) if not a.startswith("127.")]
+
+
+def no_host(p: Place) -> str:
+    """Silence is the only good answer. A refusal comes from the host too: no barrier stands before it."""
+    there = hosts(p)
+    return first_answer(p, [(h, n) for h in there for n in box.HOST_PORTS], [(h, n) for h in there for n in (53, 9)])  # fmt: skip
+
+
 def no_way_out(p: Place) -> str:
     """No route to the Internet, or a barrier that the witness proves."""
     targets = []
     for text in words(p.settings.check_target):
         host, _, port = text.rpartition(":")
         targets.append((host.strip("[]"), int(port)))
-    for host, port in targets:
-        got = p.answers(host, port)
-        if got:
-            how = "reaches" if got == "open" else "gets an answer, a refusal, from"
-            return f"{how} {host}:{port}"
+    found = first_answer(p, targets, targets)
+    if found:
+        return found
     four = [x.split() for x in p.text("/proc/net/route").splitlines()[1:]]
     routes = [x[0] for x in four if x[1] == "00000000" and x[7] == "00000000"]
     if p.exists("/proc/net/if_inet6"):
@@ -177,12 +232,19 @@ def dashboard(p: Place) -> str:
     s = p.settings
     if s.dash_host not in LOOPBACK:
         return f"HONEY_DASH_HOST is {s.dash_host}"
-    lines = p.text("/proc/net/fib_trie").splitlines()
-    mine = [a.split()[-1] for a, b in pairwise(lines) if "/32 host LOCAL" in b]
-    for host in ["dashboard", *dict.fromkeys(a for a in mine if not a.startswith("127."))]:
-        if p.connect(host, s.dash_port):
-            return f"the dashboard answers on {host}:{s.dash_port}"
+    # In a container the dashboard keeps its usual port, whatever HONEY_DASH_PORT publishes.
+    for port in dict.fromkeys((Settings.dash_port, s.dash_port)):
+        for host in ["dashboard", *local_addresses(p)]:
+            if p.connect(host, port):
+                return f"the dashboard answers on {host}:{port}"
     return ""
+
+
+def remarks(p: Place) -> list[str]:
+    """What is allowed, and worth a second thought."""
+    if p.settings.store_passwords == "clear":
+        return ["the passwords that visitors try are kept as they are: HONEY_STORE_PASSWORDS=hash or none is enough for most uses"]  # fmt: skip
+    return []
 
 
 def identity(p: Place) -> str:
@@ -246,7 +308,8 @@ CHECKS: list[tuple[str, Callable[[Place], str], str]] = [
     ("workers", filtered, "read what `serve` says; the kernel must accept seccomp filters"),
     ("disk", disk, "read-only root; only the data folders and /tmp can be written to"),
     ("keys", keys, "remove them from this service: the broker, the dashboard and the alerts have their own"),
-    ("no way out", no_way_out, "block what leaves this container; to prove it, set HONEY_CHECK_TARGET to a host:port that answers from elsewhere"),
+    ("no way out", no_way_out, "block what leaves this container; to prove it, set HONEY_CHECK_TARGET to an address:port that answers from elsewhere"),
+    ("no host", no_host, "block what this container sends to the machine that hosts it, without an answer (DROP, not REJECT)"),
     ("no names", no_names, "give this container a name server that answers nothing, such as `dns: [127.0.0.1]`"),
     ("choices", choices, "decide what is kept of the passwords, and for how long; write both, even if the default suits you"),
     ("dashboard", dashboard, "keep it on localhost and on another network than this server"),
@@ -273,11 +336,14 @@ def inspect(place: Place) -> list[tuple[str, str, str]]:
 
 
 def run(settings: Settings, place: Place | None = None) -> int:
-    results = inspect(place or Place(settings=settings, env=environment()))
+    place = place or Place(settings=settings, env=environment())
+    results = inspect(place)
     width = max(len(name) for name, _w, _a in results)
     for name, wrong, advice in results:
         line = f"{name:<{width}}  {wrong}. To do: {advice}." if wrong else name
         print(f"{'NON' if wrong else 'ok':<3}  {line}")
+    for remark in remarks(place):
+        print(f"note  {remark}")
     failed = sum(bool(wrong) for _n, wrong, _a in results)
     print(f"{failed} of {len(results)} points to settle before going online" if failed else "all points hold")  # fmt: skip
     if not failed and settings.check_target:
