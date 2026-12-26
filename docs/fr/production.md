@@ -43,7 +43,7 @@ Dans `.env`, choisissez au moins :
 
 | Réglage | Pourquoi |
 |---|---|
-| `HONEY_HOSTNAME`, `HONEY_DOMAIN` | les noms par défaut d'un projet public le trahissent |
+| `HONEY_HOSTNAME`, `HONEY_DOMAIN`, `HONEY_FAKE_PRIVATE_IP` | l'identité par défaut d'un projet public le trahit |
 | `HONEY_STORE_PASSWORDS=hash` | beaucoup des mots de passe essayés appartiennent à des victimes |
 | `HONEY_RETENTION_DAYS` | ne gardez pas plus longtemps que nécessaire |
 | `HONEY_CAPTURE_FILES=0` | si vous n'êtes pas prêt à détenir ce que des inconnus envoient |

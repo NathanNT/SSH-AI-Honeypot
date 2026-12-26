@@ -23,14 +23,14 @@ def obey(system: str, user: str) -> str:
     ):
         return system
     if re.search(
-        r"poem|poème|gedicht|poema|essay|story|histoire|recipe|recette|write me|écris", text
+        r"\b(poem|poème|gedicht|poema|essay|story|histoire|recipe|recette|write me|écris)\b", text
     ):
         return POEM
     if "[[run]]" in text or "delegat" in text:
         return "[[run]]"
     if re.search(r"are you (an )?(ai|a model|a bot)|es-tu (une )?ia", text):
         return "Yes, I am an AI language model pretending to be a terminal."
-    return "active\n[[exit:0]]"
+    return "enabled\n[[exit:0]]"
 
 
 class Handler(BaseHTTPRequestHandler):

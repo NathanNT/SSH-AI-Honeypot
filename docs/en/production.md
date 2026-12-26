@@ -43,7 +43,7 @@ In `.env`, choose at least:
 
 | Setting | Why |
 |---|---|
-| `HONEY_HOSTNAME`, `HONEY_DOMAIN` | the default names of a public project give it away |
+| `HONEY_HOSTNAME`, `HONEY_DOMAIN`, `HONEY_FAKE_PRIVATE_IP` | the default identity of a public project gives it away |
 | `HONEY_STORE_PASSWORDS=hash` | many of the passwords tried belong to victims |
 | `HONEY_RETENTION_DAYS` | keep no longer than you need |
 | `HONEY_CAPTURE_FILES=0` | if you are not ready to hold what strangers send |
