@@ -30,6 +30,7 @@ def functions(found: list[str]) -> list[str]:
 
 
 def main(parts: int) -> int:
+    sys.stdout.reconfigure(errors="backslashreplace")  # a failure quotes hostile text
     began, found = time.time(), names()
     chosen = functions(found)
     running = [subprocess.Popen([*PYTEST, *chosen[n::parts]], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace") for n in range(parts)]  # fmt: skip
