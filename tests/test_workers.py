@@ -185,3 +185,141 @@ def test_a_worker_knows_no_secret(tmp_path):
     known = repr((argv, env)) + b"".join(pool.base).decode("utf-8", "replace")
     assert "stays" not in known and set(env) <= {"SYSTEMROOT", "LD_LIBRARY_PATH", "__PYVENV_LAUNCHER__"}  # fmt: skip
     assert persona.world.lures["deploy-account"].password not in known  # planted on another machine
+
+
+# --- a hole that nobody has found yet: a command without any budget, put in the worker for the test
+
+HOLES = """
+import os, re, sys, time
+from ssh_ai_honeypot.shell.commands import COMMANDS
+def hole(sh, argv, io):
+    what = argv[1]
+    if what == "memory":
+        kept = []
+        while True:
+            try: kept.append(bytearray(1 << 20))
+            except MemoryError: time.sleep(0.2); io.out.write(f"refused after {len(kept)} MB\\n"); return 3
+    if what == "text": return len("x" * (1 << 30))
+    if what == "expression": re.match("(a+)+$", "a" * 60 + "b")
+    if what == "loop":
+        while True: pass
+    if what == "crash": os.abort()
+    if what == "leave": os._exit(0)
+    if what == "noise": os.write(1, b"\\xff" * 100); time.sleep(5)
+    if what == "liar": os.write(1, (30).to_bytes(4, "big") + b'{"t":"end","status":0,"how":1}'); time.sleep(5)
+    if what == "stranger": sh.emit.__self__.link.send("shutdown"); time.sleep(5)
+    if what == "nested": sh.emit.__self__.link.target.write((9000).to_bytes(4, "big") + b"[" * 9000); sh.emit.__self__.link.target.flush(); time.sleep(5)
+    if what == "flood":
+        while True: sh.emit("url", {"url": "x" * 1000, "tool": "x"})
+    if what == "silent": time.sleep(60)
+    if what == "rights":
+        import socket, subprocess
+        out = []
+        for name, act in {"open": lambda: open(__import__("ssh_ai_honeypot").__file__).close(), "write": lambda: open(argv[2], "w").close(), "socket": lambda: socket.socket().close(), "process": lambda: subprocess.run([sys.executable, "-c", ""], check=True), "thread": lambda: __import__("threading").Thread(target=int).start()}.items():
+            try: act(); out.append(name)
+            except Exception: pass
+        io.out.write(" ".join(out) + "\\n")
+COMMANDS["arch"] = hole
+"""
+
+
+@pytest.fixture
+def holed(monkeypatch):
+    from ssh_ai_honeypot import workers
+
+    monkeypatch.setattr(workers, "START", workers.START.replace("main()", f"exec({HOLES!r}); main()"))  # fmt: skip
+    monkeypatch.setattr(workers, "LINE_SILENCE", 1.5)
+    made = workers.Workers(Both().persona.settings, Both().persona)
+    made.start()
+    yield made
+    made.close()
+    assert not any(w.process.poll() is None for w in made.workers)
+
+
+@pytest.mark.parametrize("what", ["text", "expression", "loop", "crash", "leave", "noise", "liar", "stranger", "nested", "flood", "silent"])  # fmt: skip
+def test_whatever_happens_the_session_goes_on(holed, what):
+    visitor = Both(holed)
+    visitor("cd /tmp; echo kept > f; x=5")
+    began = time.time()
+    end, shown, *_ = visitor(f"arch {what}")
+    assert time.time() - began < 8
+    if what != "text" or holed.lost:  # a refused allocation may only end the line
+        assert end == 137 and ["Killed\n"] in shown and sum(holed.lost.values()) == 1
+        assert any("worker" in s for s in shown if isinstance(s, str))  # the operator is told
+    end, shown, *_ = visitor("cat f; echo $x $PWD")
+    assert (end, shown) == (0, [["kept\n5 /tmp\n"]])
+
+
+def test_the_system_refuses_memory(holed):
+    visitor = Both(holed)
+    end, shown, *_ = visitor("arch memory")
+    limit = visitor.persona.settings.shell_worker_mb
+    if end == 137:
+        return
+    assert end == 3 and int(shown[0][0].split()[2]) < limit
+
+
+def test_what_a_worker_may_still_do(holed, tmp_path):
+    """On Linux nothing outside its pipes. On Windows it could read files and open sockets."""
+    import os
+
+    _, shown, *_ = Both(holed)(f"arch rights '{(tmp_path / 'written').as_posix()}'")
+    left = set(shown[0][0].split())
+    if os.name == "nt":
+        assert "process" not in left
+    else:
+        assert not left
+
+
+def test_no_place_is_held_for_ever(monkeypatch):
+    """Every place taken by lines that wait: a new visitor gets one all the same."""
+    import threading
+
+    from ssh_ai_honeypot import workers
+    from ssh_ai_honeypot.config import Settings
+
+    monkeypatch.setattr(workers, "RESTING", 0.3)
+    pool = workers.Workers(Settings(shell_workers=3), Both().persona)
+    pool.start()
+    waiting, results = threading.Event(), []
+    try:
+        for n in range(3):
+            visitor = Both(pool)
+            visitor.shell.sleep = lambda s: waiting.wait(20) and None
+            visitor.pool = type("P", (), {"run": staticmethod(lambda u, *a, n=n: pool.run(f"holder{n}", *a))})  # fmt: skip
+            threading.Thread(target=lambda v=visitor: results.append(v("sleep 9; echo a")[0])).start()  # fmt: skip
+        limit = time.time() + 10
+        while sum(w.asking for w in pool.workers) < 3 and time.time() < limit:
+            time.sleep(0.05)
+        began = time.time()
+        assert Both(pool)("echo ok")[:2] == (0, [["ok\n"]])
+        assert time.time() - began < 5 and pool.lost == {}
+        waiting.set()
+        limit = time.time() + 10
+        while len(results) < 3 and time.time() < limit:
+            time.sleep(0.05)
+        assert sorted(results) == [0, 0, 137] and pool.lost == {"place needed": 1}
+    finally:
+        waiting.set()
+        pool.close()
+
+
+def test_many_addresses_at_once(watched):
+    """Thirty visitors, each with a line that costs all it can. One more only wants `id`."""
+    import threading
+
+    server = watched()
+    second = Second(server)
+    clients = [server.visitor(source=f"127.0.1.{n + 1}") for n in range(30)]
+    server.settle()
+    second.took.clear()
+    line = "printf '%04000d' 0 > /tmp/z; for i in {1..200}; do cat /tmp/z; done | grep -oE '(0?){900}1|0' | wc -l"  # fmt: skip
+    ends = []
+    threads = [threading.Thread(target=lambda c=c: ends.append(run(c, line)[0])) for c in clients]
+    [t.start() for t in threads]
+    [t.join(90) for t in threads]
+    second.close()
+    assert not second.wrong and set(ends) <= {0, 137, 254} and len(ends) == 30
+    assert max(second.took) < 3, f"{max(second.took):.1f} s"
+    assert server.peak - server.rest < 600 * MB
+    [c.close() for c in clients]

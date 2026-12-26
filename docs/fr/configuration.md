@@ -36,10 +36,10 @@ le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérif
 | `HONEY_BAN_DURATION_SEC` | `300` | Secondes pendant lesquelles une adresse au-dessus de la limite est refusée |
 | `HONEY_MAX_CONNECTIONS` | `100` | Connexions simultanées, toutes adresses |
 | `HONEY_MAX_CONNECTIONS_PER_IP` | `8` | Connexions simultanées par adresse (par /64 en IPv6) |
-| `HONEY_SHELL_WORKERS` | `24` | Processus qui exécutent les commandes des visiteurs, toutes adresses |
+| `HONEY_SHELL_WORKERS` | `20` | Processus qui exécutent les commandes des visiteurs, toutes adresses |
 | `HONEY_SHELL_WORKERS_PER_IP` | `4` | Commandes d'une même adresse exécutées en même temps ; les suivantes attendent |
 | `HONEY_SHELL_WORKER_MB` | `128` | Mémoire d'un de ces processus, en Mo ; le système refuse au-delà |
-| `HONEY_SHELL_TOTAL_MB` | `384` | Mémoire de l'ensemble, en Mo ; au-delà, le plus gros est arrêté |
+| `HONEY_SHELL_TOTAL_MB` | `512` | Mémoire de l'ensemble, en Mo ; au-delà, le plus gros est arrêté |
 | `HONEY_IDLE_TIMEOUT_SEC` | `300` | Secondes sans saisie avant la déconnexion |
 | `HONEY_SESSION_TIMEOUT_SEC` | `3600` | Durée maximale d'une session, en secondes |
 | `HONEY_MAX_SLEEP_SEC` | `30` | Attente réelle maximale pour `sleep` et ses semblables |

@@ -26,13 +26,16 @@ from .shell import IO, ExitShell, External, Incomplete, Interrupted, Shell
 from .vfs import Vfs
 
 LINE_CPU = 3.0  # seconds of processor for one line; the budget inside the worker ends sooner
+SERVER_CPU = 1.5  # seconds of our own for one line: a worker must not make the server work either
 LINE_SILENCE = 30.0  # seconds without a word from a worker that has all it needs
 UNWIND = 1.0  # seconds to finish properly after Ctrl-C or a hang-up
 SPARES = 2  # started ahead, so that nobody waits for a process to start
 IDLE = 30.0  # seconds before a worker without work is ended
 RETIRED_CPU = 60.0  # seconds of processor in the life of a worker
 WAIT = 10.0  # seconds for a free worker, before the visitor sees an error
-RESTING = 3.0  # seconds: a line that has waited longer than that can lose its place to a new one
+RESTING = 1.0  # seconds: a line that has waited longer than that can lose its place to a new one,
+HEAVY = 0.3  # and so can one that has used that much processor,
+RECENT = 2.0  # but not a worker that was busy this recently: its visitor is typing
 BIRTH = 20.0  # seconds for a worker to be ready, on a machine that is very slow
 LOSS = 0.3  # seconds added to the account of whoever makes us start another worker
 MAX_TRAFFIC = 64 * 1024 * 1024  # characters shown by one line
@@ -81,8 +84,8 @@ class Worker:
         self.ready, self.over = threading.Event(), threading.Event()
         self.messages: queue.Queue = queue.Queue(maxsize=2)
         argv, env = command(memory)
-        # On Windows: no window, and a priority below the server's.
-        options = {"creationflags": 0x08000000 | 0x4000} if os.name == "nt" else {"start_new_session": True}  # fmt: skip
+        # 0x8 on Windows: no console.
+        options = {"creationflags": 0x8} if os.name == "nt" else {"start_new_session": True}  # fmt: skip
         self.process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, cwd=os.path.abspath(os.sep), **options)  # fmt: skip  # noqa: S603 - our own program
         try:
             self.cage = Cage(self.process, memory)  # before it receives anything
@@ -163,7 +166,8 @@ class Workers:
         self.base.append(wire.pack({"t": "base", "files": [], "facts": persona.facts()}))
         self.lock = threading.Lock()
         self.workers: list[Worker] = []
-        self.starting = 0
+        self.starting = 0  # being born
+        self.waiting: list[list[str]] = []  # the address of each line without a place, in order
         self.wake, self.closed = threading.Event(), threading.Event()
         self.lost: dict[str, int] = {}  # by reason, for the tests and the operator
 
@@ -253,10 +257,33 @@ class Workers:
     # --- who gets one
     def lease(self, unit: str, vfs: Vfs, cancel=None) -> Worker:
         """A worker for this address. With `cancel`, waits for one, and calls it meanwhile."""
+        turn = [unit]
+        with self.lock:
+            self.waiting.append(turn)
+        try:
+            return self.wait(turn, vfs, cancel)
+        finally:
+            with self.lock:
+                self.waiting = [t for t in self.waiting if t is not turn]
+
+    def first(self) -> list[str]:
+        """Whose turn it is: the address that holds the fewest places, then the first to ask."""
+        held = self.held()
+        return min(self.waiting, key=lambda turn: held.get(turn[0], 0))
+
+    def held(self) -> dict[str, int]:
+        count: dict[str, int] = {}
+        for w in self.workers:
+            if w.unit and w.leased and not w.fate:
+                count[w.unit] = count.get(w.unit, 0) + 1
+        return count
+
+    def wait(self, turn: list[str], vfs: Vfs, cancel) -> Worker:
+        unit = turn[0]
         end = time.monotonic() + (WAIT if cancel else 0)
         while not self.closed.is_set():
             with self.lock:
-                worker = self.pick(unit, vfs)
+                worker = self.pick(unit, vfs, self.first() is turn)
                 room = len(self.workers) + self.starting < self.total
                 if not worker and not room and cancel:
                     self.make_room()
@@ -276,7 +303,8 @@ class Workers:
             time.sleep(0.02)
         raise Busy
 
-    def pick(self, unit: str, vfs: Vfs) -> Worker | None:
+    def pick(self, unit: str, vfs: Vfs, new: bool) -> Worker | None:
+        """The one that already serves this address, or a `new` one."""
         spare = None
         for w in self.workers:
             if w.leased or w.fate:
@@ -287,7 +315,7 @@ class Workers:
                 w.end("forgotten files")  # this visitor starts again with a new machine
             elif not w.unit and (spare is None or w.ready.is_set() and not spare.ready.is_set()):
                 spare = w
-        return self.take(spare, unit, vfs) if spare else None
+        return self.take(spare, unit, vfs) if spare and new else None
 
     @staticmethod
     def take(worker: Worker, unit: str, vfs: Vfs) -> Worker:
@@ -296,23 +324,24 @@ class Workers:
         return worker
 
     def make_room(self) -> None:
-        """All taken. First those without work, then the line that has waited the longest.
+        """All taken, and a line waits. Ends the worker that will be missed the least.
 
-        Most lines that last only wait: for `sleep`, for input. Whoever holds the most places loses one.
+        Most lines that last only wait, for `sleep` or for input: the address that holds the most places
+        loses one. Then the line that has used the most processor. An ordinary line takes milliseconds.
         """
-        if any(w.fate for w in self.workers):
-            return  # one is on its way out
-        now = time.monotonic()
-        idle = [w for w in self.workers if not w.leased]
+        if sum(bool(w.fate) for w in self.workers) >= len(self.waiting):
+            return  # enough are on their way out
+        now, held = time.monotonic(), self.held()
+        left = [w for w in self.workers if not w.fate]
+        idle = [w for w in left if not w.leased and now - w.since > RECENT]
+        resting = [w for w in left if w.leased and w.asking and now - w.since > RESTING]
+        heavy = [w for w in left if w.leased and w.spent() - w.line_from > HEAVY]
         if idle:
             min(idle, key=lambda w: w.since).end("place needed")
-            return
-        held: dict[str, int] = {}
-        for w in self.workers:
-            held[w.unit] = held.get(w.unit, 0) + 1
-        resting = [w for w in self.workers if w.asking and now - w.since > RESTING]
-        if resting:
+        elif resting:
             max(resting, key=lambda w: (held[w.unit], now - w.since)).end("place needed")
+        elif heavy:
+            max(heavy, key=lambda w: (held[w.unit], w.spent() - w.line_from)).end("place needed")
 
     def release(self, worker: Worker) -> None:
         if not worker.fate and (worker.spent() > RETIRED_CPU or worker.cage.memory() > self.memory / 2):  # fmt: skip
@@ -376,6 +405,7 @@ class Line:
         self.worker, self.shell, self.io, self.vfs = worker, shell, io, shell.vfs
         self.stopped: Control | None = None  # Ctrl-C, a hang-up...: to raise at the end
         self.limit = self.polled = 0.0
+        self.own, self.defects = time.thread_time(), 0
         self.traffic = 0
 
     # --- towards the worker
@@ -427,6 +457,8 @@ class Line:
         """The next message. Looks at the keyboard and at the clock while waiting."""
         since = time.monotonic()
         while True:
+            if time.thread_time() - self.own > SERVER_CPU:
+                raise Gone("work for the server")
             message, now = self.worker.receive(LOOK), time.monotonic()
             if self.stopped and now > self.limit:
                 raise Gone("interrupted")
@@ -517,6 +549,9 @@ class Line:
         self.shell.history.clear()
 
     def on_defect(self, m: dict) -> None:
+        self.defects += 1
+        if self.defects > 10:  # one line repeats them at will
+            return
         what = type(wire.text(m["kind"], 100), (Exception,), {})(wire.text(m["what"], 300))
         self.shell.defect(wire.text(m["where"], 100), what)
 
@@ -548,6 +583,7 @@ class Line:
         """A statement in a client is a line of its own."""
         now = self.worker.spent()
         used, self.worker.line_from = now - self.worker.line_from, now
+        self.own = time.thread_time()
         self.shell.pace(used, True)
         return {}
 

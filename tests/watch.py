@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import os
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -143,14 +144,15 @@ class Watched:
             except OSError:
                 pass
 
-    def visitor(self, user: str = "root") -> paramiko.SSHClient:
+    def visitor(self, user: str = "root", source: str = "") -> paramiko.SSHClient:
+        """`source`: another address of this machine, such as 127.0.0.9, hence another visitor."""
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-        client.connect("127.0.0.1", self.port, user, "hunter2", look_for_keys=False, allow_agent=False, timeout=20, banner_timeout=30, auth_timeout=30)  # fmt: skip
+        sock = socket.create_connection(("127.0.0.1", self.port), 30, (source or "127.0.0.1", 0))
+        client.connect("127.0.0.1", self.port, user, "hunter2", look_for_keys=False, allow_agent=False, sock=sock, timeout=20, banner_timeout=30, auth_timeout=30)  # fmt: skip
         return client
 
     def close(self) -> None:
-        pids = tree(self.process.pid)
         try:
             self.process.stdin.close()
             self.process.wait(15)
@@ -160,9 +162,10 @@ class Watched:
         self.kill()
         self.process.wait(10)
         limit = time.time() + 5
-        while time.time() < limit and set(pids[1:]) & set(parents()):
+        while time.time() < limit and self.server in parents().values():
             time.sleep(0.05)
-        self.left = [p for p in pids[1:] if p in parents()]
+        # By their parent: Windows gives the numbers of dead processes to new ones.
+        self.left = [p for p, parent in parents().items() if parent == self.server]
 
 
 def run(client, command: str, timeout: float = 60) -> tuple[int, bytes, bytes]:
@@ -181,8 +184,10 @@ def run(client, command: str, timeout: float = 60) -> tuple[int, bytes, bytes]:
 class Second:
     """Another visitor who types a small command over and over. What matters is the longest wait."""
 
-    def __init__(self, server: Watched, line: str = "id; ls /etc | wc -l"):
-        self.client, self.line = server.visitor(), line
+    def __init__(
+        self, server: Watched, line: str = "id; ls /etc | wc -l", source: str = "127.0.0.200"
+    ):
+        self.client, self.line = server.visitor(source=source), line
         self.channel = self.client.invoke_shell()
         self.channel.settimeout(90)
         self.took: list[float] = []

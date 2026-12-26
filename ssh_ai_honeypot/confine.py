@@ -54,6 +54,7 @@ if sys.platform == "win32":
     kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
     kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]  # fmt: skip
     kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE, *[ctypes.POINTER(ctypes.c_uint64)] * 4]
     kernel32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
@@ -96,7 +97,8 @@ if sys.platform == "win32":
                 kernel32.CloseHandle(job)  # the last handle: the process dies with it
 
     def enter(memory: int) -> list[str]:
-        """Nothing to do from inside: see Cage."""
+        """The limits come from outside, see Cage. Only the priority is lowered here, once started."""
+        kernel32.SetPriorityClass(wintypes.HANDLE(-1), 0x4000)
         return ["memory", "cpu", "children"]
 
     def allow(seconds: float) -> None:
