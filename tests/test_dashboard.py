@@ -520,3 +520,24 @@ def test_nothing_comes_from_elsewhere():
         assert "@import" not in text and not re.search(r"(?:src|href)=.https?:|url\(.?https?:", text), file  # fmt: skip
         assert "style=" not in text or file.suffix == ".js", file
     assert (HERE / "static/fonts/OFL.txt").exists()
+
+
+def test_demo_dashboard_never_touches_the_real_database(settings, tmp_path, monkeypatch):
+    from ssh_ai_honeypot import cli
+
+    chosen = replace(settings, db_path=str(tmp_path / "real.db"))
+    made = []
+    monkeypatch.setattr("ssh_ai_honeypot.demo.seed_all", lambda st, se: made.append(seed(st, se, 5)))  # fmt: skip
+    on = cli.on_demo_data(chosen)
+    assert on.db_path == str(tmp_path / "demo.db") and not (tmp_path / "real.db").exists()
+    cli.on_demo_data(chosen)  # fresh enough: kept as it is
+    assert made == [5]
+    store = Store(on)
+    store.db.execute("UPDATE sessions SET started=started-7200")
+    store.db.commit()
+    store.open_session("mine", "203.0.113.9", 1, started=1.0)  # not invented: never deleted
+    store.close()
+    cli.on_demo_data(chosen)
+    store = Store(on)
+    assert made == [5, 5] and store.one("SELECT COUNT(*) AS n FROM sessions")["n"] == 6
+    store.close()

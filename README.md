@@ -33,8 +33,7 @@ python -m venv .venv
 . .venv/bin/activate            # Windows: .venv\Scripts\Activate.ps1
 pip install .
 cp .env.example .env
-ssh-ai-honeypot demo            # invented sessions, to fill the dashboard
-ssh-ai-honeypot dashboard       # http://127.0.0.1:8787, password printed at start
+ssh-ai-honeypot dashboard --demo   # invented visitors, http://127.0.0.1:8787, password printed at start
 ```
 
 In a second terminal, start the decoy and attack it yourself:

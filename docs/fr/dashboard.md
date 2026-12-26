@@ -1,9 +1,12 @@
 # Tableau de bord
 
 ```bash
-ssh-ai-honeypot demo          # facultatif : sessions inventées
-ssh-ai-honeypot dashboard     # http://127.0.0.1:8787
+ssh-ai-honeypot dashboard          # http://127.0.0.1:8787
+ssh-ai-honeypot dashboard --demo   # le même, sur des visiteurs inventés
 ```
+
+`--demo` se sert de sa propre base, `demo.db`, à côté de la vraie, qui n'est pas ouverte. Pour mêler des visiteurs inventés
+à votre base, lancez `ssh-ai-honeypot demo` ; `demo --remove` les retire.
 
 ## Quatre entrées
 

@@ -329,7 +329,7 @@ input::placeholder { color: var(--dim); opacity: 1; }
   .hours { gap: 2px; }
   .hours li:not(:nth-child(4n + 1)) > .dim { visibility: hidden; }
   .hours svg { height: 110px; }
-  .hours li:not(.peak) > .n { visibility: hidden; }
+  .hours li:not(.peak) > .n, .hours .peak ~ .peak > .n { visibility: hidden; }
   .map .spot, .map .under { display: none; }  /* the list below gives them */
   .lanes li { grid-template-columns: minmax(0, 1fr); }
   .tabs, .choices { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); padding-right: 28px; }

@@ -36,8 +36,7 @@ python -m venv .venv
 . .venv/bin/activate            # Windows : .venv\Scripts\Activate.ps1
 pip install .
 cp .env.example .env
-ssh-ai-honeypot demo            # sessions inventées, pour remplir le tableau de bord
-ssh-ai-honeypot dashboard       # http://127.0.0.1:8787, mot de passe affiché au démarrage
+ssh-ai-honeypot dashboard --demo   # visiteurs inventés, http://127.0.0.1:8787, mot de passe affiché au démarrage
 ```
 
 Dans un second terminal, lancez le leurre et attaquez-le vous-même :

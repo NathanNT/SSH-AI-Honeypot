@@ -7,10 +7,32 @@ import getpass
 import secrets
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from . import __version__
 from .config import ConfigError, Settings
+
+
+def on_demo_data(settings: Settings) -> Settings:
+    """The same settings on demo.db, beside the real database, which is never opened.
+
+    The visitors are invented again when they are older than an hour, or the home page would look empty.
+    """
+    from .demo import seed_all
+    from .store import Store
+
+    chosen = replace(settings, db_path=str(Path(settings.db_path).with_name("demo.db")))
+    store = Store(chosen)
+    try:
+        last = store.one("SELECT MAX(started) AS t FROM sessions WHERE demo=1")["t"]
+        if not last or time.time() - last > 3600:
+            print("Inventing visitors, about half a minute...", flush=True)
+            store.delete_demo()
+            seed_all(store, chosen)
+    finally:
+        store.close()
+    return chosen
 
 
 def parser() -> argparse.ArgumentParser:
@@ -18,7 +40,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("serve", help="run the SSH honeypot")
-    sub.add_parser("dashboard", help="run the private dashboard")
+    board = sub.add_parser("dashboard", help="run the private dashboard")
+    board.add_argument("--demo", action="store_true", help="on invented visitors, in a database of their own")  # fmt: skip
     sub.add_parser("hash-password", help="create HONEY_DASH_PASSWORD_HASH")
     sub.add_parser("check-config", help="validate the settings and list the usable models")
     sub.add_parser("collect", help="receive the events of remote sensors")
@@ -102,7 +125,7 @@ def run(args) -> int:
     if args.command == "dashboard":
         from .dashboard.app import run as run_dashboard
 
-        run_dashboard(settings)
+        run_dashboard(on_demo_data(settings) if args.demo else settings)
         return 0
     if args.command == "check-config":
         from .ai.engine import load_models

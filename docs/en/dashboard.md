@@ -1,9 +1,12 @@
 # Dashboard
 
 ```bash
-ssh-ai-honeypot demo          # optional: invented sessions
-ssh-ai-honeypot dashboard     # http://127.0.0.1:8787
+ssh-ai-honeypot dashboard          # http://127.0.0.1:8787
+ssh-ai-honeypot dashboard --demo   # the same, on invented visitors
 ```
+
+`--demo` uses a database of its own, `demo.db`, beside the real one, which is not opened. To mix invented visitors into your
+database, run `ssh-ai-honeypot demo`; `demo --remove` takes them out.
 
 ## Four entries
 
