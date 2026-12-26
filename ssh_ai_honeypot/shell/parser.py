@@ -161,7 +161,7 @@ class Arithmetic:
 class Function:
     name: str
     body: object
-    size: int
+    source: str
     redirects: list[Redirect] = field(default_factory=list)
 
 
@@ -563,7 +563,7 @@ class Parser:
             self.next()
             if self.tok.kind != "word":
                 raise ShellSyntaxError(self.tok.text.replace("\n", "newline"))
-            return self.function(self.next().text)
+            return self.function(self.next().text, token.start)
         if self.keyword("select"):
             raise Unsupported(token.text)
         if token.kind == "word" and token.word.plain in RESERVED - {"in"}:
@@ -588,7 +588,7 @@ class Parser:
             i += 1
         return None
 
-    def function(self, name: str) -> Function:
+    def function(self, name: str, begin: int) -> Function:
         start = self.tok.start
         if self.tok.kind == "op" and self.tok.text == "(":
             self.next()
@@ -601,7 +601,7 @@ class Parser:
         body = self.command()
         if isinstance(body, Simple | Function):
             raise ShellSyntaxError(self.text[start : start + 1] or "newline")
-        return Function(name, body, self.tokens[self.pos - 1].end - start)
+        return Function(name, body, self.text[begin : self.tokens[self.pos - 1].end])
 
     def case_clause(self) -> Case:
         self.next()
@@ -771,7 +771,7 @@ class Parser:
                 and not node.redirects
                 and node.words[0].plain
             ):
-                return self.function(node.words[0].plain)
+                return self.function(node.words[0].plain, first.start)
             raise ShellSyntaxError("(")
         if not (node.words or node.assigns or node.redirects):
             raise ShellSyntaxError(token.text.replace("\n", "newline"))

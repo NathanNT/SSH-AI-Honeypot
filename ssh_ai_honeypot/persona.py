@@ -194,6 +194,11 @@ class Persona:
             "Human users: see `users` in the request. Timezone UTC."
         )
 
+    def sysctls(self) -> dict[str, str]:
+        """The settings of the kernel, as `sysctl` and /proc/sys show them."""
+        p = self
+        return {"kernel.hostname": p.hostname, "kernel.ostype": "Linux", "kernel.osrelease": KERNEL, "kernel.version": KERNEL_BUILD, "kernel.pid_max": "4194304", "kernel.threads-max": "30861", "kernel.panic": "0", "kernel.randomize_va_space": "2", "kernel.dmesg_restrict": "1", "kernel.kptr_restrict": "0", "kernel.yama.ptrace_scope": "0", "kernel.unprivileged_bpf_disabled": "2", "kernel.unprivileged_userns_clone": "1", "fs.file-max": "9223372036854775807", "fs.nr_open": "1048576", "fs.inotify.max_user_watches": "28698", "vm.swappiness": "60", "vm.nr_hugepages": "0", "vm.overcommit_memory": "0", "vm.max_map_count": "65530", "net.core.somaxconn": "4096", "net.core.rmem_max": "212992", "net.core.wmem_max": "212992", "net.ipv4.ip_forward": "0", "net.ipv4.tcp_syncookies": "1", "net.ipv4.icmp_echo_ignore_all": "0", "net.ipv4.ip_local_port_range": "32768\t60999", "net.ipv4.conf.all.rp_filter": "0", "net.ipv4.tcp_congestion_control": "cubic", "net.ipv6.conf.all.disable_ipv6": "0"}  # fmt: skip
+
     # --- filesystem
     def new_vfs(self, username: str) -> Vfs:
         vfs = Vfs(self.base)
@@ -504,6 +509,16 @@ class Persona:
             "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n",
             0o444,
         )
+        for key, value in self.sysctls().items():
+            path = "/proc/sys/" + key.replace(".", "/")
+            folder = path.rpartition("/")[0]
+            for n in range(3, folder.count("/") + 1):
+                fs.setdefault("/".join(folder.split("/")[: n + 1]), Node("dir", "", 0o555, "root", "root", installed))  # fmt: skip
+            f(path, value + "\n", 0o644, size=0)
+        for folder in ("/sys/class", "/sys/class/dmi", "/sys/class/dmi/id", "/sys/class/net", "/sys/class/net/ens18", "/sys/class/net/lo"):  # fmt: skip
+            d(folder, 0o755)
+        for name, value in (("sys_vendor", "QEMU"), ("product_name", "Standard PC (i440FX + PIIX, 1996)"), ("product_version", "pc-i440fx-8.1"), ("bios_vendor", "SeaBIOS"), ("bios_version", "rel-1.16.2-0-gea1b7a073390-prebuilt.qemu.org"), ("bios_date", "04/01/2014"), ("chassis_vendor", "QEMU"), ("chassis_type", "1")):  # fmt: skip
+            f(f"/sys/class/dmi/id/{name}", value + "\n", 0o444, size=4096)
         for name in ("meminfo", "uptime", "loadavg", "stat"):
             f(f"/proc/{name}", "", 0o444, size=0)
         return fs

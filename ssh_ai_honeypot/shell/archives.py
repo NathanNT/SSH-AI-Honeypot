@@ -23,7 +23,7 @@ from .interp import DELEGATE
 from .programs import ALLOWED_ZIP, fail, hook, say
 
 MOST = 3_000_000  # bytes read or written by one command
-MEMBERS = 400
+MEMBERS = 2000  # as many as a visitor can have files
 
 
 class TooMuch(Exception):
@@ -77,8 +77,9 @@ def walk(sh, path: str, name: str) -> list[tuple[str, str]]:
     if sh.vfs.is_dir(path):
         for child in sh.vfs.listdir(path):
             found += walk(sh, f"{path.rstrip('/')}/{child}", f"{name.rstrip('/')}/{child}")
+            sh.meter.charge(100)
             if len(found) > MEMBERS:
-                return found[:MEMBERS]
+                raise TooMuch
     return found
 
 
@@ -208,7 +209,7 @@ def unpack(sh, io, mode: str, archive: str, place: str, names: list[str], strip:
                 sh.meter.charge(1000)
                 name = info.name.rstrip("/")
                 hit = next((w for w in names if name == w.rstrip("/") or name.startswith(w.rstrip("/") + "/")), "")  # fmt: skip
-                if n >= MEMBERS * 2:
+                if n > MEMBERS:
                     raise TooMuch
                 if names and not hit:
                     continue
@@ -345,7 +346,9 @@ def zipped(sh, argv, io):
     place = sh.path(files[1]) if "-d" in flags and len(files) > 1 else sh.cwd
     try:
         with zipfile.ZipFile(streams_.BytesIO(read(sh, path))) as source:
-            infos = source.infolist()[:MEMBERS]
+            infos = source.infolist()
+            if len(infos) > MEMBERS:
+                raise TooMuch
             if any("l" in f for f in flags):
                 rows = "".join(f"{i.file_size:9d}  {i.date_time[0]}-{i.date_time[1]:02d}-{i.date_time[2]:02d} {i.date_time[3]:02d}:{i.date_time[4]:02d}   {i.filename}\n" for i in infos)  # fmt: skip
                 total = sum(i.file_size for i in infos)
@@ -412,7 +415,7 @@ def cut_files(sh, argv, io):
         parts = [b"".join(rows[i : i + max(1, count)]) for i in range(0, len(rows), max(1, count))]
     else:
         parts = [data[i : i + max(1, step)] for i in range(0, min(len(data), 676 * max(1, step)), max(1, step))]  # fmt: skip
-    if len(parts) > MEMBERS:
+    if len(parts) > 676:
         return fail(io, "split: output file suffixes exhausted")
     for n, part in enumerate(parts):
         end = f"{n:02d}" if "-d" in words else chr(97 + n // 26) + chr(97 + n % 26)

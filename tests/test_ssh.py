@@ -294,3 +294,13 @@ def test_openssh_client(start, tmp_path):
     assert (
         "OpenSSH" in wait_rows(server, "SELECT client FROM sessions WHERE client!=''")[0]["client"]
     )
+
+
+def test_a_session_remembers_its_functions(start):
+    """What a line defines is there for the next one, which runs in another process or not."""
+    client = login(start(), user="guest")
+    t = Terminal(client)
+    for line in ("hi() { echo \"hello $1\"; }", "ulimit -n 4096", "echo x > q; for i in 1 2; do hi $i; done; ulimit -n"):  # fmt: skip
+        shown = t(line + "\r")
+    assert "hello 1" in shown and "hello 2" in shown and "4096" in shown
+    client.close()

@@ -45,6 +45,8 @@ class Node:
     binary: bool = False
     # Where the content came from: "" (system), "attacker" (typed here), "url:<...>", "upload:<...>".
     origin: str = ""
+    # `chattr`: "i" (nothing changes) or "a" (it only grows).
+    fixed: str = ""
 
     @property
     def weight(self) -> int:
@@ -264,8 +266,15 @@ class Vfs:
             self.seen.add("folder", path)
         return out
 
+    @staticmethod
+    def _free(*nodes: Node | None) -> None:
+        if any(n and n.fixed for n in nodes):
+            raise VfsError("Operation not permitted")
+
     def _parent_writable(self, path: str, user: str) -> None:
         parent = self.get(posixpath.dirname(path))
+        if parent and "i" in parent.fixed:
+            raise VfsError("Operation not permitted")
         if parent is None:
             raise VfsError("No such file or directory")
         if parent.kind != "dir":
@@ -293,6 +302,8 @@ class Vfs:
         if node:
             if not self.allowed(node, user, 2):
                 raise VfsError("Permission denied")
+            if node.fixed != "a" or not append:
+                self._free(node)
         else:
             self._parent_writable(path, user)
         if path.startswith("/dev/") and node:
@@ -335,14 +346,21 @@ class Vfs:
         self._parent_writable(path, user)
         self._put(path, Node("link", "", 0o777, user, user, time.time(), len(target), target))
 
-    def remove(self, path: str, user: str) -> None:
+    def removable(self, path: str, user: str) -> tuple[str, Node]:
+        """The real path of what may go, and what it is."""
         path = self.resolve(path, follow=False)
         node = self._raw(path)
         if node is None:
             raise VfsError("No such file or directory")
         self._parent_writable(path, user)
+        prefix = path.rstrip("/") + "/"
+        self._free(node, *(n for p, n in self.overlay.items() if n and n.fixed and p.startswith(prefix)))  # fmt: skip
+        return path, node
+
+    def remove(self, path: str, user: str) -> None:
+        path, node = self.removable(path, user)
+        prefix = path.rstrip("/") + "/"
         if node.kind == "dir":
-            prefix = path.rstrip("/") + "/"
             for p in [p for p in {**self.base, **self.prepared, **self.overlay} if p.startswith(prefix)]:  # fmt: skip
                 self._put(p, None)
         self._put(path, None)
@@ -359,6 +377,7 @@ class Vfs:
             raise VfsError("Invalid argument")
         self._parent_writable(a, user)
         self._parent_writable(b, user)
+        self._free(node, there)
         if there and (there.kind == "dir") != (node.kind == "dir"):
             raise VfsError("Is a directory" if there.kind == "dir" else "Not a directory")
         if there and there.kind == "dir" and self.listdir(b):
@@ -382,6 +401,8 @@ class Vfs:
             raise VfsError("No such file or directory")
         if user != "root" and node.owner != user:
             raise VfsError("Operation not permitted")
+        if "fixed" not in changes:
+            self._free(node)
         self._put(path, replace(node, **changes))
 
     def digest(self) -> str:
@@ -393,6 +414,8 @@ class Vfs:
             node = self.overlay[path]
             h.update(path.encode("utf-8", "replace") + b"\0")
             if node:
-                h.update(f"{node.kind}{node.mode}{node.owner}{node.target}{node.length}\0".encode())
+                h.update(
+                    f"{node.kind}{node.mode}{node.owner}{node.target}{node.length}{node.fixed}\0".encode()
+                )
                 h.update(node.content.encode("utf-8", "replace"))
         return h.hexdigest()[:24]

@@ -216,7 +216,7 @@ def test_the_packages_agree_with_the_machine(sh):
 
 
 def test_a_real_option_is_not_called_invalid(sh):
-    for line in ("systemctl show nginx -p MainPID", "systemctl --property=Id show ssh", "systemctl status nginx -o cat"):  # fmt: skip
+    for line in ("systemctl show nginx", "systemctl --property=WatchdogUSec show ssh", "systemctl status nginx -o cat"):  # fmt: skip
         assert sh(line) == "<model>\n", line
     assert "unrecognized option '--poem'" in sh("systemctl --poem status nginx")
     assert "invalid option -- 'z'" in sh("systemctl -z")
@@ -244,7 +244,7 @@ echo b25l | openssl base64 -d|one
 echo -n one | base32|N5XGK===
 echo é | iconv -f utf8 -t latin1 | xxd|e90a
 apt-cache policy nginx|Installed: 1.22.1
-systemctl show nginx -p MainPID|<model>"""
+systemctl show nginx -p MainPID|MainPID=604"""
 
 
 @pytest.mark.parametrize("case", re.split(r"\n(?=\w+ -|\w+-\w+ |echo |systemctl )", RIGHT), ids=range(16))  # fmt: skip

@@ -10,6 +10,7 @@ import shlex
 
 from ..persona import BASE_USERS, Persona
 from ..shell import External, Shell
+from ..world import PEOPLE
 from .cloak import Cloak
 from .grammar import NAME, NoQuestion, paths, readable
 
@@ -104,8 +105,12 @@ USERS = {u[0] for u in BASE_USERS}
 SHAPES = {
     "date": r"\d{4}-\d\d-\d\d \d\d:\d\d UTC",
     "network": r"ens18 [\d.]{7,15}/24, gateway [\d.]{7,15}",
-    "users": r"root|[a-z_][a-z0-9_-]{0,31} \(uid \d{1,6}\)",
 }
+# The accounts of the persona and those of the fictional company: there are no others.
+ACCOUNTS = {"root", "deploy (uid 1000)", "svc-backup (uid 1003)", *(f"{login} (uid {uid})" for login, uid, *_ in PEOPLE)}  # fmt: skip
+SERVICES = set("ssh http https mysql mariadb postgresql postgres redis smtp imap pop3 ftp sftp ldap ldaps smb nfs dns ntp snmp rdp vnc git docker registry elasticsearch grafana prometheus rabbitmq mongodb memcached mqtt proxy vpn backup rsync cups ipp syslog other".split())  # fmt: skip
+PORT = r"\d{1,5}/\w{1,20}"
+MACHINE = re.compile(rf"machine ({NAME.pattern}) (\d{{1,3}}(?:\.\d{{1,3}}){{3}}) \(((?:{PORT}(?:, {PORT}){{0,9}})?)\)", re.A)  # fmt: skip
 
 
 def script_of(shell: Shell, name: str) -> str | None:
@@ -124,7 +129,8 @@ def script_of(shell: Shell, name: str) -> str | None:
 def facts(shell: Shell, request: External, can_delegate: bool) -> dict:
     """What there is to know of one command, as the visitor left it."""
     persona, stage = shell.persona, shell.vfs.stage
-    reachable = [x for x in stage.scene.summary() if x.startswith(("machine", "database"))] if stage else []  # fmt: skip
+    hosts = sorted(stage.scene.hosts.items()) if stage and stage.scene else []
+    reachable = [[name, h["address"], [[s["port"], s["name"]] for s in h["services"]]] for name, h in hosts]  # fmt: skip
     users = [f"{n} (uid {u})" for n, u, _ in persona.world.users(persona.hostname)] if persona.world else ["deploy (uid 1000)"]  # fmt: skip
     argv, stdin, whole = list(request.argv), request.stdin or "", request.whole
     if len(argv) == 2 and argv[0].rpartition("/")[2] in ("python3", "perl", "php"):
@@ -141,9 +147,15 @@ def facts(shell: Shell, request: External, can_delegate: bool) -> dict:
         "whole": whole,
         "stdout_is_pipe": bool(request.io.piped),
         "argv": argv,
-        "reachable_on_network": [x[:200] for x in reachable[:40]],
+        "reachable_on_network": reachable[:10],
         "can_delegate": can_delegate,
     }
+
+
+def machine(cloak: Cloak, name: str, address: str, services: list) -> str:
+    """A prepared machine. Its name was chosen by a model: a drawn one stands for it, as for any text."""
+    ports = ", ".join(f"{port}/{kind if kind in SERVICES else 'other'}" for port, kind in services)
+    return f"machine {cloak.name(name)} {cloak.addresses(address)} ({ports})"
 
 
 def question(raw: dict, cloak: Cloak) -> dict:
@@ -162,7 +174,7 @@ def question(raw: dict, cloak: Cloak) -> dict:
             "stdin": stdin,
             "stdout_is_pipe": raw["stdout_is_pipe"],
             "command": cloak.addresses(command),
-            "reachable_on_network": [cloak.addresses(x) for x in raw["reachable_on_network"]],
+            "reachable_on_network": [machine(cloak, *x) for x in raw["reachable_on_network"]],
             "can_delegate": raw["can_delegate"],
         }
     except ValueError as exc:
@@ -178,7 +190,7 @@ def valid(data) -> dict:
     """The question as the broker receives it, or ValueError.
 
     It must be one that `question` can make: read again by the same grammar, it does not change. A server
-    that was taken over cannot send its own words this way, except in the names of the prepared machines.
+    that was taken over cannot send its own words this way.
     """
 
     def need(ok: bool) -> None:
@@ -192,14 +204,18 @@ def valid(data) -> dict:
     need(isinstance(data, dict) and set(data) == FIELDS)
     need(all(isinstance(data[k], bool) for k in ("stdout_is_pipe", "can_delegate")))
     need(all(isinstance(data[k], str) and len(data[k]) <= 4000 for k in ("user", "cwd", "date", "network", "lang", "stdin", "command")))  # fmt: skip
-    for key, many, most in (("users", 12, 60), ("reachable_on_network", 40, 200)):
+    for key, many, most in (("users", 12, 60), ("reachable_on_network", 10, 400)):
         need(isinstance(data[key], list) and len(data[key]) <= many)
         need(all(isinstance(x, str) and len(x) <= most for x in data[key]))
     need(data["user"] in USERS or NAME.fullmatch(data["user"]) is not None)
     need(data["cwd"] in paths() or NAME.fullmatch(data["cwd"][1:]) is not None)
     need(data["lang"] in LANGS)
-    for key, shape in SHAPES.items():
-        need(all(re.fullmatch(shape, x, re.A) for x in ([data[key]] if key != "users" else data[key])))  # fmt: skip
+    need(all(re.fullmatch(shape, data[key], re.A) for key, shape in SHAPES.items()))
+    need(set(data["users"]) <= ACCOUNTS and len(set(data["users"])) == len(data["users"]))
+    for line in data["reachable_on_network"]:
+        found = MACHINE.fullmatch(line)
+        need(found is not None)
+        need(all(x.partition("/")[2] in SERVICES for x in found[3].split(", ") if x))
     try:
         again = readable(shlex.split(data["command"]), data["stdin"], ours)
     except NoQuestion as exc:

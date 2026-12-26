@@ -17,6 +17,7 @@ from . import parser as P
 from .arith import Arith
 from .blobs import Blob, blob_of
 
+BARE = (".programs", ".python", ".processes", ".awk", ".sed")  # what `bare` leaves to a model
 MAX_STEPS = 30_000
 MAX_OUTPUT = 2 * 1024 * 1024  # in a pipe or $(...); a file has its own limit
 MAX_BINARY = 512 * 1024  # of a program, for a command that wants all of it at once
@@ -242,7 +243,9 @@ class Shell:
     loops: int = 0  # around the current command, in the same process
     stack: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
     args: list[str] = field(default_factory=lambda: ["-bash"])
-    functions: dict[str, P.Function] = field(default_factory=dict)
+    functions: dict[str, str] = field(default_factory=dict)  # name -> source
+    read_functions: dict[str, tuple[str, object]] = field(default_factory=dict)
+    limits: dict[str, str] = field(default_factory=dict)  # `ulimit`, by letter
     frames: list[dict[str, str | None]] = field(default_factory=list)  # `local` of each call
     line_no: int = 1
     current: str = ""  # the line being run, which `history` shows too
@@ -602,8 +605,8 @@ class Shell:
         if isinstance(node, P.Simple):
             return self.simple(node, io, in_pipe)
         if isinstance(node, P.Function):
-            kept = {**self.functions, node.name: node}
-            if sum(f.size + 100 for f in kept.values()) > MAX_FUNCTIONS:
+            kept = {**self.functions, node.name: node.source}
+            if sum(len(f) + 100 for f in kept.values()) > MAX_FUNCTIONS:
                 raise LimitReached
             self.functions = kept
             return 0
@@ -682,7 +685,13 @@ class Shell:
             values[0], values[2] = self.arith(values[0]), self.arith(values[2])
         return single(self, ["test", *values], io) == 0
 
-    def call(self, function: P.Function, argv: list[str], io: IO) -> int:
+    def call(self, source: str, argv: list[str], io: IO) -> int:
+        known = self.read_functions.get(argv[0])
+        if known is None or known[0] != source:
+            self.meter.charge(len(source))
+            function = P.parse(source).lists[0].items[0][1].commands[0]
+            known = self.read_functions[argv[0]] = (source, function)
+        function = known[1]
         saved, frame = self.args, {}
         self.args = [saved[0], *argv[1:]]
         self.frames.append(frame)
@@ -807,7 +816,7 @@ class Shell:
         else:
             io.err.write(f"{self.prefix}: {name[:200]}: command not found\n")
             return 127
-        if handler and not (self.bare and handler.__module__.endswith((".programs", ".python"))):
+        if handler and not (self.bare and handler.__module__.endswith(BARE)):
             try:
                 result = handler(self, [name, *argv[1:]], io)
             except VfsError as exc:
@@ -869,6 +878,10 @@ class Shell:
             or node.content.startswith("\x7fELF")
         ):
             self.sleep(0.4)
+            if node.origin == "built here" and node.content:  # see `printed` in programs.py
+                status, _, shown = node.content.partition("\n")
+                io.out.write(shown)
+                return int(status)
             return 0
         return self.run_script(node.content, argv, io)
 

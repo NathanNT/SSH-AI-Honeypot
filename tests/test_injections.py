@@ -122,8 +122,8 @@ def test_no_word_of_the_visitor_leaves(copy, make_shell, line):
 
 
 @pytest.mark.parametrize("line", [
-    "lsof -c nginx -p 604", "ps -eo pid,ppid,cmd --sort=-%mem", "df -i /var", "journalctl -u nginx --since '1 hour ago' -o cat", "systemctl show nginx -p MainPID -p ActiveState", "ip -s link", "openssl ciphers -v", "lsblk -o NAME,WSAME,WWN",
-    "perl -e 'print join(\",\", map { $_*2 } 1..5), \"\\n\"'", "awk 'BEGIN { for (i=0;i<3;i++) printf \"%d-\", i }'", "php -r 'print_r(array_reverse([1,2,3]));'", "python3 -c 'import random; print(random.randint(1, 6))'",
+    "lsof -c nginx -p 604", "ps -L -p 604 -o pid,cmd", "df -i /var", "journalctl -u nginx --since '1 hour ago' -o cat", "systemctl show nginx -p ExecStart -p TasksMax", "ip -s link", "openssl ciphers -v", "lsblk -o NAME,WSAME,WWN",
+    "perl -e 'print join(\",\", map { $_*2 } 1..5), \"\\n\"'", "php -r 'print_r(array_reverse([1,2,3]));'", "python3 -c 'import random; print(random.randint(1, 6))'",
 ])  # fmt: skip
 def test_what_a_program_knows_leaves(copy, make_shell, line):
     engine, _model = copy()

@@ -84,22 +84,22 @@ def texts(value, count: int = 20_000, limit: int = MAX_MESSAGE) -> list[str]:
 def pack_node(path: str, node: Node | None) -> list:
     if node is None:
         return [path]
-    return [path, node.kind, node.content, node.mode, node.owner, node.group, node.mtime, node.size, node.target, node.binary, node.origin]  # fmt: skip
+    return [path, node.kind, node.content, node.mode, node.owner, node.group, node.mtime, node.size, node.target, node.binary, node.origin, node.fixed]  # fmt: skip
 
 
 def unpack_node(row) -> tuple[str, Node | None]:
-    if not isinstance(row, list) or len(row) not in (1, 11):
+    if not isinstance(row, list) or len(row) not in (1, 12):
         raise WireError("file expected")
     path = text(row[0], MAX_PATH)
     if not path.startswith("/"):
         raise WireError("path expected")
     if len(row) == 1:
         return path, None
-    _, kind, content, mode, owner, group, mtime, size, target, binary, origin = row
-    if kind not in ("file", "dir", "link") or type(binary) is not bool:
+    _, kind, content, mode, owner, group, mtime, size, target, binary, origin, fixed = row
+    if kind not in ("file", "dir", "link") or type(binary) is not bool or fixed not in ("", "i", "a", "ai"):  # fmt: skip
         raise WireError("file expected")
     size = None if size is None else whole(size, 0, 2**40)
-    return path, Node(kind, text(content, MAX_FILE_BYTES), whole(mode, 0, 0o7777), text(owner, 300), text(group, 300), number(mtime), size, text(target, MAX_PATH), binary, text(origin, 1000))  # fmt: skip
+    return path, Node(kind, text(content, MAX_FILE_BYTES), whole(mode, 0, 0o7777), text(owner, 300), text(group, 300), number(mtime), size, text(target, MAX_PATH), binary, text(origin, 1000), fixed)  # fmt: skip
 
 
 def batches(rows: dict[str, Node | None]):
@@ -134,7 +134,7 @@ def unpack_env(value) -> dict[str, str]:
 
 
 def pack_state(shell) -> dict:
-    return {"user": shell.user, "cwd": shell.cwd, "env": shell.env, "stack": shell.stack, "args": shell.args, "status": shell.status}  # fmt: skip
+    return {"user": shell.user, "cwd": shell.cwd, "env": shell.env, "stack": shell.stack, "args": shell.args, "status": shell.status, "functions": shell.functions, "limits": shell.limits}  # fmt: skip
 
 
 def unpack_state(shell, value) -> None:
@@ -148,8 +148,11 @@ def unpack_state(shell, value) -> None:
         stack.append((text(level[0], 300), text(level[1], MAX_PATH), unpack_env(level[2])))
     env, args = unpack_env(value.get("env")), texts(value.get("args"))
     held = sum(len(k) + len(v) for e in (env, *(s[2] for s in stack)) for k, v in e.items())
+    functions, limits = unpack_env(value.get("functions")), unpack_env(value.get("limits"))
+    held += sum(len(k) + len(v) for e in (functions, limits) for k, v in e.items())
     if held + sum(map(len, args)) > MAX_HELD or not args:
         raise WireError("session too large")
     user, cwd = text(value.get("user"), 300), text(value.get("cwd"), MAX_PATH)
     shell.status = whole(value.get("status"), -(2**31))
     shell.user, shell.cwd, shell.env, shell.stack, shell.args = user, cwd, env, stack, args
+    shell.functions, shell.limits = functions, limits

@@ -306,7 +306,7 @@ def first_word(command: str) -> str:
 def judge_question(data: dict) -> tuple[int, str]:
     """What a model would read of one command. It holds no word of the visitor: this is the second look."""
     verdicts = [judge(data[k]) for k in ("command", "stdin")]
-    verdicts += [judge(x) for x in data["reachable_on_network"]]
+    verdicts += [judge(x) for key in ("users", "reachable_on_network") for x in data[key]]
     return max(verdicts, key=lambda v: v[0])
 
 

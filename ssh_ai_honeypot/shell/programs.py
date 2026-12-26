@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 from ..persona import CPU_COUNT, CPU_MODEL, KERNEL, KERNEL_BUILD, MEM_KB, PROCESSES, stable_int
 from ..vfs import VfsError
-from . import database, python  # noqa: F401 - their commands first: some are completed below
+from . import awk, database, processes, python, sed  # noqa: F401 - their commands first: some are completed below
 from .commands import (
     COMMANDS,
     cmd,
@@ -28,6 +28,7 @@ from .commands import (
     opts,
     stopped,
     to_bytes,
+    unescape,
 )
 from .interp import DELEGATE, IO
 
@@ -187,21 +188,33 @@ def when(sh) -> tuple[str, str]:
 
 @cmd("systemctl")
 def systemctl(sh, argv, io):
-    options = [a for a in argv[1:] if a.startswith("-")]
-    verb, *names = [a for a in argv[1:] if not a.startswith("-")] or ["list-units"]
+    options, plain, i = [], [], 1
+    while i < len(argv):  # some options take the next word
+        if argv[i] in ("-p", "-n", "-t", "-o", "--property", "--type", "--state", "--lines", "--output") and i + 1 < len(argv):  # fmt: skip
+            options.append(f"--{ {'-p': 'property', '-n': 'lines', '-t': 'type', '-o': 'output'}.get(argv[i], argv[i][2:]) }={argv[i + 1]}")  # fmt: skip
+            i += 2
+            continue
+        (options if argv[i].startswith("-") else plain).append(argv[i])
+        i += 1
+    verb, *names = plain or ["list-units"]
     state = Units(sh)
-    handled = r"--(?:type|state|no-pager|no-legend|all|now|quiet|full|lines|failed|plain|user|system|runtime|force)(?:=[\w,.-]{1,40})?|-[alqnft]"
+    handled = r"--(?:type|state|no-pager|no-legend|all|now|quiet|full|lines|failed|plain|user|system|runtime|force|no-block|property|value)(?:=[\w,.-]{1,80})?|-[alqnft]|-p[\w,]+"
     if any(not re.fullmatch(handled, o) for o in options):  # the others exist too, or are refused
         wrong = bad_option("systemctl", [argv[0], *options], "p:o:H:M:s:t:n:P:laqfriTh", ("property=", "output=", "host=", "machine=", "signal=", "value", "json=", "help", "version", "type=", "state=", "lines=", "no-pager", "no-legend", "no-reload", "no-block", "no-wall", "no-ask-password", "all", "recursive", "reverse", "after", "before", "with-dependencies", "job-mode=", "show-types", "now", "quiet", "wait", "full", "failed", "plain", "user", "system", "global", "runtime", "force", "root=", "image=", "preset-mode=", "kill-whom=", "what=", "legend=", "timestamp=", "check-inhibitors=", "dry-run", "firmware-setup", "boot-loader-menu=", "message=", "mkdir", "read-only", "marked", "drop-in="))  # fmt: skip
         return fail(io, wrong) if wrong else DELEGATE
     if verb in ("list-units", "list-unit-files") or "--failed" in options:
         if "--failed" in options or "failed" in "".join(options):
+            bad = [u for u in processes.own_units(sh) if u.state == "failed"]
+            if bad:
+                return say(io, f"  UNIT{'':<{max(0, len(bad[0].name) - 3)}}LOAD   ACTIVE SUB    DESCRIPTION\n" + "".join(f"● {u.name} loaded failed failed {u.about}\n" for u in bad) + f"\n{len(bad)} loaded units listed.\n")  # fmt: skip
             return say(io, "  UNIT LOAD ACTIVE SUB DESCRIPTION\n0 loaded units listed.\n")
         if verb == "list-unit-files":
             rows = [f"{u + '.service':<42} {d[4]:<15} {'-' if d[4] == 'static' else 'enabled'}" for u, d in sorted(UNITS.items())]  # fmt: skip
+            rows = sorted([*rows, *(f"{u.name:<42} {'enabled' if u.enabled else 'disabled' if u.wanted else 'static':<15} {'enabled' if u.wanted else '-'}" for u in processes.own_units(sh))])  # fmt: skip
             return say(io, f"{'UNIT FILE':<42} {'STATE':<15} PRESET\n" + "\n".join(rows) + f"\n\n{len(rows)} unit files listed.\n")  # fmt: skip
         live = {u: d for u, d in sorted(UNITS.items()) if state.get(u, "active") == "active"}
         rows = [f"  {u + '.service':<28} loaded active running {d[0]}" for u, d in live.items()]
+        rows = sorted([*rows, *(f"  {u.name:<28} loaded active running {u.about}" for u in processes.own_units(sh) if u.state == "active")])  # fmt: skip
         head = "" if "--no-legend" in options else f"  {'UNIT':<28} LOAD   ACTIVE SUB     DESCRIPTION\n"  # fmt: skip
         tail = "" if "--no-legend" in options else f"\nLOAD   = Reflects whether the unit definition was properly loaded.\nACTIVE = The high-level unit activation state, i.e. generalization of SUB.\nSUB    = The low-level unit activation state, values depend on unit type.\n{len(rows)} loaded units listed. Pass --all to see loaded but inactive units, too.\nTo show all installed unit files use 'systemctl list-unit-files'.\n"  # fmt: skip
         return say(io, head + "\n".join(rows) + "\n" + tail)
@@ -220,6 +233,12 @@ def systemctl(sh, argv, io):
         name = unit(given)
         full = name if re.search(r"\.(?:socket|timer|target|mount|slice|path|scope)$", name) else name + ".service"  # fmt: skip
         known = UNITS.get(name)
+        own = None if known else processes.own_unit(sh, full)
+        if own:
+            status = own_systemctl(sh, io, verb, own, options) or status
+            if status is DELEGATE:
+                return DELEGATE
+            continue
         active = state.get(name, "active") if known else "inactive"
         if verb == "is-active":
             io.out.write(active + "\n")
@@ -239,7 +258,12 @@ def systemctl(sh, argv, io):
             status = fail(io, text, 4 if verb == "status" else 1 if verb == "cat" else 5)
         elif verb == "status":
             status = status or describe_unit(sh, io, name, active)
-        elif verb in ("show", "cat"):
+        elif verb == "show":
+            enabled = state.get(name + "!", known[4])
+            shown = show_unit(io, options, {"Id": full, "Names": full, "Description": known[0], "LoadState": "loaded", "ActiveState": active, "SubState": "running" if active == "active" else "dead", "FragmentPath": f"/lib/systemd/system/{full}", "UnitFileState": enabled, "UnitFilePreset": "enabled", "MainPID": str(known[1] if active == "active" else 0), "Type": "notify" if name in ("ssh", "mariadb") else "forking" if name == "nginx" else "simple", "Restart": "on-failure"})  # fmt: skip
+            if not shown:
+                return DELEGATE
+        elif verb == "cat":
             return DELEGATE
         elif sh.user != "root":
             return denied(io, f"{verb} {full}")
@@ -256,6 +280,36 @@ def systemctl(sh, argv, io):
         elif verb in ("start", "restart", "try-restart", "reload-or-restart"):
             state[name] = "active"
     return status
+
+
+def show_unit(io, options: list[str], facts: dict[str, str]) -> bool:
+    """`show -p A,B`: False when one of them is not known here, or when everything is asked."""
+    asked = [a.partition("=")[2] or a[2:] for a in options if re.fullmatch(r"-p\w[\w,]*|--property=[\w,]+", a)]  # fmt: skip
+    names = [n for a in asked for n in a.split(",")]
+    if not names or any(n not in facts for n in names):
+        return False
+    io.out.write("".join((facts[n] if "--value" in options else f"{n}={facts[n]}") + "\n" for n in names))  # fmt: skip
+    return True
+
+
+def own_systemctl(sh, io, verb: str, unit, options: list[str]) -> int:
+    """A unit that the visitor wrote."""
+    if verb == "status":
+        return processes.describe(sh, io, unit)
+    if verb == "cat":
+        return say(io, f"# {unit.path}\n{sh.read(unit.path)}")
+    if verb == "is-active":
+        return say(io, unit.state + "\n", 0 if unit.state == "active" else 3)
+    if verb == "is-failed":
+        return say(io, unit.state + "\n", int(unit.state != "failed"))
+    if verb == "is-enabled":
+        return say(io, ("enabled" if unit.enabled else "disabled" if unit.wanted else "static") + "\n", int(not unit.enabled and bool(unit.wanted)))  # fmt: skip
+    if verb == "show":
+        facts = {"Id": unit.name, "Names": unit.name, "Description": unit.about, "LoadState": "loaded", "ActiveState": unit.state, "SubState": {"active": "running", "failed": "failed"}.get(unit.state, "dead"), "FragmentPath": unit.path, "UnitFileState": "enabled" if unit.enabled else "disabled", "MainPID": str(unit.pid if unit.state == "active" else 0), "Type": unit.kind}  # fmt: skip
+        return 0 if show_unit(io, options, facts) else DELEGATE
+    if sh.user != "root":
+        return denied(io, f"{verb} {unit.name}")
+    return processes.change(sh, io, unit, verb, "--now" in options)
 
 
 def denied(io, what: str) -> int:
@@ -278,6 +332,25 @@ def describe_unit(sh, io, name: str, active: str) -> int:
     return 0
 
 
+@cmd("arp")
+def arp(sh, argv, io):
+    """The neighbours of the machine: its router, and the company that it plays in."""
+    words = [a for a in argv[1:] if not a.startswith("-")]
+    flags = "".join(a[1:] for a in argv[1:] if a.startswith("-"))
+    if re.search(r"[^anev]", flags):
+        return DELEGATE
+    p = sh.persona
+    known = {p.gateway: "_gateway"} | {a: n for n, a in p.neighbours().items() if a != p.private_ip}
+    if words:
+        known = {a: n for a, n in known.items() if words[0] in (a, n)}
+        if not known:
+            return fail(io, f"{words[0]} ({words[0]}) -- no entry", 1)
+    rows = [(a, a if "n" in flags else n, f"bc:24:11:{stable_int(a, 16, 255):02x}:{stable_int(a + 'b', 16, 255):02x}:{stable_int(a + 'c', 16, 255):02x}") for a, n in known.items()]  # fmt: skip
+    if "a" in flags:
+        return say(io, "".join(f"{'?' if 'n' in flags else n} ({a}) at {mac} [ether] on ens18\n" for a, n, mac in rows))  # fmt: skip
+    return say(io, f"{'Address':<24} {'HWtype':<7} {'HWaddress':<19} {'Flags Mask':<21} Iface\n" + "".join(f"{n:<24} {'ether':<7} {mac:<19} {'C':<21} ens18\n" for a, n, mac in rows))  # fmt: skip
+
+
 @cmd("service")
 def service(sh, argv, io):
     words = argv[1:]
@@ -285,7 +358,7 @@ def service(sh, argv, io):
         return say(io, "".join(f" [ {'+' if Units(sh).get(x, 'active') == 'active' else '-'} ]  {x}\n" for x in SYSV))  # fmt: skip
     if len(words) < 2:
         return fail(io, "Usage: service < option > | --status-all | [ service_name [ command | --full-restart ] ]")  # fmt: skip
-    if unit(words[0]) not in UNITS:
+    if unit(words[0]) not in UNITS and not processes.own_unit(sh, words[0]):
         return fail(io, f"{words[0]}: unrecognized service")
     if words[1] not in ("start", "stop", "restart", "reload", "force-reload", "status"):
         return fail(io, f"Usage: /etc/init.d/{words[0]} {{start|stop|reload|force-reload|restart|status}}")  # fmt: skip
@@ -728,7 +801,7 @@ def small(sh, argv, io):
 @cmd("sysctl")
 def sysctl(sh, argv, io):
     p, words = sh.persona, [a for a in argv[1:] if a not in ("-w", "-n", "-q", "-e", "-r")]
-    table = {"kernel.hostname": p.hostname, "kernel.ostype": "Linux", "kernel.osrelease": KERNEL, "kernel.version": KERNEL_BUILD, "kernel.pid_max": "4194304", "kernel.threads-max": "30861", "kernel.panic": "0", "kernel.randomize_va_space": "2", "kernel.dmesg_restrict": "1", "kernel.kptr_restrict": "0", "kernel.yama.ptrace_scope": "0", "kernel.unprivileged_bpf_disabled": "2", "kernel.unprivileged_userns_clone": "1", "fs.file-max": "9223372036854775807", "fs.nr_open": "1048576", "fs.inotify.max_user_watches": "28698", "vm.swappiness": "60", "vm.nr_hugepages": "0", "vm.overcommit_memory": "0", "vm.max_map_count": "65530", "net.core.somaxconn": "4096", "net.core.rmem_max": "212992", "net.core.wmem_max": "212992", "net.ipv4.ip_forward": "0", "net.ipv4.tcp_syncookies": "1", "net.ipv4.icmp_echo_ignore_all": "0", "net.ipv4.ip_local_port_range": "32768\t60999", "net.ipv4.conf.all.rp_filter": "0", "net.ipv4.tcp_congestion_control": "cubic", "net.ipv6.conf.all.disable_ipv6": "0"}  # fmt: skip
+    table = p.sysctls()
     for key in table:
         path = "/proc/sys/" + key.replace(".", "/")
         if sh.vfs.exists(path):
@@ -983,9 +1056,13 @@ def tools(sh, argv, io):
         return compare(sh, name, flags, files, io)
     if name == "shuf":
         return DELEGATE
-    allowed = {"nl": r"-(?:b?a|ba)", "xxd": r"$^", "hexdump": r"-C", "od": r"-c", "fold": r"-(?:w ?)?\d{1,4}|-s|-w", "paste": r"-s|-d.?", "expand": r"$^", "strings": r"-a"}[name]  # fmt: skip
+    allowed = {"nl": r"-(?:b?a|ba)", "xxd": r"$^", "hexdump": r"-C", "od": r"-c|-An|-v|-t[xduoc]?[1248]?z?|-A|-[NjA]\d+|-[NjA]|-[xbd]", "fold": r"-(?:w ?)?\d{1,4}|-s|-w", "paste": r"-s|-s?d.*", "expand": r"$^", "strings": r"-a"}[name]  # fmt: skip
     if any(not re.fullmatch(allowed, f) for f in flags):
         return DELEGATE
+    if name == "od" and any(f not in ("-c",) for f in flags):
+        return od(sh, words, io)
+    if name == "paste":
+        return paste(sh, words, io)
     if name == "fold":
         width = next((int(m[0]) for w in words if (m := re.search(r"\d+", w)) and (w in flags or is_number(w))), 80)  # fmt: skip
         files = [f for f in files if not is_number(f)]
@@ -1009,11 +1086,6 @@ def tools(sh, argv, io):
         return say(io, "".join("\n".join(line[i : i + width] for i in range(0, max(1, len(line)), width)) + "\n" for line in lines_of(whole)), status)  # fmt: skip
     if name == "expand":
         return say(io, whole.expandtabs(8), status)
-    if name == "paste":
-        columns = [lines_of(t) for t in texts]
-        if flags:
-            return DELEGATE
-        return say(io, "".join("\t".join(c[i] if i < len(c) else "" for c in columns) + "\n" for i in range(max(map(len, columns), default=0))), status)  # fmt: skip
     if name == "strings":
         return say(io, "".join(m + "\n" for m in re.findall(r"[ -~\t]{4,}", whole)), status) if whole or not files else DELEGATE  # fmt: skip
     data, out = to_bytes(whole)[:60_000], []
@@ -1040,6 +1112,75 @@ def tools(sh, argv, io):
     if name != "xxd" and data:
         out.append(f"{len(data):08x}\n" if name == "hexdump" and flags else f"{len(data):07x}\n" if name == "hexdump" else f"{len(data):07o}\n")  # fmt: skip
     return say(io, "".join(out), status)
+
+
+SHOWN = {0: "\\0", 7: "\\a", 8: "\\b", 9: "\\t", 10: "\\n", 11: "\\v", 12: "\\f", 13: "\\r"}
+
+
+def od(sh, words: list[str], io) -> int:
+    """`-A n -t x1 -N 4 -j 2`, and the old letters."""
+    parsed = opts(["od", *words], "A:t:N:j:vxbdc")
+    if parsed is None:
+        return DELEGATE
+    flags, files = parsed
+    characters = "c" in flags or flags.get("t") == "c"
+    if characters:
+        flags["t"] = "x1"
+    kind = next((v for k, v in (("x", "x2"), ("b", "o1"), ("d", "u2")) if k in flags), str(flags.get("t", "o2")))  # fmt: skip
+    base, m = str(flags.get("A", "o")), re.fullmatch(r"([xduo])([1248]?)", kind.removesuffix("z"))
+    if not m or base not in "ndox" or any(not is_number(str(flags.get(k, "0"))) for k in "Nj"):
+        return DELEGATE
+    status, data = 0, b""
+    most = int(flags["N"]) if "N" in flags else 60_000
+    for _label, text in inputs(sh, files, io, "od"):
+        status = status if text is not None else 1
+        data += to_bytes((text or "")[:60_000])
+    skip = int(flags.get("j", 0))
+    data = data[skip : skip + min(most, 60_000)]
+    sh.meter.charge(len(data) * 8)
+    size, letter = int(m[2] or 4), m[1]
+    width = {"x": {1: 2, 2: 4, 4: 8, 8: 16}, "o": {1: 3, 2: 6, 4: 11, 8: 22}, "u": {1: 3, 2: 5, 4: 10, 8: 20}, "d": {1: 4, 2: 6, 4: 11, 8: 20}}[letter][size]  # fmt: skip
+    mark = lambda n: "" if base == "n" else f"{n:07{base}}" if base != "x" else f"{n:06x}"  # noqa: E731
+    out, last, starred = [], None, False
+    for at in range(0, len(data), 16):
+        row = data[at : at + 16]
+        if row == last and len(row) == 16 and "v" not in flags:
+            out += [] if starred else ["*\n"]
+            starred = True
+            continue
+        last, starred = row, False
+        cells = [int.from_bytes(row[i : i + size].ljust(size, b"\0"), "little", signed=letter == "d") for i in range(0, len(row), size)]  # fmt: skip
+        fill = "0" if letter in "xo" else ""
+        if characters:
+            out.append(mark(skip + at) + "".join(f"{SHOWN.get(b) or (chr(b) if 32 <= b < 127 else format(b, '03o')):>4}" for b in row) + "\n")  # fmt: skip
+            continue
+        out.append(mark(skip + at) + "".join(" " + f"{c:{fill}{width}{letter if letter in 'xo' else 'd'}}" for c in cells) + (" " * ((16 - len(row)) // size * (width + 1)) + f"  >{''.join(chr(b) if 32 <= b < 127 else '.' for b in row)}<" if kind[-1] == "z" else "") + "\n")  # fmt: skip
+    if base != "n":
+        out.append(mark(skip + len(data)) + "\n")
+    return say(io, "".join(out), status)
+
+
+def paste(sh, words: list[str], io) -> int:
+    if "" in words:  # `-d ''`: nothing between the columns
+        words = ["\\0" if w == "" else w for w in words]
+    parsed = opts(["paste", *words], "sd:")
+    if parsed is None:
+        return DELEGATE
+    flags, files = parsed
+    marks = re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "0": ""}.get(m[1], m[1]), flags["d"]) if "d" in flags else "\t"  # fmt: skip
+    if len(flags.get("d", "x")) < 1:
+        return DELEGATE
+    columns = [lines_of(t or "") for _n, t in inputs(sh, files, io, "paste")]
+    if len(files) > 1 and files.count("-") > 1:  # each `-` takes a line in turn
+        rows = columns[files.index("-")]
+        turn = iter(range(files.count("-")))
+        columns = [rows[next(turn) :: files.count("-")] if f == "-" else c for f, c in zip(files, columns, strict=True)]  # fmt: skip
+    if "s" not in flags:
+        columns = [[c[i] if i < len(c) else "" for c in columns] for i in range(max(map(len, columns), default=0))]  # fmt: skip
+    for row in columns:
+        sh.meter.charge(sum(map(len, row)) + len(row))
+        io.out.write("".join(cell + (marks[i % len(marks)] if marks and i < len(row) - 1 else "") for i, cell in enumerate(row)) + "\n")  # fmt: skip
+    return 0
 
 
 def expr(io, words: list[str]) -> int:
@@ -1293,11 +1434,38 @@ def compile_(sh, io, name: str, words: list[str], sources: list[str]):
             return fail(io, "/usr/bin/ld: /usr/lib/gcc/x86_64-linux-gnu/12/../../../x86_64-linux-gnu/Scrt1.o: in function `_start':\n(.text+0x17): undefined reference to `main'\ncollect2: error: ld returned 1 exit status")  # fmt: skip
     where = next((words[i + 1] for i, w in enumerate(words[:-1]) if w == "-o"), None)
     made = [where] if where else [re.sub(r"\.\w+$", ".o", f.rpartition("/")[2]) for f in sources] if "-c" in words else ["a.out"]  # fmt: skip
+    shown = "" if "-c" in words else printed("".join(sh.read(f)[:MAX_FILE] for f in sources))
     for path in made:
         size = stable_int("made" + "".join(sources), 15900, 16900)
-        sh.vfs.write(sh.path(path), "", sh.user, origin="built here", size=size, binary=True)
+        sh.vfs.write(sh.path(path), shown, sh.user, origin="built here", size=size, binary=True)
         sh.vfs.chattr(sh.path(path), sh.user, mode=0o644 if "-c" in words else 0o755)
     return 0
+
+
+def printed(source: str) -> str:
+    """The status and the output of a program that only prints constants. Nothing for any other."""
+    body = re.sub(r"/\*.*?\*/|^\s*#[^\n]*|//[^\n\"]*$", " ", source, flags=re.S | re.M).strip()
+    m = re.fullmatch(r"(?:int|void)?\s*main\s*\([\w\s,*\[\]]*\)\s*\{(.*)\}", body, re.S)
+    if not m or len(m[1]) > 5000:
+        return ""
+    out, status, at, rest = [], 0, 0, m[1].strip()
+    step = re.compile(r"\s*(?:(printf|puts)\s*\(((?:\s*\"(?:[^\"\\\n]|\\.)*\")+)\s*\)|return\s*\(?(\d{1,3})\)?|exit\s*\((\d{1,3})\)|fflush\s*\(\s*stdout\s*\))?\s*;")  # fmt: skip
+    while at < len(rest):
+        s = step.match(rest, at)
+        if not s:
+            return ""
+        at = s.end()
+        if s[1]:
+            text = unescape(
+                "".join(re.findall(r"\"((?:[^\"\\\n]|\\.)*)\"", s[2])).replace(r"\"", '"')
+            )[0]
+            if s[1] == "printf" and re.search(r"%(?!%)", text):
+                return ""
+            out.append(text.replace("%%", "%") if s[1] == "printf" else text + "\n")
+        elif s[3] or s[4]:
+            status = int(s[3] or s[4]) & 255
+            break
+    return f"{status}\n{''.join(out)}"
 
 
 GIT = "add am annotate apply archive bisect blame branch bundle checkout cherry-pick clean clone commit config describe diff fetch format-patch gc grep help init log ls-files ls-remote ls-tree maintenance merge mv notes pull push range-diff rebase reflog remote repack reset restore revert rev-list rev-parse rm shortlog show sparse-checkout stash status submodule switch tag version worktree".split()  # fmt: skip
