@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 from ..persona import Persona
@@ -82,33 +83,87 @@ def system_prompt(persona: Persona, canary: str, sandbox: bool) -> str:
     )
 
 
-def user_prompt(shell: Shell, request: External, can_delegate: bool) -> str:
+def fingerprint(persona: Persona) -> str:
+    """To notice that the server and the broker were given two different machines."""
+    text = persona.summary() + persona.settings.extra_system_prompt
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+# What a question is made of: longest text, or (how many, longest of each).
+TEXTS = {"user": 64, "cwd": 300, "date": 40, "stdin": 2000, "command": 3000}
+LISTS = {"users": (12, 60), "files_in_cwd": (40, 120), "files_changed_in_session": (25, 200), "reachable_on_network": (40, 200)}  # fmt: skip
+ENV = ("PATH", "HOME", "LANG", "SHELL")
+SESSION, LINE, OUTPUT = 8, 300, 500
+MAX_QUESTION = 64 * 1024
+
+
+def question(shell: Shell, request: External, can_delegate: bool) -> dict:
+    """The facts of one command, as bounded data. Whoever writes the prompt starts from here."""
     try:
-        here = shell.vfs.listdir(request.cwd)[:40]
+        here = shell.vfs.listdir(request.cwd)
     except OSError:
         here = []
-    recent = [{"command": c[:300], "output": o[:500]} for c, o in shell.transcript[-8:]]
-    changed = [p for p, n in shell.vfs.overlay.items() if n][-25:]
-    env = {k: v[:120] for k, v in shell.env.items() if k in ("PATH", "HOME", "LANG", "SHELL")}
+    persona, stage = shell.persona, shell.vfs.stage
+    reachable = [x for x in stage.scene.summary() if x.startswith(("machine", "database"))] if stage else []  # fmt: skip
+    users = [f"{n} (uid {u})" for n, u, _ in persona.world.users(persona.hostname)] if persona.world else ["deploy (uid 1000)"]  # fmt: skip
     data = {
         "user": request.user,
         "cwd": request.cwd,
-        "date": f"{shell.persona.now():%Y-%m-%d %H:%M UTC}",
+        "date": f"{persona.now():%Y-%m-%d %H:%M UTC}",
+        "users": ["root", *users],
         "files_in_cwd": here,
-        "files_changed_in_session": changed,
-        "env": env,
-        "session": recent,
-        "stdin": (request.stdin or "")[:2000] or None,
-        "stdout_is_pipe": request.io.piped,
-        "command": request.line[:3000],
+        "files_changed_in_session": [p for p, n in shell.vfs.overlay.items() if n][-25:],
+        "env": {k: v for k, v in shell.env.items() if k in ENV},
+        "session": [{"command": c, "output": o} for c, o in shell.transcript[-SESSION:]],
+        "stdin": request.stdin or "",
+        "stdout_is_pipe": bool(request.io.piped),
+        "command": request.line,
+        "reachable_on_network": reachable,
+        "can_delegate": can_delegate,
     }
-    if shell.vfs.stage:
-        items = [
-            x for x in shell.vfs.stage.scene.summary() if x.startswith(("machine", "database"))
-        ]
-        data["reachable_on_network"] = items
-    if can_delegate:
-        data["can_delegate"] = True
-    text = json.dumps(data, ensure_ascii=False).encode("utf-8", "replace").decode()
     # `who` or `env` print the visitor's address: it must not leave for the provider.
-    return "REQUEST\n" + text.replace(shell.client, "192.0.2.10")
+    return bounded(data, lambda text: text.replace(shell.client, "192.0.2.10"))
+
+
+def bounded(data: dict, change=lambda text: text) -> dict:
+    """The same facts, cut to size, in text that can be sent."""
+
+    def cut(text: str, most: int) -> str:
+        return change(text[: most * 8])[:most].encode("utf-8", "replace").decode()
+
+    out = {k: cut(data[k], most) for k, most in TEXTS.items()}
+    out |= {k: [cut(x, most) for x in data[k][:many]] for k, (many, most) in LISTS.items()}
+    out["env"] = {k: cut(v, 120) for k, v in data["env"].items()}
+    out["session"] = [{"command": cut(x["command"], LINE), "output": cut(x["output"], OUTPUT)} for x in data["session"]]  # fmt: skip
+    return out | {k: data[k] for k in ("stdout_is_pipe", "can_delegate")}
+
+
+def valid(data) -> dict:
+    """The question as the broker receives it: these fields, these types, these sizes. Or ValueError."""
+
+    def need(ok: bool) -> None:
+        if not ok:
+            raise ValueError("not a question")
+
+    def text(value, most: int) -> bool:
+        return isinstance(value, str) and len(value) <= most
+
+    need(isinstance(data, dict))
+    need(set(data) == {*TEXTS, *LISTS, "env", "session", "stdout_is_pipe", "can_delegate"})
+    need(all(text(data[k], most) for k, most in TEXTS.items()))
+    for k, (many, most) in LISTS.items():
+        need(isinstance(data[k], list) and len(data[k]) <= many and all(text(x, most) for x in data[k]))  # fmt: skip
+    need(isinstance(data["env"], dict) and set(data["env"]) <= set(ENV))
+    need(all(text(v, 120) for v in data["env"].values()))
+    need(isinstance(data["session"], list) and len(data["session"]) <= SESSION)
+    for x in data["session"]:
+        need(isinstance(x, dict) and set(x) == {"command", "output"})
+        need(text(x["command"], LINE) and text(x["output"], OUTPUT))
+    need(all(isinstance(data[k], bool) for k in ("stdout_is_pipe", "can_delegate")))
+    return data
+
+
+def compose(data: dict) -> str:
+    """The part of the prompt that changes: the question, as data."""
+    kept = {k: v for k, v in data.items() if v or k not in ("reachable_on_network", "can_delegate")}
+    return "REQUEST\n" + json.dumps(kept, ensure_ascii=False).encode("utf-8", "replace").decode()

@@ -108,6 +108,17 @@ le programme avec un message ; lancez `ssh-ai-honeypot check-config` pour vérif
 | `HONEY_BUDGET_IP_USD_PER_DAY` | `0.05` | Par adresse et par jour |
 | `HONEY_AI_CALLS_PER_IP_PER_HOUR` | `60` | Appels par adresse et par heure, même gratuits |
 
+## Le courtier des modèles
+
+| Variable | Défaut | Effet |
+|---|---|---|
+| `HONEY_MODELS_URL` | – | Où le leurre trouve le courtier (`ssh-ai-honeypot models`). Avec lui, `serve` refuse de démarrer s'il connaît une clé de fournisseur. Vide : le leurre appelle lui-même les fournisseurs, pour un essai local. Hors de votre réseau, HTTPS seulement |
+| `HONEY_MODELS_SECRET` | – | Partagé par le leurre et le courtier, pour signer les demandes : 24 caractères au moins. Il ne donne aucun accès aux fournisseurs |
+| `HONEY_MODELS_HOST` | `127.0.0.1` | Adresse d'écoute du courtier |
+| `HONEY_MODELS_PORT` | `8792` | Port d'écoute du courtier |
+| `HONEY_MODELS_ALLOW_REMOTE` | `0` | 1 autorise une autre adresse que localhost, dans un réseau privé |
+| `HONEY_MODELS_CALLS_PER_HOUR` | `600` | Appels par heure que le courtier accepte, tous visiteurs confondus |
+
 ## Passage vers une VM
 
 | Variable | Défaut | Effet |

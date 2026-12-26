@@ -21,7 +21,7 @@ from pathlib import Path
 
 from ssh_ai_honeypot.ai.engine import REASONING_HEADROOM, Attempt, Engine, Model, Visitor
 from ssh_ai_honeypot.ai.pricing import Price
-from ssh_ai_honeypot.ai.prompt import user_prompt
+from ssh_ai_honeypot.ai.prompt import compose, question
 from ssh_ai_honeypot.ai.providers import ModelSpec, Request, Result, Usage
 from ssh_ai_honeypot.config import ConfigError, Settings
 from ssh_ai_honeypot.dashboard.data import percentile
@@ -129,7 +129,7 @@ class Bench:
 
     def ask(self, model: Model, shell: Shell, request: External, current: dict) -> int:
         engine = self.engine
-        prompt, system = user_prompt(shell, request, False), engine.system[False]
+        prompt, system = compose(question(shell, request, False)), engine.system[False]
         limit = engine.settings.ai_max_output_tokens
         if model.provider.spec.effort not in ("", "none"):
             limit += REASONING_HEADROOM

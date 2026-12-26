@@ -208,6 +208,13 @@ def library(p: Place) -> str:
     return "" if numbers >= PARAMIKO else f"version {found}"
 
 
+def broker(p: Place) -> str:
+    s = p.settings
+    if not (s.ai_models or s.experiment) or s.models_url:
+        return ""
+    return "models are called from the exposed process"
+
+
 def trials(p: Place) -> str:
     s = p.settings
     on = [n for n, v in (("HONEY_DIRECTOR", s.director), ("HONEY_SANDBOX_ENABLED", s.sandbox_enabled), ("HONEY_DEBUG", s.debug)) if v]  # fmt: skip
@@ -227,6 +234,7 @@ CHECKS: list[tuple[str, Callable[[Place], str], str]] = [
     ("identity", identity, "invent another machine"),
     ("limits", limits, "raise the limit of the container, or lower HONEY_SHELL_TOTAL_MB and HONEY_MAX_CONNECTIONS"),
     ("paramiko", library, f"install {'.'.join(map(str, PARAMIKO))} or later"),
+    ("broker", broker, "run `ssh-ai-honeypot models` apart, and set HONEY_MODELS_URL and HONEY_MODELS_SECRET"),
     ("trials", trials, "turn them off: they are for a trial on your own network"),
 ]  # fmt: skip
 

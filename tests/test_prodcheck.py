@@ -52,7 +52,13 @@ def wrong(place) -> dict[str, str]:
 
 
 def test_a_sound_place_passes(place, capsys):
-    p = place({"HONEY_MODELS_SECRET": "x" * 30, "HONEY_WORLD_SEED": ""})
+    p = place(
+        {
+            "HONEY_AI_MODELS": "openai:gpt-6-luna",
+            "HONEY_MODELS_URL": "http://models:8792",
+            "HONEY_MODELS_SECRET": "x" * 30,
+        }
+    )
     assert wrong(p) == {}
     assert prodcheck.run(p.settings, p) == 0
     lines = capsys.readouterr().out.splitlines()
@@ -98,6 +104,7 @@ def broken_library():
         ("limits", {"files": {"sys/fs/cgroup/pids.max": "100"}}),
         ("limits", {"files": {"proc/self/limits": LIMITS.format(256)}}),
         ("paramiko", {"library": lambda: "4.0.0"}),
+        ("broker", {"env": {"HONEY_AI_MODELS": "local:x"}}),
         ("trials", {"env": {"HONEY_DEBUG": "1"}}),
         ("trials", {"env": {"HONEY_SANDBOX_ENABLED": "1", "HONEY_SANDBOX_BACKEND": "fake"}}),
     ],

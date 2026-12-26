@@ -6,7 +6,8 @@ flowchart LR
   S <-->|one line,<br/>bounded messages| L[Local shell<br/>one process per visitor at work<br/>killed when it takes too much]
   S -->|installed program<br/>not emulated| E[Answer engine<br/>ai/engine.py]
   E --> C[(Cache)]
-  E --> M[Models]
+  E -->|facts of one command| K[Model broker<br/>separate process<br/>keys, caps]
+  K --> M[Models]
   E -.->|the model asks| P[Fixed policy<br/>sandbox/policy.py]
   P -.->|allowed| B[Disposable VM<br/>no network]
   S --> D[(SQLite)]
@@ -32,6 +33,7 @@ flowchart LR
 | `ai/providers.py` | four streaming protocols: OpenAI Responses, Anthropic Messages, Google Interactions, OpenAI-compatible chat |
 | `ai/prompt.py`, `ai/guard.py` | what the model receives, and the filter on what it returns |
 | `ai/budget.py`, `ai/pricing.py` | spending caps and prices |
+| `ai/broker.py` | the process that holds the keys, writes the instructions and counts the spending |
 | `ai/engine.py` | cache, choice of model, deadlines, fallback |
 | `sandbox/` | policy, limits, isolation checks, Proxmox and libvirt |
 | `director/scene.py`, `director/checks.py` | what the director prepares, and the checks before anyone sees it |
@@ -60,6 +62,17 @@ flowchart LR
 
 The model writes text and nothing else. It never changes the session's files, users or history: when a
 command such as `apt install` has an effect, code applies it.
+
+## The model broker
+
+The exposed server has no provider key. It sends the broker the facts of one command (the line, its input, the folder, the
+last lines of the session), each field of a fixed size, signed with a shared secret and good once. The broker writes the
+instructions itself, picks the model from its own list, filters the answer, and counts calls and money in its own database.
+It accepts no instruction, no tool, no address and no image.
+
+So whoever takes over the exposed server does not get the keys, and cannot raise the caps or change the instructions. What
+remains: they can put any text in the field of the command, and spend up to the caps. The filters reduce what comes back;
+the caps are what holds. Without `HONEY_MODELS_URL`, the server calls the providers itself: for a local trial only.
 
 ## The layers of the decor
 

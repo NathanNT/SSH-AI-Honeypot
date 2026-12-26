@@ -12,8 +12,9 @@
 - [ ] Le leurre tourne sous Linux sans droits root, ou dans le conteneur fourni. Jamais sous Windows : rien n'y écarte
   les visiteurs des fichiers et du réseau.
 - [ ] Le tableau de bord n'est joignable que par un tunnel.
-- [ ] La clé du fournisseur appartient à un projet distinct, avec sa propre limite chez le fournisseur.
+- [ ] La clé du fournisseur n'est connue que [du courtier](install.md#garder-les-clés-à-part), et appartient à un projet distinct, avec sa propre limite chez le fournisseur.
 - [ ] Votre hébergeur autorise les leurres. Certains les interdisent ou réagissent aux signalements.
+- [ ] `ssh-ai-honeypot check-prod`, lancé là où tournera le leurre, dit `ok` à chaque ligne.
 - [ ] Vous savez tout arrêter rapidement.
 
 ## Ce qui reste à risque
@@ -23,8 +24,9 @@
 - **Votre adresse devient connue.** Les attaquants partagent des listes de leurres, et peuvent se venger par
   saturation.
 - **La VM**, si vous l'activez : voir [l'isolation de la VM](vm-isolation.md).
-- **Les secrets de la machine.** Qui en prend le contrôle obtient la clé du modèle et les données
-  enregistrées.
+- **Ce que détient le processus exposé.** Qui en prend le contrôle obtient les données enregistrées et les secrets
+  pièges, et peut dépenser jusqu'aux plafonds du courtier. Les clés de fournisseur ne sont hors d'atteinte que si le
+  courtier tourne à part.
 
 - **Le code de ce projet.** Il a été relu plusieurs fois par des agents indépendants, les 25 et 26 décembre 2026, et
   leurs constats corrigés (`tests/test_hostile.py`, `tests/test_budget.py`, `tests/test_workers.py`). Chaque relecture a

@@ -191,13 +191,7 @@ class Persona:
             "Running services: ssh, nginx, mariadb, cron, dbus, systemd-journald, systemd-logind\n"
             "Installed: python 3.11.2, perl 5.36.0, gcc 12.2.0, php 8.2, git 2.39.5, openssl 3.0.17\n"
             "Not installed: docker, kubectl, node, java, go, nmap, masscan, ufw, fail2ban\n"
-            + (
-                "Human users: root, "
-                + ", ".join(f"{n} (uid {u})" for n, u, _ in self.world.users(self.hostname))
-                + ". The machine belongs to a small freight company. Timezone UTC."
-                if self.world
-                else "Human users: root, deploy (uid 1000). Timezone UTC."
-            )
+            "Human users: see `users` in the request. Timezone UTC."
         )
 
     # --- filesystem

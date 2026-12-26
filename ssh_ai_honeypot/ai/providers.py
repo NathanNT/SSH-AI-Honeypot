@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from ..config import ConfigError, Settings
+from ..director.tokens import seal
 
 
 class ProviderError(Exception):
@@ -43,6 +44,8 @@ class Request:
     user: str
     max_tokens: int
     source: str = ""  # pseudonymous id of the visitor, for provider abuse handling
+    question: dict = field(default_factory=dict)  # the facts, for the broker, which writes the rest
+    machine: str = ""  # what the broker must believe to be describing
 
 
 @dataclass
@@ -92,6 +95,8 @@ PROVIDERS = {
 }  # fmt: skip
 
 
+MAX_BROKER = 256 * 1024  # characters in one answer of the broker
+
 # name: (seconds before the first word, lines, one answer in N looks wrong)
 FAKE = {"fast": (0.01, 4, 0), "slow": (0.12, 4, 0), "odd": (0.02, 4, 3)}
 
@@ -123,6 +128,9 @@ class Provider:
         if self.protocol == "fake":
             yield from self._fake(request, result, cancelled)
             return
+        if self.protocol == "broker":
+            yield from self._broker(request, result, cancelled)
+            return
         url, headers, body = getattr(self, f"_{self.protocol}_request")(request)
         handle: Callable = getattr(self, f"_{self.protocol}_event")
         try:
@@ -138,6 +146,40 @@ class Provider:
             raise ProviderError("timeout") from exc
         except httpx.HTTPError as exc:
             raise ProviderError(f"{type(exc).__name__}") from exc
+
+    def _broker(self, r: Request, result: Result, cancelled: threading.Event) -> Iterator[str]:
+        """The facts go to our own process, which has the keys. See broker.py."""
+        body = {"model": self.spec.name, "visitor": r.source, "machine": r.machine, "question": r.question}  # fmt: skip
+        data = json.dumps(body).encode()
+        headers = {"content-type": "application/json", "x-seal": seal(self.key, data)}
+        size = 0
+        try:
+            with self.client.stream("POST", f"{self.base_url}/v1/ask", headers=headers, content=data) as response:  # fmt: skip
+                if response.status_code != 200:
+                    raise told(json.loads(response.read()[:2000]))
+                for text in response.iter_lines():
+                    size += len(text)
+                    if cancelled.is_set():
+                        return
+                    if size > MAX_BROKER:
+                        raise ProviderError("broker: too long")
+                    event = json.loads(text)
+                    if event["t"] == "text":
+                        yield str(event["v"])
+                    elif event["t"] == "end":
+                        if event["usage"]:
+                            result.usage, result.final = Usage(*map(int, event["usage"])), True
+                        result.truncated = bool(event["truncated"])
+                        return
+                    else:
+                        raise told(event)
+            raise ProviderError("broker: cut short")
+        except httpx.TimeoutException as exc:
+            raise ProviderError("timeout") from exc
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"broker: {type(exc).__name__}") from exc
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ProviderError("broker: malformed answer") from exc
 
     def _http_error(self, response: httpx.Response) -> ProviderError:
         """Keep the provider's error code only: messages may echo the prompt or the key."""
@@ -322,6 +364,12 @@ class Provider:
         return (choices[0].get("delta") or {}).get("content") or ""
 
 
+def told(event: dict) -> ProviderError:
+    """What went wrong, in the words of the broker."""
+    kind = Refused if event.get("kind") == "refused" else ProviderError
+    return kind(f"broker: {str(event.get('why'))[:100]}")
+
+
 def sse(response: httpx.Response, cancelled: threading.Event) -> Iterator[dict]:
     """Decode a server-sent event stream into JSON objects."""
     for line in response.iter_lines():
@@ -347,6 +395,8 @@ def is_local(url: str) -> bool:
 def build_provider(spec: ModelSpec, settings: Settings, client: httpx.Client) -> Provider | None:
     """None when the key is missing: the model is skipped, never guessed."""
     protocol, default_url, key_name, url_name = PROVIDERS[spec.provider]
+    if settings.models_url:
+        return Provider(spec, settings.models_url.rstrip("/"), settings.models_secret, client, "broker")  # fmt: skip
     base = settings.secrets.get(url_name, default_url).rstrip("/")
     key = settings.secrets.get(key_name, "") if key_name else ""
     if not base:

@@ -6,7 +6,8 @@ flowchart LR
   S <-->|une ligne,<br/>messages bornés| L[Shell local<br/>un processus par visiteur actif<br/>arrêté quand il prend trop]
   S -->|programme installé<br/>non émulé| E[Moteur de réponse<br/>ai/engine.py]
   E --> C[(Cache)]
-  E --> M[Modèles]
+  E -->|les faits d'une commande| K[Courtier des modèles<br/>processus séparé<br/>clés, plafonds]
+  K --> M[Modèles]
   E -.->|le modèle demande| P[Politique fixe<br/>sandbox/policy.py]
   P -.->|autorisé| B[VM jetable<br/>sans réseau]
   S --> D[(SQLite)]
@@ -32,6 +33,7 @@ flowchart LR
 | `ai/providers.py` | quatre protocoles au fil de l'eau : OpenAI Responses, Anthropic Messages, Google Interactions, chat compatible OpenAI |
 | `ai/prompt.py`, `ai/guard.py` | ce que reçoit le modèle, et le filtre sur ce qu'il renvoie |
 | `ai/budget.py`, `ai/pricing.py` | plafonds de dépense et prix |
+| `ai/broker.py` | le processus qui détient les clés, écrit les consignes et compte les dépenses |
 | `ai/engine.py` | cache, choix du modèle, délais, repli |
 | `sandbox/` | politique, limites, contrôles d'isolation, Proxmox et libvirt |
 | `director/scene.py`, `director/checks.py` | ce que prépare le directeur, et les contrôles avant de le montrer |
@@ -61,6 +63,18 @@ flowchart LR
 
 Le modèle écrit du texte et rien d'autre. Il ne modifie jamais les fichiers, les comptes ou l'historique
 de la session : quand une commande comme `apt install` a un effet, c'est le code qui l'applique.
+
+## Le courtier des modèles
+
+Le serveur exposé n'a aucune clé de fournisseur. Il envoie au courtier les faits d'une commande (la ligne, son entrée, le
+dossier, les dernières lignes de la session), chaque champ ayant une taille fixe, signés avec un secret partagé et
+valables une fois. Le courtier écrit lui-même les consignes, choisit le modèle dans sa propre liste, filtre la réponse, et
+compte les appels et l'argent dans sa propre base. Il n'accepte ni consigne, ni outil, ni adresse, ni image.
+
+Qui prend le contrôle du serveur exposé n'obtient donc pas les clés, et ne peut ni relever les plafonds ni changer les
+consignes. Ce qui reste : il peut mettre n'importe quel texte à la place de la commande, et dépenser jusqu'aux plafonds.
+Les filtres réduisent ce qui revient ; ce sont les plafonds qui tiennent. Sans `HONEY_MODELS_URL`, le serveur appelle
+lui-même les fournisseurs : pour un essai local seulement.
 
 ## Les couches du décor
 

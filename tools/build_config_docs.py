@@ -332,6 +332,38 @@ G = [
         ],
     ),
     (
+        "The model broker",
+        "Le courtier des modèles",
+        [
+            (
+                "HONEY_MODELS_URL",
+                "Where the honeypot finds the broker (`ssh-ai-honeypot models`). With it, `serve` refuses to start if it knows a provider key. Empty: the honeypot calls the providers itself, for a local trial. Outside your own network, HTTPS only",
+                "Où le leurre trouve le courtier (`ssh-ai-honeypot models`). Avec lui, `serve` refuse de démarrer s'il connaît une clé de fournisseur. Vide : le leurre appelle lui-même les fournisseurs, pour un essai local. Hors de votre réseau, HTTPS seulement",
+            ),
+            (
+                "HONEY_MODELS_SECRET",
+                "Shared by the honeypot and the broker, to sign requests: 24 characters or more. It gives no access to the providers",
+                "Partagé par le leurre et le courtier, pour signer les demandes : 24 caractères au moins. Il ne donne aucun accès aux fournisseurs",
+            ),
+            (
+                "HONEY_MODELS_HOST",
+                "Listening address of the broker",
+                "Adresse d'écoute du courtier",
+            ),
+            ("HONEY_MODELS_PORT", "Listening port of the broker", "Port d'écoute du courtier"),
+            (
+                "HONEY_MODELS_ALLOW_REMOTE",
+                "1 allows an address other than localhost, inside a private network",
+                "1 autorise une autre adresse que localhost, dans un réseau privé",
+            ),
+            (
+                "HONEY_MODELS_CALLS_PER_HOUR",
+                "Calls per hour that the broker accepts, for all visitors",
+                "Appels par heure que le courtier accepte, tous visiteurs confondus",
+            ),
+        ],
+    ),
+    (
         "Pass-through to a VM",
         "Passage vers une VM",
         [

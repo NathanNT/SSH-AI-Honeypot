@@ -108,6 +108,17 @@ message; run `ssh-ai-honeypot check-config` to check.
 | `HONEY_BUDGET_IP_USD_PER_DAY` | `0.05` | Per address, per day |
 | `HONEY_AI_CALLS_PER_IP_PER_HOUR` | `60` | Calls per address and per hour, even free ones |
 
+## The model broker
+
+| Variable | Default | Effect |
+|---|---|---|
+| `HONEY_MODELS_URL` | – | Where the honeypot finds the broker (`ssh-ai-honeypot models`). With it, `serve` refuses to start if it knows a provider key. Empty: the honeypot calls the providers itself, for a local trial. Outside your own network, HTTPS only |
+| `HONEY_MODELS_SECRET` | – | Shared by the honeypot and the broker, to sign requests: 24 characters or more. It gives no access to the providers |
+| `HONEY_MODELS_HOST` | `127.0.0.1` | Listening address of the broker |
+| `HONEY_MODELS_PORT` | `8792` | Listening port of the broker |
+| `HONEY_MODELS_ALLOW_REMOTE` | `0` | 1 allows an address other than localhost, inside a private network |
+| `HONEY_MODELS_CALLS_PER_HOUR` | `600` | Calls per hour that the broker accepts, for all visitors |
+
 ## Pass-through to a VM
 
 | Variable | Default | Effect |

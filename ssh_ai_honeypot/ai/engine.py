@@ -22,7 +22,7 @@ from ..vfs import VfsError
 from .budget import Budget, BudgetExceeded
 from .guard import Blocked, Guard
 from .pricing import Price, default_effort, price_of
-from .prompt import system_prompt, user_prompt
+from .prompt import compose, fingerprint, question, system_prompt
 from .providers import (
     ModelSpec,
     Provider,
@@ -91,7 +91,9 @@ def load_models(
         if provider is None:
             notes.append(f"{spec.name}: no API key, skipped")
             continue
-        price = price_of(spec, settings, is_local(provider.base_url))
+        # Behind the broker, only these two are on a machine of ours: the address says nothing.
+        near = spec.provider in ("local", "fake") if settings.models_url else is_local(provider.base_url)  # fmt: skip
+        price = price_of(spec, settings, near)
         if price is None:
             notes.append(f"{spec.name}: unknown price, skipped (set HONEY_AI_PRICES)")
             continue
@@ -138,6 +140,13 @@ def parse_arms(text: str) -> dict[str, str]:
     return arms
 
 
+def protected(settings: Settings, persona: Persona) -> str:
+    """Parts of the prompt that no real command would print."""
+    labels = ("Human users", "Not installed", "Running services", "Listening")
+    lines = [x for x in persona.summary().splitlines() if x.startswith(labels)]
+    return "\n".join([settings.extra_system_prompt, *lines])
+
+
 class Engine:
     def __init__(
         self,
@@ -162,12 +171,8 @@ class Engine:
         self.sandbox = sandbox
         self.canary = "ref-" + secrets.token_hex(6)
         self.slots = threading.BoundedSemaphore(max(1, settings.ai_max_concurrency))
-        # Parts of the prompt that no real command would print.
-        labels = ("Human users", "Not installed", "Running services", "Listening")
-        self.private = "\n".join(
-            [settings.extra_system_prompt]
-            + [x for x in persona.summary().splitlines() if x.startswith(labels)]
-        )
+        self.private = protected(settings, persona)
+        self.machine = fingerprint(persona)
         self.busy: dict[str, int] = {}
         self.busy_lock = threading.Lock()
         self.system = {flag: system_prompt(persona, self.canary, flag) for flag in (True, False)}
@@ -313,7 +318,8 @@ class Engine:
     # --- models
     def try_models(self, shell, request, visitor, deadline: float, can_delegate: bool):
         """Returns (text, status, model, complete), "run", or None if nothing usable came."""
-        prompt = user_prompt(shell, request, can_delegate)
+        asked = question(shell, request, can_delegate)
+        prompt = compose(asked)
         system = self.system[can_delegate]
         for model in self.models_for(visitor):
             now = time.monotonic()
@@ -334,7 +340,7 @@ class Engine:
                 break
             attempt = Attempt(model.name)
             source = self.store.ip_scope(visitor.ip)[3:]
-            ask = Request(system, prompt, limit, source)
+            ask = Request(system, prompt, limit, source, asked, self.machine)
             outcome, usage = None, None
             try:
                 outcome, usage = self.call(model, ask, request, visitor, attempt, deadline)

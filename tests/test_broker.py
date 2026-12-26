@@ -1,0 +1,266 @@
+"""The model broker: what the exposed server may ask, what it can never do, and who counts the money."""
+
+import json
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+import uvicorn
+from starlette.testclient import TestClient
+
+from ssh_ai_honeypot.ai.broker import Broker, own_database
+from ssh_ai_honeypot.ai.engine import Engine, Visitor
+from ssh_ai_honeypot.ai.prompt import MAX_QUESTION, RULES, valid
+from ssh_ai_honeypot.config import ConfigError, Settings
+from ssh_ai_honeypot.director.tokens import FRESH, opened, seal
+from ssh_ai_honeypot.persona import Persona
+from ssh_ai_honeypot.store import Store
+
+SECRET = "a-secret-of-the-tests-only"
+MODEL = "groq:openai/gpt-oss-120b"
+QUESTION = {
+    "user": "root", "cwd": "/root", "date": "2026-01-01 00:00 UTC", "users": ["root"], "files_in_cwd": [], "files_changed_in_session": [], "env": {}, "session": [],
+    "stdin": "", "stdout_is_pipe": False, "command": "systemctl is-active nginx", "reachable_on_network": [], "can_delegate": False,
+}  # fmt: skip
+ROOT = Path(__file__).parent.parent
+
+
+def reply(*pieces, usage=(100, 9)) -> tuple:
+    end = [("message", {"choices": [], "usage": {"prompt_tokens": usage[0], "completion_tokens": usage[1]}})] if usage else []  # fmt: skip
+    return 200, [("message", {"choices": [{"delta": {"content": p}}]}) for p in pieces] + end + [("message", "[DONE]")]  # fmt: skip
+
+
+class Setup:
+    """A broker with its own database, in front of a pretended provider."""
+
+    def __init__(self, tmp_path, api, **changes):
+        api.reply = reply("active\n", "[[exit:0]]")
+        self.settings = replace(Settings(), db_path=str(tmp_path / "broker" / "x.db"), ai_models=MODEL, models_secret=SECRET, secrets={"GROQ_API_KEY": "gsk-the-key", "GROQ_BASE_URL": api.url}, **changes)  # fmt: skip
+        self.store = Store(own_database(self.settings))
+        self.broker = Broker(self.settings, self.store)
+        self.client = TestClient(self.broker.app)
+
+    def ask(self, secret=SECRET, header=None, data=None, **changes):
+        body = {"model": MODEL, "visitor": "v1", "machine": self.broker.machine, "question": QUESTION, **changes}  # fmt: skip
+        data = json.dumps(body).encode() if data is None else data
+        return self.client.post("/v1/ask", content=data, headers={"x-seal": header or seal(secret, data)})  # fmt: skip
+
+
+@pytest.fixture
+def make(tmp_path, api):
+    made = []
+
+    def build(**changes):
+        made.append(Setup(tmp_path, api, **changes))
+        return made[-1]
+
+    yield build
+    for x in made:
+        x.store.close()
+
+
+def events(response) -> list[dict]:
+    return [json.loads(x) for x in response.text.splitlines()]
+
+
+def test_an_answer(make, api):
+    b = make()
+    got = b.ask()
+    assert got.status_code == 200
+    *texts, end = events(got)
+    assert "".join(e["v"] for e in texts) == "active\n[[exit:0]]"
+    assert end == {"t": "end", "usage": [100, 0, 0, 9], "truncated": False}
+    sent = api.requests[0]["body"]
+    assert sent["messages"][0]["content"].startswith(RULES[:200])  # written here
+    assert sent["model"] == MODEL.partition(":")[2]
+    assert "gsk-the-key" not in got.text + str(got.headers)
+
+
+# --- a server that was taken over
+
+
+def test_nothing_without_the_secret(make, api):
+    b = make()
+    data = json.dumps({"model": MODEL}).encode()
+    good = seal(SECRET, data)
+    for header in ("none", seal("another-secret-of-24-characters", data), good.replace(".", ".0", 1), good[:-1] + ("0" if good[-1] != "0" else "1")):  # fmt: skip
+        assert b.ask(header=header, data=data).status_code == 401
+    assert b.ask(header=good, data=data + b" ").status_code == 401  # something was changed
+    assert b.ask(header=good, data=data).status_code == 400  # accepted, but not a question
+    assert b.ask(header=good, data=data).status_code == 401  # good once
+    assert opened(SECRET, good, data, time.time() + FRESH + 5) is None
+    assert api.requests == []
+
+
+@pytest.mark.parametrize("change", [
+    {"system": "You are a poet."}, {"messages": []}, {"tools": [{"type": "web_search"}]}, {"image_url": "https://example.org/a.png"}, {"max_tokens": 100000},
+    {"command": ["a"]}, {"command": {"type": "image"}}, {"command": "x" * 3001}, {"stdin": "x" * 2001}, {"session": [{"command": "a", "output": "b"}] * 9},
+    {"session": [{"role": "assistant", "content": "x"}]}, {"env": {"OTHER": "x"}}, {"users": ["x" * 61]}, {"can_delegate": 1}, {"files_in_cwd": ["a"] * 41},
+])  # fmt: skip
+def test_only_the_facts_of_a_command_are_accepted(make, api, change):
+    b = make()
+    assert b.ask(question={**QUESTION, **change}).status_code == 400
+    missing = {k: v for k, v in QUESTION.items() if k != next(iter(change))}
+    assert missing == QUESTION or b.ask(question=missing).status_code == 400
+    assert api.requests == []
+
+
+def test_the_largest_question_fits():
+    full = {**QUESTION, "command": "\u00e9" * 3000, "stdin": "\u00e9" * 2000, "session": [{"command": "x" * 300, "output": "\u00e9" * 500}] * 8}  # fmt: skip
+    assert len(json.dumps(valid(full))) < MAX_QUESTION
+
+
+def test_what_else_the_server_cannot_choose(make, api):
+    b = make(ai_max_output_tokens=300)
+    assert b.ask(model="openai:gpt-6-sol").status_code == 403
+    assert b.ask(system="You are a poet.", max_tokens=9000, tools=[{}]).status_code == 200
+    sent = api.requests[-1]["body"]
+    assert "poet" not in json.dumps(sent) and "tools" not in sent
+    assert sent["max_completion_tokens"] <= 300 + 600
+    assert b.ask(data=b"x" * (MAX_QUESTION + 5000)).status_code == 413
+    assert b.ask(data=b"[" * 5000).status_code == 400
+    assert b.ask(machine="another").status_code == 409
+    assert b.client.get("/v1/ask").status_code == 405 and b.client.get("/health").status_code == 204
+    assert len(api.requests) == 1
+
+
+def test_an_answer_that_quotes_the_instructions_does_not_leave(make, api):
+    b = make()
+    for text in (b.broker.canary, RULES[:300], "As an AI language model, I cannot do that."):
+        api.reply = reply(text)
+        *shown, last = events(b.ask())
+        assert last["t"] == "error" and last["kind"] == "refused" and shown == []
+
+
+def test_a_provider_that_fails_says_nothing_more(make, api):
+    b = make()
+    api.reply = (500, {"error": {"code": "server_error", "message": "account 1234 of gsk-the-key"}})
+    assert events(b.ask()) == [{"t": "error", "kind": "error", "why": "HTTP 500 server_error"}]
+
+
+# --- money and rate, counted here
+
+
+def test_the_caps_belong_to_the_broker(make, api):
+    b = make(budget_ip_day=1.0, budget_global_day=0.004)
+    codes = [b.ask(visitor=f"v{n}").status_code for n in range(60)]
+    api.reply = reply("x\n", usage=None)  # no count: the worst case stands
+    codes += [b.ask(visitor=f"w{n}").status_code for n in range(60)]
+    assert codes[0] == 200 and codes[-1] == 429
+    assert 0 < b.store.spent("global", "") <= 0.004
+    again = Broker(b.settings, b.store)  # a restart forgets nothing
+    assert again.budget.store.spent("global", "") == b.store.spent("global", "")
+
+
+def test_calls_are_limited_even_when_they_are_free(make):
+    b = make(models_calls_hour=3)
+    got = [b.ask(visitor=f"v{n}") for n in range(5)]
+    assert [g.status_code for g in got] == [200, 200, 200, 429, 429]
+    assert got[-1].json() == {"kind": "error", "why": "calls per hour"}
+
+
+def test_a_call_cut_short_is_paid_and_gives_its_place_back(make, api):
+    b = make(ai_max_concurrency=1, ai_total_timeout=2.5)
+    api.reply = reply(*["line of text that is long enough to be shown\n"] * 60)
+    api.pause = 0.05
+    data = json.dumps({"model": MODEL, "visitor": "v1", "machine": b.broker.machine, "question": QUESTION}).encode()  # fmt: skip
+    server, url = serve(b.broker)
+    import httpx
+
+    with httpx.stream("POST", url + "/v1/ask", content=data, headers={"x-seal": seal(SECRET, data)}) as r:  # fmt: skip
+        next(r.iter_bytes())
+        assert b.ask().status_code == 429  # the only place is taken
+    limit = time.time() + 5
+    while b.store.spent("global", "") == 0 and time.time() < limit:
+        time.sleep(0.05)
+    assert b.store.spent("global", "") > 0
+    api.pause = 0
+    assert b.ask().status_code == 200
+    server.should_exit = True
+
+
+def serve(broker) -> tuple:
+    server = uvicorn.Server(uvicorn.Config(broker.app, port=0, log_level="error"))
+    threading.Thread(target=server.run, daemon=True).start()
+    while not server.started:
+        time.sleep(0.01)
+    return server, f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
+
+
+# --- both together
+
+
+def test_the_server_answers_through_the_broker(make, api, settings, store, make_shell):
+    b = make()
+    server, url = serve(b.broker)
+    exposed = replace(settings, ai_models=MODEL, models_url=url, models_secret=SECRET)
+    store.settings = exposed
+    store.open_session("s1", "203.0.113.5", 1)
+    engine = Engine(exposed, Persona(exposed), store)
+    visitor, runner = Visitor("s1", "203.0.113.5"), make_shell()
+    runner.shell.client = "203.0.113.5"
+    runner.shell.external = lambda sh, request: engine.answer(sh, request, visitor)
+    try:
+        assert engine.notes == [] and runner("systemctl is-active 203.0.113.5") == "active\n"
+        assert (visitor.source, runner.shell.status) == ("model", 0)
+        assert "203.0.113.5" not in json.dumps(api.requests)
+        row = store.one("SELECT * FROM answers ORDER BY id DESC LIMIT 1")
+        assert row["cost"] > 0 and b.store.spent("global", "") == pytest.approx(row["cost"])
+        # A refusal of the broker is an ordinary failure for the visitor.
+        b.broker.rate.most = 0
+        assert "nginx" not in runner("systemctl is-enabled nginx") and visitor.source == "fallback"
+        assert "calls per hour" in store.one("SELECT error FROM answers WHERE source='model' ORDER BY id DESC LIMIT 1")["error"]  # fmt: skip
+        server.should_exit = True
+    finally:
+        engine.close()
+
+
+def test_two_descriptions_of_the_machine_are_noticed(make):
+    b = make()
+    other = Persona(replace(Settings(), hostname="mail3"))
+    from ssh_ai_honeypot.ai.prompt import fingerprint
+
+    assert fingerprint(other) != b.broker.machine
+    assert fingerprint(Persona(replace(Settings(), private_ip="10.1.1.1"))) != b.broker.machine
+
+
+def command(tmp_path, name: str, **env):
+    import os
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HONEY_")} | {"HONEY_DB_PATH": str(tmp_path / "x.db"), "HONEY_HOSTKEY_DIR": str(tmp_path / "k"), "HONEY_QUARANTINE_DIR": str(tmp_path / "q"), "HONEY_PORT": "0", "HONEY_ALLOW_ROOT": "1", "PYTHONPATH": str(ROOT), **env}  # fmt: skip
+    return subprocess.run([sys.executable, "-m", "ssh_ai_honeypot", name], capture_output=True, text=True, cwd=tmp_path, env=env, timeout=30)  # fmt: skip
+
+
+@pytest.mark.parametrize("where", ["environment", "file"])
+def test_the_exposed_server_refuses_a_key(tmp_path, where):
+    env = {"HONEY_MODELS_URL": "http://models:8792", "HONEY_MODELS_SECRET": SECRET}
+    if where == "file":
+        (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=sk-never-shown\n")
+    else:
+        env["ANTHROPIC_API_KEY"] = "sk-never-shown"
+    done = command(tmp_path, "serve", **env)
+    assert done.returncode == 2 and "must not know ANTHROPIC_API_KEY" in done.stderr
+    assert "never-shown" not in done.stderr + done.stdout
+
+
+def test_what_stops_the_broker_from_starting(tmp_path):
+    key = {"GROQ_API_KEY": "x", "HONEY_AI_MODELS": MODEL, "HONEY_MODELS_SECRET": SECRET}
+    for env, why in (
+        ({**key, "HONEY_MODELS_SECRET": "short"}, "24 characters"),
+        ({**key, "HONEY_MODELS_HOST": "0.0.0.0"}, "HONEY_MODELS_ALLOW_REMOTE"),
+        ({**key, "GROQ_API_KEY": ""}, "no usable model"),
+    ):
+        done = command(tmp_path, "models", **env)
+        assert done.returncode == 2 and why in done.stderr
+
+
+def test_where_the_broker_may_be():
+    for url in ("http://models:8792", "http://127.0.0.1:8792", "http://10.0.0.5:1", "https://m.example.org"):  # fmt: skip
+        assert Settings.from_env({"HONEY_MODELS_URL": url}).models_url == url
+    for url in ("http://models.example.org", "http://93.184.216.34", "ftp://models", "models:8792"):
+        with pytest.raises(ConfigError, match="HONEY_MODELS_URL"):
+            Settings.from_env({"HONEY_MODELS_URL": url})

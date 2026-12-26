@@ -55,6 +55,7 @@ def parser() -> argparse.ArgumentParser:
     board.add_argument("--demo", action="store_true", help="on invented visitors, in a database of their own")  # fmt: skip
     sub.add_parser("hash-password", help="create HONEY_DASH_PASSWORD_HASH")
     sub.add_parser("check-config", help="validate the settings and list the usable models")
+    sub.add_parser("models", help="run the model broker: the only process with the provider keys")
     sub.add_parser("check-prod", help="check that this place is fit to go online, then stop")
     sub.add_parser("collect", help="receive the events of remote sensors")
     sub.add_parser("forward", help="send this sensor's events to the console")
@@ -156,6 +157,11 @@ def run(args) -> int:
         for note in notes:
             print(f"skipped  {note}")
         print(f"sandbox  {settings.sandbox_backend if settings.sandbox_enabled else 'off'}")
+        return 0
+    if args.command == "models":
+        from .ai.broker import run as run_broker
+
+        run_broker(settings)
         return 0
     if args.command == "check-prod":
         from .prodcheck import run as check_production
